@@ -418,6 +418,7 @@ export async function callBYOK({
         let cacheReadTokens = 0;
         let cacheWriteTokens = 0;
         let reasoningTokens = 0;
+        let finishReason = null;
         let confirmedCostOrig = null;
         let confirmedCurrency = null;
         let cacheIncludedInInput = provider !== 'anthropic';
@@ -462,12 +463,14 @@ export async function callBYOK({
                 role: m.role === 'assistant' ? 'model' : 'user',
                 parts: [{ text: m.content }],
               })),
-              generationConfig: { temperature, maxOutputTokens: maxTokens },
+              generationConfig: { temperature, maxOutputTokens: Math.max(maxTokens, 2048) },
             }),
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data?.error?.message || `Gemini HTTP ${res.status}`);
+          finishReason = data?.candidates?.[0]?.finishReason || null;
           text = (data?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
+          if (!text.trim() && finishReason !== 'MAX_TOKENS') throw Object.assign(new Error('Resposta vazia do provedor.'), { code: 'EMPTY_RESPONSE' });
           usedModel = data?.modelVersion || model;
           externalCallId = data?.responseId || null;
           inputTokens = Number(data?.usageMetadata?.promptTokenCount || 0);
@@ -534,12 +537,25 @@ export async function callBYOK({
           confirmedCurrency,
           callsCount: attempt + 1,
           latencyMs: Date.now() - startedAt,
-          status: 'ok',
+          status: finishReason === 'MAX_TOKENS' ? 'truncated' : 'ok',
           retryCount: attempt,
           contextBreakdown: ctxBreakdown,
           toolsUsed: telemetry.toolsUsed || [],
           roundsCount: telemetry.roundsCount || 1,
         });
+
+        if (finishReason === 'MAX_TOKENS') {
+          return {
+            ok: false,
+            truncated: true,
+            finishReason,
+            error: 'O Gemini interrompeu a resposta ao atingir o limite de geração. A resposta incompleta não foi enviada.',
+            text: '',
+            usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens },
+            telemetry: recorded,
+            budgetWarnings: budgetCheck.warnings,
+          };
+        }
 
         return {
           ok: true,
@@ -754,7 +770,7 @@ ${combinados ? `Combinados da equipe com este cliente (siga sempre; são para vo
   }
   // Cliente de verdade no WhatsApp e a IA não respondeu (sem chave, sem saldo, erro, resposta vazia):
   // nada vai para o cliente. Fica um aviso na conversa, marcado "não enviada", para a equipe responder.
-  if (!replyText && (live || routingError || single)) {
+  if (!replyText && (res.truncated || live || routingError || single)) {
     const motivo = res.noKey ? 'nenhuma chave de IA configurada' : String(res.error || 'resposta vazia').slice(0, 200);
     const failId = uid('msg');
     db.prepare(

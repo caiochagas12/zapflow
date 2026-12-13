@@ -2,16 +2,16 @@
 type: object
 status: verified
 universe: live
-revision: 89640d9
+revision: 87daad1
 verified: 2026-12-13
 ---
 # Provedor LLM e término da resposta
 
-`callBYOK` resolve o provedor configurado, converte a conversa para o formato esperado e registra o consumo. O atendimento solicita 320 tokens e recebe texto, erro e telemetria do adaptador. [ai:310](../../../server/ai.mjs#L310) · [ai:353](../../../server/ai.mjs#L353) · [ai:519](../../../server/ai.mjs#L519)
+`callBYOK` resolve o provedor configurado, converte a conversa para o formato esperado e registra o consumo. No Gemini, o orçamento de saída respeita `Math.max(maxTokens, 2048)`, o consumo de raciocínio é registrado e `MAX_TOKENS` retorna falha truncada sem expor texto incompleto. [ai:310](../../../server/ai.mjs#L310) · [ai:353](../../../server/ai.mjs#L353) · [ai:519](../../../server/ai.mjs#L519)
 
 ## Limites da base limpa
 
-A árvore de integração não contém o contrato de retry resiliente documentado na instalação operacional. O comportamento de retry, truncamento específico de Gemini e eventos por tentativa deve ser revalidado quando essas customizações forem portadas. A medição comum continua sendo responsabilidade de [ai-metering](../../../server/ai-metering.mjs#L118).
+A árvore de integração ainda não contém o contrato de retry resiliente nem eventos por tentativa da instalação operacional; retries e backoff permanecem fora deste porte. O truncamento específico de Gemini está coberto por `scripts/test-gemini-truncation.mjs`. A medição comum continua sendo responsabilidade de [ai-metering](../../../server/ai-metering.mjs#L118).
 
 ## Falha
 
