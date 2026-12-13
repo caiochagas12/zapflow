@@ -54,7 +54,7 @@ The server binds to `127.0.0.1` by default and uses port `4180`. The local SQLit
 
 ```bash
 git clone https://github.com/caiochagas12/zapflow.git
-cd zapflow-integration
+cd zapflow
 npm ci
 npm test
 npm run typecheck
