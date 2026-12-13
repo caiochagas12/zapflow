@@ -11,6 +11,7 @@ import {
   checkAndReserveBudget,
   computeContextBreakdown,
   estimateTokens,
+  recordAiAttempt,
   recordAiUsage,
   releaseBudgetReservation,
 } from './ai-metering.mjs';
@@ -85,6 +86,91 @@ export function formatFriendlyAiError(rawErr, provider = '', model = '') {
     return `Tempo limite excedido ao aguardar resposta de ${provider || 'IA'}.`;
   }
   return msg.slice(0, 220);
+}
+
+const RETRYABLE_HTTP_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
+const DEFAULT_AI_ATTEMPT_TIMEOUT_MS = 20_000;
+const DEFAULT_AI_TOTAL_TIMEOUT_MS = 70_000;
+
+function retryAfterMs(response) {
+  const value = response?.headers?.get?.('retry-after');
+  if (!value) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? Math.max(0, timestamp - Date.now()) : 0;
+}
+
+function providerError(response, data, provider) {
+  const message = data?.error?.message || data?.message || `${provider} HTTP ${response.status}`;
+  const error = new Error(message);
+  error.status = Number(response.status) || 0;
+  error.retryAfterMs = retryAfterMs(response);
+  return error;
+}
+
+function isRetryableAiError(error) {
+  const status = Number(error?.status) || 0;
+  const message = String(error?.message || error || '').toLowerCase();
+  if (/invalid api key|incorrect api key|unauthorized|authentication|insufficient_quota|billing|payment required|invalid request|bad request|unsupported model|model.*not found/.test(message)) return false;
+  if (/quota.*(exhausted|per day|daily|free tier|billing)|(exhausted|daily).*quota/.test(message)) return false;
+  if (/quota exceeded/.test(message) && status !== 429) return false;
+  if (RETRYABLE_HTTP_STATUS.has(status)) return true;
+  if (status >= 400) return false;
+  return /fetch failed|econnreset|econnrefused|enotfound|network|timeout|timed out|temporarily unavailable|service unavailable|high demand|overloaded|aborted|empty response|resposta vazia|invalid response|unexpected token|json/.test(message);
+}
+
+function isExternallyAborted(error, signal) {
+  return Boolean(signal?.aborted) || String(error?.message || '').toLowerCase() === 'aborted';
+}
+
+function failureCategory(error, timeoutOrigin) {
+  const status = Number(error?.status) || 0;
+  const message = String(error?.message || '').toLowerCase();
+  if (timeoutOrigin === 'external_cancel') return 'cancelled';
+  if (timeoutOrigin === 'local_attempt' || timeoutOrigin === 'local_total') return 'local_timeout';
+  if (timeoutOrigin === 'provider') return 'provider_timeout';
+  if (/quota.*(exhausted|per day|daily|free tier|billing)|(exhausted|daily).*quota|insufficient_quota|billing|payment required/.test(message)) return 'quota_exhausted';
+  if (status === 429) return 'rate_limit';
+  if (status === 408 || status === 504) return 'provider_timeout';
+  if (status >= 500 || /high demand|overloaded|service unavailable/.test(message)) return 'provider_unavailable';
+  if (status === 401 || status === 403 || /invalid api key|unauthorized|authentication/.test(message)) return 'authentication';
+  if (status >= 400) return 'invalid_request';
+  if (error?.code === 'EMPTY_RESPONSE') return 'empty_response';
+  if (/invalid response|unexpected token|json/.test(message)) return 'invalid_response';
+  if (/fetch failed|econnreset|econnrefused|enotfound|network|timed out/.test(message)) return 'network';
+  return 'other';
+}
+
+function sleepWithSignal(ms, signal) {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, ms);
+    const abort = () => { clearTimeout(timer); reject(Object.assign(new Error('aborted'), { code: 'ABORT_ERR' })); };
+    if (signal?.aborted) return abort();
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
+function withAttemptTimeout(promise, attempt, externalSignal) {
+  if (attempt.signal.aborted) return Promise.reject(new Error(externalSignal?.aborted ? 'aborted' : 'timeout'));
+  return new Promise((resolve, reject) => {
+    const abort = () => { attempt.signal.removeEventListener('abort', abort); reject(new Error(externalSignal?.aborted ? 'aborted' : 'timeout')); };
+    attempt.signal.addEventListener('abort', abort, { once: true });
+    Promise.resolve(promise).then(
+      (value) => { attempt.signal.removeEventListener('abort', abort); resolve(value); },
+      (error) => { attempt.signal.removeEventListener('abort', abort); reject(error); }
+    );
+  });
+}
+
+function attemptSignal(externalSignal, timeoutMs) {
+  const controller = new AbortController();
+  const abortFromParent = () => controller.abort();
+  if (externalSignal?.aborted) controller.abort();
+  else externalSignal?.addEventListener('abort', abortFromParent, { once: true });
+  const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
+  return { signal: controller.signal, cleanup: () => { clearTimeout(timer); externalSignal?.removeEventListener('abort', abortFromParent); } };
 }
 
 export function getConfiguredAiProviders() {
@@ -316,6 +402,9 @@ export async function callBYOK({
   signal,
   telemetry = {},
   maxRetries = 0,
+  attemptTimeoutMs = DEFAULT_AI_ATTEMPT_TIMEOUT_MS,
+  totalTimeoutMs = DEFAULT_AI_TOTAL_TIMEOUT_MS,
+  random = Math.random,
   fetchImpl = fetch,
   providerOverride = null,
   modelOverride = null,
@@ -371,6 +460,7 @@ export async function callBYOK({
     agentName: telemetry.agentName || null,
     projectId: telemetry.projectId || null,
     estimatedBrlMicro: preCost.estimatedCostBrlMicro || 0,
+    reservationMs: Math.max(60_000, Number(totalTimeoutMs) + 10_000),
   });
 
   if (!budgetCheck.allowed) {
@@ -405,10 +495,30 @@ export async function callBYOK({
   const startedAt = Date.now();
   let attempt = 0;
   let lastError = '';
-  const attemptsLimit = Math.max(0, Math.min(3, Number(maxRetries) || 0));
+  const attemptsLimit = Math.max(0, Math.min(2, Number(maxRetries) || 0));
+  const totalDeadline = startedAt + Math.max(1_000, Number(totalTimeoutMs) || DEFAULT_AI_TOTAL_TIMEOUT_MS);
 
   try {
     while (attempt <= attemptsLimit) {
+      const remaining = totalDeadline - Date.now();
+      if (remaining <= 0) {
+        lastError = 'Tempo total de execução da IA excedido.';
+        break;
+      }
+      const configuredAttemptMs = Math.max(1_000, Number(attemptTimeoutMs) || DEFAULT_AI_ATTEMPT_TIMEOUT_MS);
+      const currentAttempt = attemptSignal(signal, Math.min(configuredAttemptMs, remaining));
+      const attemptStartedAt = Date.now();
+      let httpStatus = null;
+      let receivedRetryAfterMs = null;
+      const observeResponse = (res) => {
+        httpStatus = Number(res.status) || null;
+        receivedRetryAfterMs = retryAfterMs(res);
+      };
+      const recordAttempt = (details) => recordAiAttempt({
+        executionId, provider, model, attemptNo: attempt + 1, httpStatus,
+        durationMs: Date.now() - attemptStartedAt, retryAfterMs: receivedRetryAfterMs,
+        ...details,
+      });
       try {
         let text = '';
         let usedModel = model;
@@ -424,9 +534,9 @@ export async function callBYOK({
         let cacheIncludedInInput = provider !== 'anthropic';
 
         if (provider === 'anthropic') {
-          const res = await fetchImpl('https://api.anthropic.com/v1/messages', {
+          const res = await withAttemptTimeout(fetchImpl('https://api.anthropic.com/v1/messages', {
             method: 'POST',
-            signal,
+            signal: currentAttempt.signal,
             headers: {
               'x-api-key': apiKey,
               'anthropic-version': '2023-06-01',
@@ -439,9 +549,10 @@ export async function callBYOK({
               max_tokens: Math.max(maxTokens, 4096),
               ...toAnthropicConversation(system, messages),
             }),
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data?.error?.message || `Anthropic HTTP ${res.status}`);
+          }), currentAttempt, signal);
+          observeResponse(res);
+          const data = await withAttemptTimeout(res.json(), currentAttempt, signal);
+          if (!res.ok) throw providerError(res, data, provider);
           text = (data?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
           usedModel = data?.model || model;
           externalCallId = data?.id || null;
@@ -452,9 +563,9 @@ export async function callBYOK({
           cacheIncludedInInput = false;
         } else if (provider === 'gemini') {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-          const res = await fetchImpl(url, {
+          const res = await withAttemptTimeout(fetchImpl(url, {
             method: 'POST',
-            signal,
+            signal: currentAttempt.signal,
             // Chave no header (x-goog-api-key), não na URL, para não vazar em logs.
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
             body: JSON.stringify({
@@ -465,9 +576,10 @@ export async function callBYOK({
               })),
               generationConfig: { temperature, maxOutputTokens: Math.max(maxTokens, 2048) },
             }),
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data?.error?.message || `Gemini HTTP ${res.status}`);
+          }), currentAttempt, signal);
+          observeResponse(res);
+          const data = await withAttemptTimeout(res.json(), currentAttempt, signal);
+          if (!res.ok) throw providerError(res, data, provider);
           finishReason = data?.candidates?.[0]?.finishReason || null;
           text = (data?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
           if (!text.trim() && finishReason !== 'MAX_TOKENS') throw Object.assign(new Error('Resposta vazia do provedor.'), { code: 'EMPTY_RESPONSE' });
@@ -485,9 +597,9 @@ export async function callBYOK({
           }
           const headers = { 'Content-Type': 'application/json' };
           if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-          const res = await fetchImpl(endpoint, {
+          const res = await withAttemptTimeout(fetchImpl(endpoint, {
             method: 'POST',
-            signal,
+            signal: currentAttempt.signal,
             headers,
             body: JSON.stringify({
               model,
@@ -496,9 +608,10 @@ export async function callBYOK({
                 : { temperature, max_tokens: maxTokens }),
               messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages],
             }),
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data?.error?.message || `${provider} HTTP ${res.status}`);
+          }), currentAttempt, signal);
+          observeResponse(res);
+          const data = await withAttemptTimeout(res.json(), currentAttempt, signal);
+          if (!res.ok) throw providerError(res, data, provider);
           text = data?.choices?.[0]?.message?.content || '';
           usedModel = data?.model || model;
           externalCallId = data?.id || null;
@@ -512,6 +625,7 @@ export async function callBYOK({
           }
         }
 
+        const attemptDurationMs = Date.now() - attemptStartedAt;
         const ctxBreakdown = computeContextBreakdown({ ...ctxParts, output: text });
         const recorded = recordAiUsage({
           executionId,
@@ -544,6 +658,15 @@ export async function callBYOK({
           roundsCount: telemetry.roundsCount || 1,
         });
 
+        currentAttempt.cleanup();
+        recordAttempt({
+          durationMs: attemptDurationMs,
+          result: finishReason === 'MAX_TOKENS' ? 'truncated' : 'success',
+          failureCategory: finishReason === 'MAX_TOKENS' ? 'truncated' : null,
+          waitMs: 0,
+          timeoutOrigin: null,
+        });
+
         if (finishReason === 'MAX_TOKENS') {
           return {
             ok: false,
@@ -565,11 +688,49 @@ export async function callBYOK({
           budgetWarnings: budgetCheck.warnings,
         };
       } catch (err) {
-        lastError = err?.message || String(err);
-        if (attempt < attemptsLimit) {
-          attempt += 1;
-          continue;
+        const attemptDurationMs = Date.now() - attemptStartedAt;
+        if (err && typeof err === 'object') {
+          if (httpStatus != null && !err.status) err.status = httpStatus;
+          if (receivedRetryAfterMs != null && err.retryAfterMs == null) err.retryAfterMs = receivedRetryAfterMs;
         }
+        if (httpStatus == null && Number(err?.status) > 0) httpStatus = Number(err.status);
+        const timedOutLocally = currentAttempt.signal.aborted && !signal?.aborted;
+        let timeoutOrigin = signal?.aborted ? 'external_cancel'
+          : timedOutLocally ? (remaining <= configuredAttemptMs ? 'local_total' : 'local_attempt')
+            : httpStatus === 408 || httpStatus === 504 || (httpStatus != null && /timed out|timeout/i.test(String(err?.message || ''))) ? 'provider'
+              : /timed out|timeout/i.test(String(err?.message || '')) ? 'transport' : null;
+        const category = failureCategory(err, timeoutOrigin);
+        let waitMs = 0;
+        let result = 'failed';
+        currentAttempt.cleanup();
+        lastError = err?.message || String(err);
+        const canRetry = attempt < attemptsLimit && isRetryableAiError(err) && !isExternallyAborted(err, signal) && Date.now() < totalDeadline;
+        if (canRetry) {
+          const nextAttempt = attempt + 1;
+          const baseDelay = err.retryAfterMs != null && err.retryAfterMs > 0 ? err.retryAfterMs : (nextAttempt === 1 ? 2_000 : 4_000);
+          const jitter = Math.floor(random() * Math.min(500, Math.max(50, baseDelay * 0.2)));
+          const delay = baseDelay + jitter;
+          if (delay >= totalDeadline - Date.now()) {
+            lastError = 'Tempo total de execução da IA excedido antes de Retry-After/backoff.';
+            timeoutOrigin = 'local_total';
+            result = 'budget_exhausted';
+          } else {
+            const waitStartedAt = Date.now();
+            try {
+              await sleepWithSignal(delay, signal);
+              waitMs = Date.now() - waitStartedAt;
+              recordAttempt({ durationMs: attemptDurationMs, failureCategory: category, waitMs, timeoutOrigin, result: 'retry_scheduled' });
+              attempt = nextAttempt;
+              continue;
+            } catch {
+              waitMs = Date.now() - waitStartedAt;
+              lastError = 'Chamada de IA cancelada durante o backoff.';
+              timeoutOrigin = 'external_cancel';
+              result = 'cancelled';
+            }
+          }
+        }
+        recordAttempt({ durationMs: attemptDurationMs, failureCategory: category, waitMs, timeoutOrigin, result });
         recordAiUsage({
           executionId,
           provider,
@@ -621,7 +782,7 @@ export function leaksInternalPrompt(text, companyProfile = null) {
   return black.filter((w) => String(w).trim().length >= 4).length >= 2 && black.filter((w) => low.includes(String(w).toLowerCase())).length >= 2;
 }
 
-export async function processIncomingMessage(contactId, text, { live = false } = {}) {
+export async function processIncomingMessage(contactId, text, { live = false, excludeMessageIds = [], isCurrent = () => true } = {}) {
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
   if (!contact) return null;
   try { attributeFromText(contactId, text); } catch {}
@@ -629,8 +790,8 @@ export async function processIncomingMessage(contactId, text, { live = false } =
   const products = listCatalogProducts();
   const agents = db.prepare('SELECT * FROM agents WHERE active = 1').all();
   const history = db
-    .prepare('SELECT sender, body FROM messages WHERE contact_id = ? ORDER BY created_at DESC LIMIT 12')
-    .all(contactId)
+    .prepare(`SELECT sender, body FROM messages WHERE contact_id = ?${excludeMessageIds.length ? ` AND id NOT IN (${excludeMessageIds.map(() => '?').join(',')})` : ''} ORDER BY created_at DESC LIMIT 12`)
+    .all(contactId, ...excludeMessageIds)
     .reverse();
 
   // Detect niche super-power triggers automatically (CNJ number or Website URL)
@@ -745,6 +906,7 @@ ${combinados ? `Combinados da equipe com este cliente (siga sempre; são para vo
     system: systemPrompt,
     messages: aiMessages,
     maxTokens: 320,
+    maxRetries: 2,
     telemetry: {
       module: 'agents',
       feature: 'whatsapp_reply',
@@ -763,6 +925,7 @@ ${combinados ? `Combinados da equipe com este cliente (siga sempre; são para vo
   });
 
   let replyText = res.text?.trim();
+  if (!isCurrent()) return { stale: true, replyText: null };
   // Trava de saída: se a resposta vazar trechos das instruções internas (efeito de um comando escondido
   // na mensagem, na legenda ou no áudio), ela não vai para o cliente.
   if (replyText && leaksInternalPrompt(replyText, companyProfile)) {
@@ -820,6 +983,7 @@ ${combinados ? `Combinados da equipe com este cliente (siga sempre; são para vo
   }
 
   const now = new Date().toISOString();
+  if (!isCurrent()) return { stale: true, replyText: null };
   db.prepare('UPDATE contacts SET dossier_json = ?, recommended_product_id = ?, last_message_at = ? WHERE id = ?').run(
     JSON.stringify(nextDossier),
     matchedProdId || null,

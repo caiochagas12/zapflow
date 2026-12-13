@@ -133,7 +133,7 @@ async function sendSafely(send, text) {
     return (await send(text)) || {};
   } catch (err) {
     console.error('[inbound] falha ao enviar resposta:', err?.message || err);
-    return { sent: false, reason: err?.message || 'Erro ao enviar.' };
+    return { sent: false, ambiguous: true, reason: err?.message || 'Erro ao enviar.' };
   }
 }
 
@@ -142,8 +142,9 @@ async function sendSafely(send, text) {
 function recordSendResult(messageId, result) {
   if (!messageId) return;
   const sent = Boolean(result.sent ?? result.sentViaWhatsApp);
-  db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.sent', json(?), '$.reason', ?, '$.waId', ?) WHERE id = ?").run(
+  db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.sent', json(?), '$.ambiguous', json(?), '$.reason', ?, '$.waId', ?) WHERE id = ?").run(
     sent ? 'true' : 'false',
+    result.ambiguous ? 'true' : 'false',
     sent ? null : result.reason || 'Não enviada pelo WhatsApp.',
     result.waId || null,
     messageId
@@ -197,15 +198,101 @@ export function isAutomationPaused(contact) {
 // resposta da IA, depois de ficar aiDebounceSec sem mandar nada. Cada mensagem nova adia a resposta;
 // a IA lê o histórico, então vê todas.
 // Limite: fica em memória (um processo só); se o servidor reiniciar durante a espera, essa resposta não sai.
-const aiTurn = new Map(); // contactId -> número da última mensagem que agendou resposta
+const aiTurn = new Map();
+const aiRetryInFlight = new Set();
+const aiGenerationInFlight = new Set();
+const aiPending = new Map();
 
-async function replyWithAi(contactId, text, send) {
-  // Atendente assumiu durante a espera: a IA não responde por cima dele.
+function latestMessageRow(contactId) {
+  return db.prepare('SELECT rowid FROM messages WHERE contact_id = ? ORDER BY rowid DESC LIMIT 1').get(contactId)?.rowid || 0;
+}
+
+function updatedSince(contactId, rowid) {
+  return Boolean(db.prepare("SELECT 1 FROM messages WHERE contact_id = ? AND rowid > ? AND sender IN ('client', 'human') LIMIT 1").get(contactId, rowid));
+}
+
+async function replyWithAi(contactId, text, send, options = {}) {
+  const key = `${unidadeAtualId()}:${contactId}`;
+  if (aiGenerationInFlight.has(key) || aiRetryInFlight.has(key)) {
+    aiPending.set(key, { contactId, text, send, options });
+    return { scheduled: true, replyText: null };
+  }
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
   if (isAutomationPaused(contact)) return null;
-  const reply = await processIncomingMessage(contactId, pendingClientText(contactId) || text, { live: true }); // já salva a mensagem da IA
-  if (reply?.replyText) recordSendResult(reply.messageId, await sendSafely(send, reply.replyText));
-  return reply;
+  const ticket = aiTurn.get(key) || 0;
+  const anchor = latestMessageRow(contactId);
+  const current = () => (aiTurn.get(key) || 0) === ticket && !updatedSince(contactId, anchor) && !isAutomationPaused(db.prepare('SELECT ai_paused_until FROM contacts WHERE id = ?').get(contactId));
+  aiGenerationInFlight.add(key);
+  try {
+    const reply = await processIncomingMessage(contactId, pendingClientText(contactId) || text, { live: true, isCurrent: current });
+    if (reply?.replyText && current()) recordSendResult(reply.messageId, await sendSafely(send, reply.replyText));
+    else if (reply?.messageId && !current()) db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.stale', json('true'), '$.sent', json('false'), '$.reason', ?) WHERE id = ?").run('Resposta descartada: conversa atualizada ou intervenção humana.', reply.messageId);
+    return reply;
+  } finally {
+    aiGenerationInFlight.delete(key);
+    const pending = aiPending.get(key);
+    if (pending) {
+      aiPending.delete(key);
+      queueMicrotask(() => { void replyWithAi(pending.contactId, pending.text, pending.send, pending.options); });
+    }
+  }
+}
+
+function clientTurnBefore(contactId, createdAt, excludedMessageId = '', beforeRowId = null) {
+  const rowFilter = beforeRowId ? ' AND rowid < ?' : '';
+  const rows = db.prepare(`SELECT sender, body FROM messages WHERE contact_id = ? AND created_at <= ? AND id != ?${rowFilter} ORDER BY created_at DESC, rowid DESC LIMIT 20`)
+    .all(...(beforeRowId ? [contactId, createdAt, excludedMessageId, beforeRowId] : [contactId, createdAt, excludedMessageId]));
+  const burst = [];
+  for (const row of rows) {
+    if (row.sender !== 'client') break;
+    burst.unshift(String(row.body || '').trim());
+  }
+  return burst.filter(Boolean).join('\n');
+}
+
+export async function retryFailedAiTurn(contactId, failureMessageId, send) {
+  const key = `${unidadeAtualId()}:${contactId}`;
+  if (aiGenerationInFlight.has(key)) return { ok: false, busy: true, error: 'Uma resposta automática está em andamento.' };
+  if (aiRetryInFlight.has(key)) return { ok: false, busy: true, error: 'Uma nova tentativa já está em andamento.' };
+  const failure = db.prepare("SELECT rowid, * FROM messages WHERE id = ? AND contact_id = ? AND sender = 'ai'").get(failureMessageId, contactId);
+  if (!failure) return { ok: false, error: 'Aviso de falha não encontrado.' };
+  const meta = JSON.parse(failure.meta_json || '{}');
+  if (meta.retryResolved) return { ok: false, error: 'Este aviso já foi recuperado.' };
+  if (meta.deliveryAmbiguous) return { ok: false, ambiguous: true, error: 'A entrega anterior ficou incerta; confirme a conversa antes de tentar novamente.' };
+  if (!meta.aiFailed) return { ok: false, error: 'Esta mensagem não é um aviso de falha da IA.' };
+  const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
+  if (!contact) return { ok: false, error: 'Contato não encontrado.' };
+  if (latestMessageRow(contactId) !== failure.rowid) return { ok: false, stale: true, error: 'A conversa mudou desde o aviso.' };
+  if (isAutomationPaused(contact)) return { ok: false, error: 'A automação está pausada para este contato.' };
+  const originalText = clientTurnBefore(contactId, failure.created_at, failure.id, failure.rowid);
+  if (!originalText) return { ok: false, error: 'Não encontrei a mensagem original para reprocessar.' };
+  aiTurn.set(key, (aiTurn.get(key) || 0) + 1);
+  aiRetryInFlight.add(key);
+  try {
+    const current = () => !updatedSince(contactId, failure.rowid) && !isAutomationPaused(db.prepare('SELECT ai_paused_until FROM contacts WHERE id = ?').get(contactId));
+    const reply = await processIncomingMessage(contactId, originalText, { live: true, excludeMessageIds: [failure.id], isCurrent: current });
+    if (!reply?.replyText) return { ok: false, ...reply };
+    if (!current()) {
+      db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.stale', json('true'), '$.sent', json('false'), '$.reason', ?) WHERE id = ?").run('Resposta descartada: conversa atualizada durante a tentativa.', reply.messageId);
+      return { ok: false, stale: true, error: 'A conversa foi atualizada durante a tentativa; a resposta não foi enviada.' };
+    }
+    const sent = await sendSafely(send, reply.replyText);
+    recordSendResult(reply.messageId, sent);
+    if (sent.ambiguous) {
+      db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.deliveryAmbiguous', json('true'), '$.retryReplyId', ?) WHERE id = ?").run(reply.messageId, failure.id);
+      return { ok: false, ambiguous: true, error: 'A entrega ficou incerta; confirme a conversa antes de tentar novamente.' };
+    }
+    if (!Boolean(sent.sent ?? sent.sentViaWhatsApp)) return { ok: false, error: sent.reason || 'Falha no envio pelo WhatsApp.' };
+    db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.retryResolved', json('true'), '$.retryReplyId', ?) WHERE id = ?").run(reply.messageId, failure.id);
+    return { ok: true, ...reply, sent: Boolean(sent.sent ?? sent.sentViaWhatsApp) };
+  } finally {
+    aiRetryInFlight.delete(key);
+    const pending = aiPending.get(key);
+    if (pending) {
+      aiPending.delete(key);
+      queueMicrotask(() => { void replyWithAi(pending.contactId, pending.text, pending.send, pending.options); });
+    }
+  }
 }
 
 // Tudo o que o cliente mandou desde a última resposta (nossa ou do atendente), numa mensagem só:

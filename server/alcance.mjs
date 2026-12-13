@@ -188,7 +188,7 @@ export function veValores(req) {
 
 // ─── Fichas: 403 fora do alcance ──────────────────────────────────────────────
 // As rotas da conversa (mensagens, enviar, assumir…) já têm o porteiro do atendimento.
-const ROTA_DA_CONVERSA = /^\/api\/contacts\/[^/]+\/(messages|send|send-audio|audio-upload|image-upload|pix|followup|automation|notas)(\/|$)/i;
+const ROTA_DA_CONVERSA = /^\/api\/contacts\/[^/]+\/(messages|send|send-audio|audio-upload|image-upload|pix|followup|automation|notas|ai-retry)(\/|$)/i;
 const FICHAS = [
   [/^\/api\/(contacts|customers|clientes)\/([^/]+)(\/|$)/i, (req, id) => {
     const c = lerCliente(id);

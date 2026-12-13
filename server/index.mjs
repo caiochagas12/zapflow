@@ -14,7 +14,7 @@ import { registerPerfilRoutes } from './perfil.mjs';
 import { registerVerComoRoutes, verComoMiddleware } from './ver-como.mjs';
 import { nivelEmpresaMiddleware, registerPadroesRoutes } from './padroes.mjs';
 import { auditoriaMiddleware } from './auditoria.mjs';
-import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation } from './inbound.mjs';
+import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, retryFailedAiTurn } from './inbound.mjs';
 import {
   securityHeadersMiddleware,
   strictCorsMiddleware,
@@ -1339,6 +1339,17 @@ app.post('/api/contacts/:id/automation', (req, res) => {
   }
   resumeAutomation(contact.id);
   res.json({ ok: true, aiPausedUntil: null });
+});
+
+app.post('/api/contacts/:id/ai-retry', async (req, res) => {
+  const contact = db.prepare('SELECT id, phone FROM contacts WHERE id = ?').get(req.params.id);
+  if (!contact) return res.status(404).json({ ok: false, error: 'Contato não encontrado' });
+  const result = await retryFailedAiTurn(contact.id, String(req.body?.messageId || ''), async (text) => {
+    const wa = await sendWhatsAppText(contact.phone, text, { typing: false });
+    return { ...wa, sent: Boolean(wa.sent ?? wa.sentViaWhatsApp) };
+  });
+  if (!result.ok) return res.status(result.busy || result.stale ? 409 : 400).json(result);
+  res.json(result);
 });
 
 // --- Upload de áudio gravado pelo microfone do usuário ---

@@ -13,6 +13,7 @@ async function run(finishReason, maxTokens = 320) {
     system: 'teste',
     messages: [{ role: 'user', content: 'oi' }],
     maxTokens,
+    maxRetries: 2,
     providerOverride: 'gemini',
     modelOverride: 'gemini-flash-latest',
     apiKeyOverride: 'test-key',

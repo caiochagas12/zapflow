@@ -89,7 +89,7 @@ export function initAiMeteringSchema() {
       embedding_units INTEGER NOT NULL DEFAULT 0,
       calls_count INTEGER NOT NULL DEFAULT 1,
       latency_ms INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'ok', -- 'ok' | 'error' | 'blocked_budget' | 'no_key'
+      status TEXT NOT NULL DEFAULT 'ok', -- 'ok' | 'error' | 'blocked_budget' | 'no_key' | 'truncated'
       retry_count INTEGER NOT NULL DEFAULT 0,
       error_message TEXT NOT NULL DEFAULT '',
       cost_status TEXT NOT NULL DEFAULT 'unavailable', -- 'measured' | 'estimated' | 'billed' | 'reconciled' | 'unavailable'
@@ -114,6 +114,24 @@ export function initAiMeteringSchema() {
     CREATE INDEX IF NOT EXISTS idx_ai_usage_contact ON ai_usage_events(contact_id);
     CREATE INDEX IF NOT EXISTS idx_ai_usage_project ON ai_usage_events(project_id);
     CREATE INDEX IF NOT EXISTS idx_ai_usage_inv ON ai_usage_events(investigation_id);
+
+    CREATE TABLE IF NOT EXISTS ai_attempt_events (
+      id TEXT PRIMARY KEY,
+      execution_id TEXT NOT NULL,
+      attempt_no INTEGER NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      http_status INTEGER,
+      duration_ms INTEGER NOT NULL,
+      failure_category TEXT,
+      retry_after_ms INTEGER,
+      wait_ms INTEGER NOT NULL DEFAULT 0,
+      timeout_origin TEXT,
+      result TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE(execution_id, attempt_no)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_attempt_created ON ai_attempt_events(created_at DESC);
 
     CREATE TABLE IF NOT EXISTS ai_budgets (
       id TEXT PRIMARY KEY,
@@ -670,7 +688,7 @@ export function saveBudget(payload = {}) {
   return getBudgetStatuses().find((x) => x.id === id) || null;
 }
 
-export function checkAndReserveBudget({ module = 'unknown', provider = '', model = '', agentId = null, agentName = null, projectId = null, estimatedBrlMicro = 0 } = {}) {
+export function checkAndReserveBudget({ module = 'unknown', provider = '', model = '', agentId = null, agentName = null, projectId = null, estimatedBrlMicro = 0, reservationMs = 60_000 } = {}) {
   const budgets = db.prepare('SELECT * FROM ai_budgets WHERE active = 1').all();
   const matched = budgets.filter((b) => {
     if (b.scope_type === 'global' || b.scope_type === 'ai') return true;
@@ -706,7 +724,7 @@ export function checkAndReserveBudget({ module = 'unknown', provider = '', model
     if (estimatedBrlMicro > 0) {
       const rid = uid('res');
       const now = new Date();
-      const exp = new Date(now.getTime() + 60_000).toISOString();
+      const exp = new Date(now.getTime() + Math.min(600_000, Math.max(60_000, Number(reservationMs) || 0))).toISOString();
       db.prepare('INSERT INTO ai_budget_reservations (id, budget_id, reserved_micro, expires_at, created_at) VALUES (?, ?, ?, ?, ?)').run(
         rid,
         b.id,
@@ -725,6 +743,25 @@ export function releaseBudgetReservation(id) {
   try {
     db.prepare('DELETE FROM ai_budget_reservations WHERE id = ?').run(id);
   } catch {}
+}
+
+export function recordAiAttempt(ev) {
+  const nonnegative = (value) => Math.max(0, Math.round(Number(value) || 0));
+  const status = Number(ev.httpStatus);
+  const categories = new Set(['rate_limit', 'quota_exhausted', 'provider_unavailable', 'provider_timeout', 'authentication', 'invalid_request', 'network', 'local_timeout', 'cancelled', 'empty_response', 'invalid_response', 'truncated', 'other']);
+  const results = new Set(['success', 'truncated', 'retry_scheduled', 'failed', 'cancelled', 'budget_exhausted']);
+  const origins = new Set(['local_attempt', 'local_total', 'provider', 'external_cancel', 'transport']);
+  db.prepare(`INSERT INTO ai_attempt_events
+    (id, execution_id, attempt_no, provider, model, http_status, duration_ms, failure_category, retry_after_ms, wait_ms, timeout_origin, result, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(uid('aiatt'), ev.executionId, nonnegative(ev.attemptNo),
+      String(ev.provider || 'unknown').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 40),
+      String(ev.model || 'unknown').replace(/[^a-zA-Z0-9._/:+-]/g, '').slice(0, 120),
+      Number.isInteger(status) && status >= 100 && status <= 599 ? status : null,
+      nonnegative(ev.durationMs), categories.has(ev.failureCategory) ? ev.failureCategory : null,
+      ev.retryAfterMs == null ? null : nonnegative(ev.retryAfterMs), nonnegative(ev.waitMs),
+      origins.has(ev.timeoutOrigin) ? ev.timeoutOrigin : null,
+      results.has(ev.result) ? ev.result : 'failed', new Date().toISOString());
 }
 
 export function recordAiUsage(ev = {}) {

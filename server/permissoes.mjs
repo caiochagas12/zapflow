@@ -491,7 +491,7 @@ const REGRAS = [
   [/^\/api\/mapa(\/|$)/, 'clientes'],
   [/^\/api\/(carteira|pos-venda)(\/|$)/, 'clientes'],
   [/^\/api\/(media|audio)\//, 'conversas'],
-  [/^\/api\/contacts\/[^/]+\/(messages|send|send-audio|audio-upload|image-upload|pix|followup|automation|notas)/, 'conversas'],
+  [/^\/api\/contacts\/[^/]+\/(messages|send|send-audio|audio-upload|image-upload|pix|followup|automation|notas|ai-retry)/, 'conversas'],
   [/^\/api\/contacts\/[^/]+\/transferir(\/|$)/, 'clientes', 'transferir_clientes'],
   [/^\/api\/contacts\/[^/]+\/avaliacoes$/, 'clientes'],
   [/^\/api\/(contacts|customers)(\/|$)/, 'clientes'],

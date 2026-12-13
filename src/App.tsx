@@ -330,6 +330,7 @@ export default function App() {
   const [consultPrompt, setConsultPrompt] = useState('');
   const [selectedContactId, setSelectedContactId] = useState<string>('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [retryingAiMessageId, setRetryingAiMessageId] = useState<string | null>(null);
   const [composerText, setComposerText] = useState('');
   const composerRef = useRef<HTMLInputElement>(null);
   const [sendMode, setSendMode] = useState<ModoEnvio>(MODO_PADRAO);
@@ -1123,6 +1124,26 @@ export default function App() {
       if (cid === openContactRef.current && Array.isArray(list)) setMessages(list);
     } catch {
       // Falha de rede: mantém as mensagens que já estão na tela.
+    }
+  };
+
+  const retryAiMessage = async (messageId: string) => {
+    if (!selectedContactId || retryingAiMessageId) return;
+    setRetryingAiMessageId(messageId);
+    try {
+      const res = await fetch(`/api/contacts/${selectedContactId}/ai-retry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messageId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Não foi possível tentar novamente.');
+      showToast('Nova tentativa concluída');
+      await loadMessages(selectedContactId);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Não foi possível tentar novamente.');
+    } finally {
+      setRetryingAiMessageId(null);
     }
   };
 
@@ -2753,6 +2774,17 @@ export default function App() {
                                     !isClient && (auto ? <Check size={14} aria-label="enviada" /> : <CheckCheck size={14} className="wa-check" aria-label="enviada" />)
                                   )}
                                 </span>
+                                {(m.meta as any)?.aiFailed && !(m.meta as any)?.retryResolved && (
+                                  <button
+                                    type="button"
+                                    className="btn"
+                                    style={{ minHeight: 28, padding: '3px 9px', marginTop: 6, fontSize: 12 }}
+                                    disabled={retryingAiMessageId === m.id}
+                                    onClick={() => retryAiMessage(m.id)}
+                                  >
+                                    {retryingAiMessageId === m.id ? 'Tentando...' : 'Tentar novamente'}
+                                  </button>
+                                )}
                               </div>
                             </div>
                           </div>
