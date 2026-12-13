@@ -1,4 +1,5 @@
 node_modules/
+.zapflow-test-*/
 dist/
 data/
 *.sqlite
@@ -6,6 +7,24 @@ data/
 .env
 .env.*
 .DS_Store
+
+# Dados operacionais, credenciais e artefatos de recuperacao
+zapflow-data-*.tar.gz
+zapflow-container-*.json
+data-backup*/
+backup/
+backups/
+*.bak
+*.backup
+*.db
+*.db-*
+*.key
+*.pem
+*.p12
+*.pfx
+baileys-auth*/
+whatsapp-session*/
+.wwebjs_auth/
 
 # Decisões locais do promptmaster
 decisions.md
@@ -22,3 +41,8 @@ docs/post-x/*
 DESIGN.md
 CONSULT-METHOD.md
 MAC-README.md
+
+# A baseline de recuperação deve ficar fora do repositório.
+operational-vault/
+zapflow-recovery-baseline*/
+zapflow-source-working-tree.tar.gz

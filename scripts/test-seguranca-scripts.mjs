@@ -9,6 +9,8 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startTestServer } from './lib/servidor-de-teste.mjs';
 
 const { api, stop, base } = await startTestServer();
@@ -46,14 +48,17 @@ try {
   assert.equal((impressao.match(/sanitizarHtml\(sections\./g) || []).length, 3);
   // Nenhum outro HTML cru na tela fora dos lugares conferidos.
   const crus = [];
+  const srcDir = fileURLToPath(new URL('../src/', import.meta.url));
   const varrer = (d) => {
     for (const f of fs.readdirSync(d, { withFileTypes: true })) {
-      const p = `${d}/${f.name}`;
+      const p = path.join(d, f.name);
       if (f.isDirectory()) varrer(p);
-      else if (/\.tsx?$/.test(f.name) && /dangerouslySetInnerHTML|\.innerHTML\s*=/.test(fs.readFileSync(p, 'utf8'))) crus.push(p.replace(/^.*\/src\//, 'src/'));
+      else if (/\.tsx?$/.test(f.name) && /dangerouslySetInnerHTML|\.innerHTML\s*=/.test(fs.readFileSync(p, 'utf8'))) {
+        crus.push('src/' + path.relative(srcDir, p).replaceAll('\\', '/'));
+      }
     }
   };
-  varrer(new URL('../src', import.meta.url).pathname);
+  varrer(srcDir);
   assert.deepEqual(crus.sort(), ['src/components/ConsultChat.tsx', 'src/components/ProposalA4Editor.tsx'], 'HTML cru só onde já é filtrado');
   console.log('ok — segurança contra script: CSP sem inline, upload conferido pelo conteúdo, HTML da proposta filtrado');
 } finally {

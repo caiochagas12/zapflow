@@ -1,0 +1,28 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+# Contas locais criadas nos testes de autenticação e de carga.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)scripts/(lib/servidor-de-teste|test-(escala|perfil|primeira-conta|seguranca-backup-senha))\.mjs$''']
+regexes = ['''^SenhaForte123$''']
+
+# Chaves fictícias usadas para verificar a ocultação de segredos na auditoria e nas respostas.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)scripts/test-auditoria-config\.mjs$''']
+regexes = ['''^sk-segredo-nao-pode-123$''']
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)scripts/test-seguranca-segredos\.mjs$''']
+regexes = ['''^el-SEGREDO-VOZ-456$''']
+
+# Provedor simulado do teste de IA.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)scripts/test-final-polish-03\.mjs$''']
+regexes = ['''^sk-test-1234567890$''']
