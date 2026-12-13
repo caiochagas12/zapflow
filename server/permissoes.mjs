@@ -42,6 +42,11 @@ export const ESPECIAIS = [
   { id: 'transferir_clientes', nome: 'Transferir clientes para outra unidade da empresa' },
   { id: 'ver_toda_carteira', nome: 'Ver a carteira de todos os vendedores e transferir carteira' },
   { id: 'chat_entre_unidades', nome: 'Conversar no chat com outras unidades e empresas (sem isso, só a própria equipe)' },
+  { id: 'aprovar_desconto', nome: 'Autorizar descontos em atendimentos' },
+  { id: 'aprovar_prazo', nome: 'Autorizar prazos especiais em atendimentos' },
+  { id: 'aprovar_disponibilidade', nome: 'Autorizar disponibilidade excepcional em atendimentos' },
+  { id: 'aprovar_pagamento', nome: 'Autorizar condições especiais de pagamento' },
+  { id: 'aprovar_fora_catalogo', nome: 'Autorizar produtos fora do catálogo' },
 ];
 export const CARDS = [
   { id: 'saldo', nome: 'Saldo disponível', exige: 'financeiro' },
@@ -97,7 +102,7 @@ const MODELOS = [
     icone: 'shield-check',
     cor: '#2563eb',
     descricao: 'Toca a unidade inteira e monta a equipe dela.',
-    permissoes: { modulos: tudo(), especiais: ['exportar', 'conectar_whatsapp', 'ver_todas_conversas', 'atender_fila', 'ver_sala_ao_vivo', 'gerenciar_agentes', 'backup_unidade', 'gerenciar_equipe', 'ver_auditoria', 'mudar_prazo_prometido', 'receber_avisos', 'transferir_clientes', 'ver_toda_carteira', 'chat_entre_unidades'], cards: [...IDS_CARDS], nivel: 1, verValores: true },
+    permissoes: { modulos: tudo(), especiais: ['exportar', 'conectar_whatsapp', 'ver_todas_conversas', 'atender_fila', 'ver_sala_ao_vivo', 'gerenciar_agentes', 'backup_unidade', 'gerenciar_equipe', 'ver_auditoria', 'mudar_prazo_prometido', 'receber_avisos', 'transferir_clientes', 'ver_toda_carteira', 'chat_entre_unidades', 'aprovar_desconto', 'aprovar_prazo', 'aprovar_disponibilidade', 'aprovar_pagamento', 'aprovar_fora_catalogo'], cards: [...IDS_CARDS], nivel: 1, verValores: true },
   },
   {
     nome: 'Atendente',
@@ -318,6 +323,16 @@ if (!redeDb.prepare("SELECT 1 FROM rede_migracoes WHERE nome = 'chat_entre_unida
   redeDb.prepare("INSERT INTO rede_migracoes (nome, feita_em) VALUES ('chat_entre_unidades_v2', ?)").run(new Date().toISOString());
 }
 
+if (!redeDb.prepare("SELECT 1 FROM rede_migracoes WHERE nome = 'human_approval_permissions_v1'").get()) {
+  const approvals = ['aprovar_desconto', 'aprovar_prazo', 'aprovar_disponibilidade', 'aprovar_pagamento', 'aprovar_fora_catalogo'];
+  for (const c of redeDb.prepare("SELECT id, permissoes_json FROM rede_cargos WHERE criado_por IS NULL AND nome = 'Gestor de unidade'").all()) {
+    const p = JSON.parse(c.permissoes_json || '{}');
+    p.especiais = [...new Set([...(p.especiais || []), ...approvals])];
+    redeDb.prepare('UPDATE rede_cargos SET permissoes_json = ? WHERE id = ?').run(JSON.stringify(p), c.id);
+  }
+  redeDb.prepare("INSERT INTO rede_migracoes (nome, feita_em) VALUES ('human_approval_permissions_v1', ?)").run(new Date().toISOString());
+}
+
 // V2: o cargo pronto "Recepcionista" chega para quem já tinha os cargos de antes (uma vez só).
 if (!redeDb.prepare("SELECT 1 FROM rede_migracoes WHERE nome = 'cargo_recepcionista_v2'").get()) {
   const m = MODELOS.find((x) => x.nome === 'Recepcionista');
@@ -491,7 +506,7 @@ const REGRAS = [
   [/^\/api\/mapa(\/|$)/, 'clientes'],
   [/^\/api\/(carteira|pos-venda)(\/|$)/, 'clientes'],
   [/^\/api\/(media|audio)\//, 'conversas'],
-  [/^\/api\/contacts\/[^/]+\/(messages|send|send-audio|audio-upload|image-upload|pix|followup|automation|notas|ai-retry)/, 'conversas'],
+  [/^\/api\/contacts\/[^/]+\/(messages|send|send-audio|audio-upload|image-upload|pix|followup|automation|notas|ai-retry|approvals)/, 'conversas'],
   [/^\/api\/contacts\/[^/]+\/transferir(\/|$)/, 'clientes', 'transferir_clientes'],
   [/^\/api\/contacts\/[^/]+\/avaliacoes$/, 'clientes'],
   [/^\/api\/(contacts|customers)(\/|$)/, 'clientes'],

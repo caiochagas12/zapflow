@@ -5,6 +5,13 @@ import { queryDataJudProcess, auditLeadWebsite } from './packs.mjs';
 import { attributeFromText } from './tracking.mjs';
 import { listCatalogProducts } from './catalog-v3.mjs';
 import { AGENT_SKILL_INSTRUCTIONS } from './agent-skills.mjs';
+import {
+  approvalPromptContext,
+  parseApprovalContract,
+  registerApprovalRequest,
+  registerApprovalRequests,
+  validateApprovalReply,
+} from './human-approval.mjs';
 import { CONNECTION_GROUPS, getDecryptedConnectionConfig } from './garimpo-system.mjs';
 import {
   calculateAiCost,
@@ -774,24 +781,27 @@ export function nowLine(now = new Date()) {
 const INTERNAL_MARKERS = [/SEGURANÇA OBRIGATÓRIA/i, /REGRA OBRIGATÓRIA DE CATÁLOGO/i, /Dossiê atual do cliente/i, /IDENTIDADE E REGRAS DA EMPRESA/i, /LISTA NEGRA/i, /JARGÕES E PALAVRAS PROIBIDAS/i, /Catálogo real consultado agora/i];
 
 /** A resposta repete pedaços do prompt interno ou da lista negra? */
-export function leaksInternalPrompt(text, companyProfile = null) {
+export function leaksInternalPrompt(text, companyProfile = null, internalIds = []) {
   const t = String(text || '');
   if (INTERNAL_MARKERS.some((re) => re.test(t))) return true;
+  if ((Array.isArray(internalIds) ? internalIds : []).some((id) => String(id || '').length >= 6 && t.includes(String(id)))) return true;
   const black = Array.isArray(companyProfile?.blacklist) ? companyProfile.blacklist : [];
   const low = t.toLowerCase();
   return black.filter((w) => String(w).trim().length >= 4).length >= 2 && black.filter((w) => low.includes(String(w).toLowerCase())).length >= 2;
 }
 
-export async function processIncomingMessage(contactId, text, { live = false, excludeMessageIds = [], isCurrent = () => true } = {}) {
+export async function processIncomingMessage(contactId, text, { live = false, excludeMessageIds = [], isCurrent = () => true, approvalId = null } = {}) {
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
   if (!contact) return null;
   try { attributeFromText(contactId, text); } catch {}
 
   const products = listCatalogProducts();
   const agents = db.prepare('SELECT * FROM agents WHERE active = 1').all();
+  const excluded = Array.isArray(excludeMessageIds) ? excludeMessageIds.filter(Boolean).map(String) : [];
+  const exclusionSql = excluded.length ? ` AND id NOT IN (${excluded.map(() => '?').join(',')})` : '';
   const history = db
-    .prepare(`SELECT sender, body FROM messages WHERE contact_id = ?${excludeMessageIds.length ? ` AND id NOT IN (${excludeMessageIds.map(() => '?').join(',')})` : ''} ORDER BY created_at DESC LIMIT 12`)
-    .all(contactId, ...excludeMessageIds)
+    .prepare(`SELECT sender, body FROM messages WHERE contact_id = ?${exclusionSql} ORDER BY created_at DESC LIMIT 12`)
+    .all(contactId, ...excluded)
     .reverse();
 
   // Detect niche super-power triggers automatically (CNJ number or Website URL)
@@ -886,6 +896,7 @@ export async function processIncomingMessage(contactId, text, { live = false, ex
     }).join('');
   } catch {}
   const combinados = combinadosEmTexto(contact.id);
+  const approvalContext = approvalPromptContext(contact.id, approvalId);
   const crmText = `Catálogo:\n${catalogSummary}\nDossiê:\n${JSON.stringify(dossier)}`;
   const systemPrompt = `${agentPromptText}${companyContextText}${skillPromptText}
 Responda em português do Brasil, de forma curta e humana (2 a 4 linhas, estilo WhatsApp).
@@ -895,7 +906,8 @@ REGRA OBRIGATÓRIA DE CATÁLOGO: use SOMENTE os preços e variações listados a
 Catálogo real consultado agora:
 ${catalogSummary || '(Nenhum item ativo no catálogo)'}
 Dossiê atual do cliente: ${JSON.stringify(dossier)}
-${combinados ? `Combinados da equipe com este cliente (siga sempre; são para você se orientar, não os cite como lista):\n${combinados}\n` : ''}${packInsight ? `Informação externa consultada agora: ${packInsight}` : ''}`;
+${combinados ? `Combinados da equipe com este cliente (siga sempre; são para você se orientar, não os cite como lista):\n${combinados}\n` : ''}${packInsight ? `Informação externa consultada agora: ${packInsight}` : ''}
+${approvalContext.text}`;
 
   const aiMessages = history.map((m) => ({
     role: m.sender === 'client' ? 'user' : 'assistant',
@@ -926,9 +938,47 @@ ${combinados ? `Combinados da equipe com este cliente (siga sempre; são para vo
 
   let replyText = res.text?.trim();
   if (!isCurrent()) return { stale: true, replyText: null };
+  if (approvalContext.approvalError) {
+    replyText = null;
+    res.error = approvalContext.approvalError;
+  }
+  const approvalContract = parseApprovalContract(replyText);
+  if (approvalContract?.kind === 'approval_requests') {
+    const registered = registerApprovalRequests({ contactId, agent: chosenAgent, contract: approvalContract, products });
+    if (!registered.ok) {
+      const failId = uid('msg');
+      const reason = String(registered.error || 'configuração de aprovação inválida').slice(0, 200);
+      db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(failId, contactId, 'ai', chosenAgent?.name || 'Agente IA', `A solicitação comercial precisa de decisões humanas, mas não pôde ser registrada (${reason}). Responda o cliente por aqui.`, JSON.stringify({ aiFailed: true, approvalConfigError: true, sent: false, reason }), new Date().toISOString());
+      return { messageId: failId, agentName: chosenAgent?.name || 'Agente IA', replyText: null, aiFailed: reason, approvalFailed: true };
+    }
+    replyText = `Encaminhei as solicitações de ${registered.approvals.map((approval) => approval.categoryLabel.toLowerCase()).join(', ')} para as pessoas responsáveis. Elas ainda não estão confirmadas; aviso você assim que houver decisões.`;
+    const msgId = uid('msg');
+    db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(msgId, contactId, 'ai', chosenAgent?.name || 'Agente IA', replyText, JSON.stringify({ byok: res.ok, humanApprovalIds: registered.approvals.map((approval) => approval.id), approvalAcknowledgement: true }), new Date().toISOString());
+    return { messageId: msgId, agentName: chosenAgent?.name || 'Agente IA', replyText, approvalRequested: registered.approvals.map((approval) => approval.id), usedBYOK: res.ok };
+  }
+  if (approvalContract?.kind === 'approval_request') {
+    const registered = registerApprovalRequest({ contactId, agent: chosenAgent, contract: approvalContract, products });
+    if (!registered.ok) {
+      const failId = uid('msg');
+      const reason = String(registered.error || 'configuração de aprovação inválida').slice(0, 200);
+      db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(failId, contactId, 'ai', chosenAgent?.name || 'Agente IA', `A solicitação comercial precisa de decisão humana, mas não pôde ser registrada (${reason}). Responda o cliente por aqui.`, JSON.stringify({ aiFailed: true, approvalConfigError: true, sent: false, reason }), new Date().toISOString());
+      return { messageId: failId, agentName: chosenAgent?.name || 'Agente IA', replyText: null, aiFailed: reason, approvalFailed: true };
+    }
+    const approval = registered.approval;
+    replyText = `Encaminhei sua solicitação de ${approval.categoryLabel.toLowerCase()} para uma pessoa responsável. Ainda não está confirmada; aviso você assim que houver uma decisão.`;
+    const msgId = uid('msg');
+    db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(msgId, contactId, 'ai', chosenAgent?.name || 'Agente IA', replyText, JSON.stringify({ byok: res.ok, humanApprovalId: approval.id, approvalAcknowledgement: true }), new Date().toISOString());
+    return { messageId: msgId, agentName: chosenAgent?.name || 'Agente IA', replyText, approvalRequested: approval.id, usedBYOK: res.ok };
+  }
+  if (approvalContract?.invalid) replyText = null;
+  else if (approvalContext.pending.length || approvalContext.approved || approvalContract?.kind === 'reply') {
+    const checkedReply = validateApprovalReply(approvalContract, approvalContext);
+    replyText = checkedReply.ok ? checkedReply.text : null;
+    if (!checkedReply.ok) res.error = checkedReply.error;
+  }
   // Trava de saída: se a resposta vazar trechos das instruções internas (efeito de um comando escondido
   // na mensagem, na legenda ou no áudio), ela não vai para o cliente.
-  if (replyText && leaksInternalPrompt(replyText, companyProfile)) {
+  if (replyText && leaksInternalPrompt(replyText, companyProfile, products.map((product) => product.id))) {
     replyText = 'Desculpe, não consigo ajudar com isso por aqui. Posso te ajudar com algum produto ou serviço?';
   }
   // Cliente de verdade no WhatsApp e a IA não respondeu (sem chave, sem saldo, erro, resposta vazia):
@@ -938,7 +988,7 @@ ${combinados ? `Combinados da equipe com este cliente (siga sempre; são para vo
     const failId = uid('msg');
     db.prepare(
       'INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(failId, contactId, 'ai', chosenAgent?.name || 'Agente IA', `⚠️ A IA não respondeu (${motivo}). Responda o cliente por aqui.`, JSON.stringify({ aiFailed: true, sent: false, reason: `A IA não respondeu: ${motivo}` }), new Date().toISOString());
+    ).run(failId, contactId, 'ai', chosenAgent?.name || 'Agente IA', `⚠️ A IA não respondeu (${motivo}). Responda o cliente por aqui.`, JSON.stringify({ aiFailed: true, sent: false, reason: `A IA não respondeu: ${motivo}`, ...(approvalId ? { humanApprovalId: approvalId } : {}) }), new Date().toISOString());
     return { messageId: failId, agentName: chosenAgent?.name || 'Agente IA', replyText: null, aiFailed: motivo, packInsight, usedBYOK: false };
   }
   if (!replyText) {
@@ -994,7 +1044,7 @@ ${combinados ? `Combinados da equipe com este cliente (siga sempre; são para vo
   const msgId = uid('msg');
   db.prepare(
     'INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).run(msgId, contactId, 'ai', chosenAgent?.name || 'Agente IA', replyText, JSON.stringify({ packInsight, byok: res.ok }), now);
+  ).run(msgId, contactId, 'ai', chosenAgent?.name || 'Agente IA', replyText, JSON.stringify({ packInsight, byok: res.ok, ...(approvalId ? { humanApprovalId: approvalId, approvalContinuation: true } : {}) }), now);
 
   return {
     messageId: msgId,

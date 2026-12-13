@@ -14,7 +14,7 @@ import { registerPerfilRoutes } from './perfil.mjs';
 import { registerVerComoRoutes, verComoMiddleware } from './ver-como.mjs';
 import { nivelEmpresaMiddleware, registerPadroesRoutes } from './padroes.mjs';
 import { auditoriaMiddleware } from './auditoria.mjs';
-import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, retryFailedAiTurn } from './inbound.mjs';
+import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, retryFailedAiTurn, continueAfterHumanApproval } from './inbound.mjs';
 import {
   securityHeadersMiddleware,
   strictCorsMiddleware,
@@ -43,6 +43,7 @@ import { registerRelatoriosRedeRoutes } from './relatorios-rede.mjs';
 import { registerAtendimentoRoutes, assumirSeLivre, autorDaMensagem } from './atendimento.mjs';
 import { registerSetoresRoutes } from './setores.mjs';
 import { registerNotasInternasRoutes, notasComoMensagens } from './notas-internas.mjs';
+import { approvalsAsMessages, recoverInterruptedApprovals, registerHumanApprovalRoutes } from './human-approval.mjs';
 import { registerRastroRoutes, autorDaRequisicao } from './rastro.mjs';
 import { registerProcessosRoutes } from './processos.mjs';
 import { registerAjustesRoutes } from './ajustes.mjs';
@@ -547,6 +548,13 @@ registerWhatsAppWebhookRoutes(app, {
 });
 registerNumerosRoutes(app);
 registerAtendimentoRoutes(app);
+registerHumanApprovalRoutes(app, {
+  continueApproval: (approval) => continueAfterHumanApproval(approval.id, (text) => {
+    const contact = db.prepare('SELECT phone FROM contacts WHERE id = ?').get(approval.contactId);
+    if (!contact) return { sent: false, reason: 'Contato não encontrado.' };
+    return sendWhatsAppText(contact.phone, text, { typing: false });
+  }),
+});
 registerSetoresRoutes(app);
 registerNotasInternasRoutes(app);
 registerRastroRoutes(app);
@@ -1218,7 +1226,7 @@ app.get('/api/contacts/:id/messages', (req, res) => {
   // ?notas=1: a tela da equipe pede as notas internas junto, na ordem do tempo.
   // Sem o parâmetro (integrações, MCP), a resposta continua só com as mensagens.
   if (req.query.notas === '1') {
-    const tudo = [...rows, ...notasComoMensagens(req.params.id)].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+    const tudo = [...rows, ...notasComoMensagens(req.params.id), ...approvalsAsMessages(req.params.id, req.authUser?.id)].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
     return res.json(tudo);
   }
   res.json(rows);
@@ -2000,6 +2008,15 @@ app.listen(PORT, HOST, () => {
     for (const unidadeId of idsDasUnidadesAtivas()) {
       try {
         retomarNumerosDaUnidade(unidadeId);
+        void naUnidade(unidadeId, async () => {
+          for (const approval of recoverInterruptedApprovals()) {
+            await continueAfterHumanApproval(approval.id, (text) => {
+              const contact = db.prepare('SELECT phone FROM contacts WHERE id = ?').get(approval.contactId);
+              if (!contact) return { sent: false, reason: 'Contato não encontrado.' };
+              return sendWhatsAppText(contact.phone, text, { typing: false });
+            });
+          }
+        });
       } catch (err) {
         console.error('[whatsapp] não reconectou os números da unidade', unidadeId, err?.message || err);
       }

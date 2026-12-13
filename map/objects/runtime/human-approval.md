@@ -1,16 +1,18 @@
 ---
 type: object
-status: candidate
-universe: planned
-revision: 89640d9
+status: verified
+universe: live
+revision: working-tree-human-approval-v1
 verified: 2026-12-13
 ---
 # Aprovação humana comercial
 
-O objeto `human_approvals` não existe na árvore limpa. A instalação operacional possui uma pendência persistente por unidade e conversa, com categorias comerciais, responsável, fingerprint e consumo único, mas esse contrato ainda não foi portado.
+`server/human-approval.mjs` instala e migra a tabela `human_approvals` por unidade. Cada registro liga contato, turno, agente, categoria, termos originais/solicitados, versão, decisão e estado de continuação. O fingerprint único deduplica solicitações pendentes; `consumed_at`/`consumed_message_id` garantem consumo único.
 
-## Integração futura
+## Contrato efetivo
 
-Quando for portado, o objeto deverá ligar agente, turno, pedido, categoria, termos, produto e decisão autorizada sem permitir que texto livre do LLM aprove uma operação. A validação deverá usar o catálogo da unidade e respeitar as permissões existentes.
+As cinco categorias são `discount`, `deadline`, `availability`, `payment` e `out_of_catalog`. A validação ocorre no backend com o catálogo da unidade; texto livre do LLM nunca é uma decisão. `decideApproval` exige sessão, unidade, permissão específica, versão atual e rejeita o próprio solicitante. A resposta autorizada é renderizada deterministicamente por `renderAuthorizedReply`.
 
-**Impacto previsto.** O objeto atingirá persistência, `ai.mjs`, `inbound.mjs`, rotas de decisão, permissões e a Central. Não há implementação ou teste deste objeto nesta etapa.
+O módulo preserva recuperação após reinício e entrega ambígua: estados `generating`/`generated` sem mensagem exigem retomada; envio incerto gera `recovery_required` e aviso interno, bloqueando reenvio inseguro.
+
+**Limitação conhecida.** A validação usa IDs de produtos já presentes no catálogo; o Catalog Resolution Fix (identificadores adicionados ao prompt) não foi portado nesta etapa. A superfície visual está em `src/App.tsx` e os testes em `scripts/test-human-approval*.mjs`.

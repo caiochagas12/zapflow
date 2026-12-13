@@ -3,7 +3,7 @@
 
 - [Perfil e skills do agente](agent-and-skills.md) (verified)
 - [Conversa, mensagem e persistência](conversation-and-message.md) (verified)
-- [Aprovação humana comercial](human-approval.md) (candidate)
+- [Aprovação humana comercial](human-approval.md) (verified)
 - [Provedor LLM e término da resposta](llm-provider.md) (verified)
 - [Produto, preço e disponibilidade](product-catalog.md) (verified)
 - [Transporte WhatsApp](whatsapp-transport.md) (verified)

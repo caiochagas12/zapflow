@@ -2,6 +2,6 @@
 # Processes
 
 - [Seleção do agente](agent-routing.md) (verified)
-- [Solicitação, decisão e continuação humana](human-approval.md) (candidate)
+- [Solicitação, decisão e continuação humana](human-approval.md) (verified)
 - [Pausa e retomada pelo atendente](human-handoff.md) (verified)
 - [Da entrada até a resposta](inbound-to-reply.md) (verified)

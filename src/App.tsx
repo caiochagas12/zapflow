@@ -135,6 +135,15 @@ function lazyNamed<M, K extends keyof M>(load: () => Promise<M>, key: K): M[K] {
     }
   }) as unknown as M[K];
 }
+function formatApprovalTerms(value: Record<string, unknown> | null | undefined) {
+  const labels: Record<string, string> = { amount: 'Valor', currency: 'Moeda', productId: 'Produto', deadline: 'Prazo', availability: 'Disponibilidade', paymentTerms: 'Pagamento', description: 'Condição' };
+  const entries = Object.entries(value || {}).filter(([, item]) => item !== null && item !== undefined && item !== '');
+  if (!entries.length) return 'Sem condição adicional';
+  return entries.map(([key, item]) => {
+    const shown = key === 'amount' && Number.isFinite(Number(item)) ? Number(item).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : String(item);
+    return `${labels[key] || key}: ${shown}`;
+  }).join(' · ');
+}
 const WorkflowCanvas = lazyNamed(() => import('./components/WorkflowCanvas'), 'WorkflowCanvas');
 const CustomersModule = lazyNamed(() => import('./components/CustomersModule'), 'CustomersModule');
 const ProcessosModule = lazyNamed(() => import('./components/ProcessosModule'), 'ProcessosModule');
@@ -331,6 +340,8 @@ export default function App() {
   const [selectedContactId, setSelectedContactId] = useState<string>('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [retryingAiMessageId, setRetryingAiMessageId] = useState<string | null>(null);
+  const [decidingApprovalId, setDecidingApprovalId] = useState<string | null>(null);
+  const [approvalDrafts, setApprovalDrafts] = useState<Record<string, string>>({});
   const [composerText, setComposerText] = useState('');
   const composerRef = useRef<HTMLInputElement>(null);
   const [sendMode, setSendMode] = useState<ModoEnvio>(MODO_PADRAO);
@@ -1145,6 +1156,29 @@ export default function App() {
     } finally {
       setRetryingAiMessageId(null);
     }
+  };
+
+  const decideHumanApproval = async (message: ChatMessage, action: 'approve' | 'reject' | 'counter' | 'assume') => {
+    const approval = message.meta?.approval;
+    if (!selectedContactId || !approval || decidingApprovalId) return;
+    const draft = String(approvalDrafts[approval.id] || '').trim();
+    if (action === 'counter' && !draft) { showToast('Informe a contraproposta ou condição autorizada.'); return; }
+    const terms = action === 'counter'
+      ? approval.category === 'discount' ? { ...approval.requested, amount: Number(draft.replace(',', '.')), currency: 'BRL' }
+        : approval.category === 'deadline' ? { deadline: draft }
+          : approval.category === 'availability' ? { availability: draft }
+            : approval.category === 'payment' ? { paymentTerms: draft } : { description: draft }
+      : undefined;
+    if (action === 'counter' && approval.category === 'discount' && !Number.isFinite(Number(terms?.amount))) { showToast('Informe um valor numérico para a contraproposta.'); return; }
+    setDecidingApprovalId(approval.id);
+    try {
+      const res = await fetch(`/api/contacts/${selectedContactId}/approvals/${approval.id}/decision`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, version: approval.version, terms, ...(action === 'reject' ? { reason: draft || 'Solicitação recusada.' } : { note: draft }) }) });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.ok) throw new Error(out.error || `o servidor respondeu ${res.status}`);
+      await Promise.all([loadMessages(selectedContactId), loadBootstrap()]);
+      showToast(action === 'assume' ? 'Atendimento assumido e IA pausada.' : out.continuation?.scheduled ? 'Decisão salva; resposta agendada.' : 'Decisão salva e atendimento continuado.');
+    } catch (error) { showToast(error instanceof Error ? error.message : 'Não foi possível registrar a decisão.'); await loadMessages(selectedContactId); }
+    finally { setDecidingApprovalId(null); }
   };
 
   useEffect(() => {
@@ -2686,6 +2720,18 @@ export default function App() {
                         const novoDia = !ant || !mesmoDia(new Date(ant.created_at), quando);
                         const primeira = novoDia || !ant || ant.sender === 'note' || (ant.sender === 'client') !== isClient;
                         const auto = Boolean((m.meta as any)?.automatica);
+                        if (m.sender === 'approval' && m.meta?.approval) {
+                          const approval = m.meta.approval;
+                          const pending = approval.status === 'pending';
+                          const busy = decidingApprovalId === approval.id;
+                          return <React.Fragment key={m.id}>
+                            {novoDia && !Number.isNaN(quando.getTime()) && <Selo forte>{rotuloDia(quando)}</Selo>}
+                            <section className={`approval-card approval-${approval.status}`} aria-label={`Aprovação humana: ${approval.categoryLabel}`}>
+                              <header className="approval-card-head"><span className="approval-card-icon"><ShieldAlert size={17} /></span><div><strong>Decisão humana · {approval.categoryLabel}</strong><span>Solicitada por {approval.agentName} · {hhmm}</span></div><span className="approval-status">{pending ? 'Aguardando' : approval.status === 'approved' ? 'Aprovada' : approval.status === 'countered' ? 'Contraproposta' : approval.status === 'rejected' ? 'Recusada' : approval.status === 'assumed' ? 'Assumida' : 'Substituída'}</span></header>
+                              <div className="approval-card-body"><p>{approval.summary}</p>{approval.request?.customerRequest && <div className="approval-customer-request"><strong>Pedido do cliente:</strong> {approval.request.customerRequest}</div>}<div className="approval-terms-grid"><div><span>Condição original</span><strong>{formatApprovalTerms(approval.original)}</strong></div><div><span>Solicitação</span><strong>{formatApprovalTerms(approval.requested)}</strong></div></div>{!pending && approval.decision && <div className="approval-decision"><strong>Decisão de {approval.decidedByName || 'responsável'}:</strong> {approval.decision.reason || approval.decision.note || formatApprovalTerms(approval.decision.terms)}</div>}{pending && approval.canDecide && <><label className="approval-counter-field"><span>{approval.category === 'discount' ? 'Valor da contraproposta (R$)' : 'Contraproposta, motivo ou condição autorizada'}</span><input className="input" value={approvalDrafts[approval.id] || ''} onChange={(e) => setApprovalDrafts((current) => ({ ...current, [approval.id]: e.target.value }))} disabled={busy} /></label><div className="approval-actions"><button className="btn btn-acao" type="button" disabled={busy} onClick={() => decideHumanApproval(m, 'approve')}><Check size={14} /> Aprovar</button><button className="btn" type="button" disabled={busy} onClick={() => decideHumanApproval(m, 'counter')}><RefreshCw size={14} /> Contrapropor</button><button className="btn" type="button" disabled={busy} onClick={() => decideHumanApproval(m, 'reject')}><X size={14} /> Recusar</button><button className="btn btn-quieto" type="button" disabled={busy} onClick={() => decideHumanApproval(m, 'assume')}><UserPlus size={14} /> Assumir</button></div></>}{pending && !approval.canDecide && <div className="approval-readonly">Aguardando uma pessoa com permissão para esta categoria.</div>}</div>
+                            </section>
+                          </React.Fragment>;
+                        }
                         if (m.sender === 'note') {
                           const minha = (m.meta as any)?.autorId === authUser?.id;
                           return (

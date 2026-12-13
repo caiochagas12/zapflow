@@ -121,7 +121,7 @@ export interface Contact {
 export interface ChatMessage {
   id: string;
   contact_id: string;
-  sender: 'client' | 'ai' | 'human' | 'system' | 'note'; // 'note' = nota interna, só a equipe vê
+  sender: 'client' | 'ai' | 'human' | 'system' | 'note' | 'approval'; // 'note' = nota interna, só a equipe vê
   agent_name?: string | null;
   body: string;
   meta?: {
@@ -138,6 +138,7 @@ export interface ChatMessage {
       description: string;
       key: string;
     };
+    approval?: any;
   };
   created_at: string;
 }

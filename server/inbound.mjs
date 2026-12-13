@@ -4,6 +4,7 @@
 import { db, getSetting, setSetting, uid, unidadeAtualId, naUnidade } from './db.mjs';
 import { processIncomingMessage } from './ai.mjs';
 import { contatoPorTelefone } from './telefone.mjs';
+import { claimApprovalContinuation, consumeApproval, getApproval, markContinuation, requireApprovalRecovery } from './human-approval.mjs';
 
 const FUSO = 'America/Sao_Paulo';
 
@@ -224,9 +225,26 @@ async function replyWithAi(contactId, text, send, options = {}) {
   const current = () => (aiTurn.get(key) || 0) === ticket && !updatedSince(contactId, anchor) && !isAutomationPaused(db.prepare('SELECT ai_paused_until FROM contacts WHERE id = ?').get(contactId));
   aiGenerationInFlight.add(key);
   try {
-    const reply = await processIncomingMessage(contactId, pendingClientText(contactId) || text, { live: true, isCurrent: current });
-    if (reply?.replyText && current()) recordSendResult(reply.messageId, await sendSafely(send, reply.replyText));
-    else if (reply?.messageId && !current()) db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.stale', json('true'), '$.sent', json('false'), '$.reason', ?) WHERE id = ?").run('Resposta descartada: conversa atualizada ou intervenção humana.', reply.messageId);
+    const approvalId = options.approvalId || null;
+    const reply = await processIncomingMessage(contactId, pendingClientText(contactId) || text, { live: true, isCurrent: current, approvalId });
+    if (reply?.replyText && current()) {
+      if (approvalId) markContinuation(approvalId, 'generated', reply.messageId);
+      const sent = await sendSafely(send, reply.replyText);
+      recordSendResult(reply.messageId, sent);
+      if (approvalId) {
+        if (Boolean(sent.sent ?? sent.sentViaWhatsApp)) consumeApproval(approvalId, reply.messageId);
+        else if (sent.ambiguous) {
+          requireApprovalRecovery(approvalId, reply.messageId);
+          db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.approvalDeliveryAmbiguous', json('true'), '$.sent', json('false'), '$.reason', ?) WHERE id = ?").run(sent.reason || 'Resultado do envio pelo WhatsApp incerto.', reply.messageId);
+        } else {
+          markContinuation(approvalId, 'delivery_failed', reply.messageId);
+          db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.aiFailed', json('true'), '$.approvalDeliveryFailed', json('true'), '$.reason', ?) WHERE id = ?").run(sent.reason || 'Falha no envio pelo WhatsApp.', reply.messageId);
+        }
+      }
+    } else if (approvalId) {
+      if (reply?.messageId && !current()) db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.stale', json('true'), '$.sent', json('false'), '$.reason', ?) WHERE id = ?").run('Resposta descartada: conversa atualizada ou intervenção humana.', reply.messageId);
+      markContinuation(approvalId, current() ? 'failed' : 'stale', reply?.messageId || null);
+    } else if (reply?.messageId && !current()) db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.stale', json('true'), '$.sent', json('false'), '$.reason', ?) WHERE id = ?").run('Resposta descartada: conversa atualizada ou intervenção humana.', reply.messageId);
     return reply;
   } finally {
     aiGenerationInFlight.delete(key);
@@ -258,7 +276,7 @@ export async function retryFailedAiTurn(contactId, failureMessageId, send) {
   if (!failure) return { ok: false, error: 'Aviso de falha não encontrado.' };
   const meta = JSON.parse(failure.meta_json || '{}');
   if (meta.retryResolved) return { ok: false, error: 'Este aviso já foi recuperado.' };
-  if (meta.deliveryAmbiguous) return { ok: false, ambiguous: true, error: 'A entrega anterior ficou incerta; confirme a conversa antes de tentar novamente.' };
+  if (meta.deliveryAmbiguous || meta.approvalDeliveryAmbiguous) return { ok: false, ambiguous: true, error: 'A entrega anterior ficou incerta; confirme a conversa antes de tentar novamente.' };
   if (!meta.aiFailed) return { ok: false, error: 'Esta mensagem não é um aviso de falha da IA.' };
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
   if (!contact) return { ok: false, error: 'Contato não encontrado.' };
@@ -270,19 +288,39 @@ export async function retryFailedAiTurn(contactId, failureMessageId, send) {
   aiRetryInFlight.add(key);
   try {
     const current = () => !updatedSince(contactId, failure.rowid) && !isAutomationPaused(db.prepare('SELECT ai_paused_until FROM contacts WHERE id = ?').get(contactId));
-    const reply = await processIncomingMessage(contactId, originalText, { live: true, excludeMessageIds: [failure.id], isCurrent: current });
-    if (!reply?.replyText) return { ok: false, ...reply };
+    const approvalId = meta.humanApprovalId || null;
+    if (approvalId && !claimApprovalContinuation(approvalId)) return { ok: false, stale: true, error: 'A autorização já foi usada ou está sendo processada.' };
+    if (approvalId && meta.approvalDeliveryFailed) {
+      if (!current()) { markContinuation(approvalId, 'stale', failure.id); return { ok: false, stale: true, error: 'A conversa mudou desde a falha de envio.' }; }
+      const resent = await sendSafely(send, failure.body);
+      recordSendResult(failure.id, resent);
+      if (Boolean(resent.sent ?? resent.sentViaWhatsApp)) {
+        consumeApproval(approvalId, failure.id);
+        db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.retryResolved', json('true'), '$.aiFailed', json('false')) WHERE id = ?").run(failure.id);
+        return { ok: true, messageId: failure.id, replyText: failure.body, sent: true, reusedGeneratedReply: true };
+      }
+      if (resent.ambiguous) { requireApprovalRecovery(approvalId, failure.id); return { ok: false, ambiguous: true, error: 'O resultado do envio ficou incerto; confira a conversa antes de tentar novamente.' }; }
+      markContinuation(approvalId, 'delivery_failed', failure.id);
+      return { ok: false, messageId: failure.id, replyText: failure.body, sent: false, error: resent.reason || 'Falha no envio pelo WhatsApp.' };
+    }
+    const reply = await processIncomingMessage(contactId, originalText, { live: true, excludeMessageIds: [failure.id], isCurrent: current, approvalId });
+    if (!reply?.replyText) { if (approvalId) markContinuation(approvalId, 'failed', reply?.messageId || null); return { ok: false, ...reply }; }
     if (!current()) {
       db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.stale', json('true'), '$.sent', json('false'), '$.reason', ?) WHERE id = ?").run('Resposta descartada: conversa atualizada durante a tentativa.', reply.messageId);
       return { ok: false, stale: true, error: 'A conversa foi atualizada durante a tentativa; a resposta não foi enviada.' };
     }
     const sent = await sendSafely(send, reply.replyText);
     recordSendResult(reply.messageId, sent);
+    if (approvalId && Boolean(sent.sent ?? sent.sentViaWhatsApp)) consumeApproval(approvalId, reply.messageId);
+    if (approvalId && sent.ambiguous) { requireApprovalRecovery(approvalId, reply.messageId); return { ok: false, ambiguous: true, error: 'A entrega ficou incerta; confirme a conversa antes de tentar novamente.' }; }
     if (sent.ambiguous) {
       db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.deliveryAmbiguous', json('true'), '$.retryReplyId', ?) WHERE id = ?").run(reply.messageId, failure.id);
       return { ok: false, ambiguous: true, error: 'A entrega ficou incerta; confirme a conversa antes de tentar novamente.' };
     }
-    if (!Boolean(sent.sent ?? sent.sentViaWhatsApp)) return { ok: false, error: sent.reason || 'Falha no envio pelo WhatsApp.' };
+    if (!Boolean(sent.sent ?? sent.sentViaWhatsApp)) {
+      if (approvalId) markContinuation(approvalId, 'delivery_failed', reply.messageId);
+      return { ok: false, error: sent.reason || 'Falha no envio pelo WhatsApp.' };
+    }
     db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.retryResolved', json('true'), '$.retryReplyId', ?) WHERE id = ?").run(reply.messageId, failure.id);
     return { ok: true, ...reply, sent: Boolean(sent.sent ?? sent.sentViaWhatsApp) };
   } finally {
@@ -293,6 +331,19 @@ export async function retryFailedAiTurn(contactId, failureMessageId, send) {
       queueMicrotask(() => { void replyWithAi(pending.contactId, pending.text, pending.send, pending.options); });
     }
   }
+}
+
+export async function continueAfterHumanApproval(approvalId, send) {
+  const approval = getApproval(approvalId);
+  if (!approval || !['approved', 'rejected', 'countered'].includes(approval.status)) return { ok: false, error: 'Decisão de aprovação inválida.' };
+  const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(approval.contactId);
+  if (!contact) return { ok: false, error: 'Contato não encontrado.' };
+  if (isAutomationPaused(contact)) { markContinuation(approval.id, 'blocked'); return { ok: false, blocked: true, error: 'A automação foi pausada por atendimento humano.' }; }
+  const latestClient = db.prepare("SELECT rowid FROM messages WHERE contact_id = ? AND sender = 'client' ORDER BY rowid DESC LIMIT 1").get(approval.contactId)?.rowid || 0;
+  if (latestClient > approval.turnRowid) { markContinuation(approval.id, 'stale'); return { ok: false, stale: true, error: 'O pedido mudou depois da decisão; a autorização não será aplicada.' }; }
+  if (!claimApprovalContinuation(approval.id)) return { ok: false, stale: true, error: 'A autorização já foi usada ou está sendo processada.' };
+  const reply = await replyWithAi(approval.contactId, '', send, { approvalId: approval.id });
+  return { ok: Boolean(reply?.replyText), scheduled: Boolean(reply?.scheduled), messageId: reply?.messageId || null, aiFailed: reply?.aiFailed || null };
 }
 
 // Tudo o que o cliente mandou desde a última resposta (nossa ou do atendente), numa mensagem só:
