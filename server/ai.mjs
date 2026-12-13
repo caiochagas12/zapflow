@@ -1,3 +1,4 @@
+import { getAgentRouting, initialAgent, unavailableAgent } from './agent-routing.mjs';
 import { db, getSetting, operationTimezone, setSetting, uid } from './db.mjs';
 import { combinadosEmTexto } from './combinados.mjs';
 import { queryDataJudProcess, auditLeadWebsite } from './packs.mjs';
@@ -618,7 +619,10 @@ export async function processIncomingMessage(contactId, text, { live = false } =
 
   // Detect niche super-power triggers automatically (CNJ number or Website URL)
   let packInsight = '';
-  let chosenAgent = agents.find((a) => a.role === 'sdr') || agents[0];
+  const routing = getAgentRouting();
+  const single = routing.mode === 'single';
+  let chosenAgent = initialAgent(routing, agents);
+  const routingError = single && !chosenAgent;
   // Ferramenta de nicho só roda no negócio que ligou o pacote: link não vira auditoria de agência numa
   // barbearia, e Pix copia e cola (começa com 20 dígitos) não vira número de processo.
   const packs = getSetting('active_packs', []);
@@ -627,22 +631,25 @@ export async function processIncomingMessage(contactId, text, { live = false } =
   const cnjMatch = isPackActive('advogado') && !looksLikePix ? text.match(/\d{7}-?\d{2}\.?\d{4}\.?\d\.?\d{2}\.?\d{4}/) : null;
   const urlMatch = isPackActive('agencia') ? text.match(/https?:\/\/[^\s]+/i) : null;
 
-  if (cnjMatch) {
-    chosenAgent = agents.find((a) => a.niche === 'advogado') || chosenAgent;
+  if (!routingError && cnjMatch) {
+    if (!single) chosenAgent = agents.find((a) => a.niche === 'advogado') || chosenAgent;
     const dj = await queryDataJudProcess(cnjMatch[0]);
     if (dj.ok) {
       packInsight = `[DataJud CNJ · ${dj.tribunal}] Classe: ${dj.classe}. Órgão: ${dj.orgaoJulgador}. ${dj.resumoCliente}`;
     } else {
       packInsight = `[DataJud CNJ] ${dj.error}`;
     }
-  } else if (urlMatch) {
+  } else if (!routingError && urlMatch) {
     const audit = await auditLeadWebsite(urlMatch[0]);
     if (audit.ok) {
       packInsight = `[Auditoria de Site] ${audit.pitchHook}`;
     }
   } else if (/pre[çc]o|valor|proposta|quanto custa|or[çc]amento/i.test(text)) {
-    chosenAgent = agents.find((a) => a.role === 'closer') || chosenAgent;
+    if (!single) chosenAgent = agents.find((a) => a.role === 'closer') || chosenAgent;
   }
+
+  const selectedAgent = single ? initialAgent(routing, agents) : chosenAgent;
+  chosenAgent = selectedAgent;
 
   const catalogSummary = products
     .filter((p) => p.item_type !== 'raw_material')
@@ -718,7 +725,7 @@ ${combinados ? `Combinados da equipe com este cliente (siga sempre; são para vo
     content: m.body,
   }));
 
-  const res = await callBYOK({
+  const res = routingError ? { ok: false, error: unavailableAgent } : await callBYOK({
     system: systemPrompt,
     messages: aiMessages,
     maxTokens: 320,
@@ -747,7 +754,7 @@ ${combinados ? `Combinados da equipe com este cliente (siga sempre; são para vo
   }
   // Cliente de verdade no WhatsApp e a IA não respondeu (sem chave, sem saldo, erro, resposta vazia):
   // nada vai para o cliente. Fica um aviso na conversa, marcado "não enviada", para a equipe responder.
-  if (!replyText && live) {
+  if (!replyText && (live || routingError || single)) {
     const motivo = res.noKey ? 'nenhuma chave de IA configurada' : String(res.error || 'resposta vazia').slice(0, 200);
     const failId = uid('msg');
     db.prepare(

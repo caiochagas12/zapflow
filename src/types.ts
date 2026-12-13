@@ -474,6 +474,10 @@ export interface WhatsAppStatus {
 export interface BootstrapData {
   contacts: Contact[];
   agents: AgentItem[];
+  agentRouting: {
+    mode: 'automatic' | 'single';
+    primaryAgentId: string | null;
+  };
   importedAgentSkills?: AgentSkillItem[];
   /** Gerencia os agentes de todos, as ferramentas e as automações. */
   gereAgentes?: boolean;

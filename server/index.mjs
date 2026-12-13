@@ -96,6 +96,7 @@ import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
 import { fetchGitHubSkill } from './agent-skills.mjs';
 import { createAgentUpdateHandler } from './agent-update.mjs';
+import { getAgentRouting, saveAgentRouting } from './agent-routing.mjs';
 import { getGoogleCalendarStatus, listMeetingsDetailed, registerGoogleCalendarRoutes } from './google-calendar.mjs';
 // Por último: os índices precisam de todas as tabelas já criadas pelos módulos acima.
 import './indices.mjs';
@@ -445,6 +446,7 @@ app.get('/api/bootstrap', async (req, res) => {
     contacts,
     contatosVersao: versaoContatosAntes,
     agents,
+    agentRouting: getAgentRouting(),
     importedAgentSkills,
     gereAgentes: gereAgentes(req),
     companyProfile,
@@ -1531,6 +1533,15 @@ app.put('/api/workflows/:id', (req, res) => {
 });
 
 // --- Agents ---
+app.put('/api/settings/agent-routing', (req, res) => {
+  try {
+    const config = saveAgentRouting(req.body || {});
+    res.json({ ok: true, agentRouting: config });
+  } catch (error) {
+    res.status(400).json({ ok: false, error: error.message || 'Configuração de roteamento inválida.' });
+  }
+});
+
 app.post('/api/agents', (req, res) => {
   const { name, role = 'sdr', niche = 'geral', system_prompt, tools = [], skills = [] } = req.body || {};
   if (!name || !system_prompt) return res.status(400).json({ error: 'Nome e prompt são obrigatórios.' });

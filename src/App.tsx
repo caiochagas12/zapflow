@@ -353,6 +353,9 @@ export default function App() {
   const [newAgentPrompt, setNewAgentPrompt] = useState('');
   const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [agentRoutingMode, setAgentRoutingMode] = useState<'automatic' | 'single'>('automatic');
+  const [primaryAgentId, setPrimaryAgentId] = useState<string>('');
+  const [savingAgentRouting, setSavingAgentRouting] = useState(false);
   const [skillSearch, setSkillSearch] = useState('');
   const [skillCategoryFilter, setSkillCategoryFilter] = useState('Todas');
   const [skillsAgentFilter, setSkillsAgentFilter] = useState('todos');
@@ -1002,6 +1005,29 @@ export default function App() {
     } finally {
       skillSavesInFlight.current.delete(agentId);
       setSavingSkillAgents([...skillSavesInFlight.current]);
+    }
+  };
+
+  useEffect(() => {
+    if (!data?.agentRouting) return;
+    setAgentRoutingMode(data.agentRouting.mode);
+    setPrimaryAgentId(data.agentRouting.primaryAgentId || '');
+  }, [data?.agentRouting]);
+
+  const saveAgentRouting = async () => {
+    setSavingAgentRouting(true);
+    try {
+      const response = await fetch('/api/settings/agent-routing', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: agentRoutingMode, primaryAgentId: agentRoutingMode === 'single' ? primaryAgentId : null }),
+      });
+      const result = await response.json();
+      if (!response.ok) return showToast(result.error || 'Não foi possível salvar o roteamento');
+      setData(previous => previous ? { ...previous, agentRouting: result.agentRouting } : previous);
+      showToast('Roteamento salvo');
+    } finally {
+      setSavingAgentRouting(false);
     }
   };
 
@@ -3697,6 +3723,33 @@ export default function App() {
               {/* SUB-ABA 3: AGENTES CONFIGURADOS + FORMULÁRIO SOB DEMANDA */}
               {agentsSubTab === 'agentes' && (
                 <>
+                  <section className="folha" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div className="folha-titulo">Roteamento do atendimento</div>
+                    <p className="agent-detail-hint">Escolha se cada conversa deve seguir as regras automáticas ou permanecer com um agente principal.</p>
+                    <div className="grade-2">
+                      <div>
+                        <label className="rotulo">Modo</label>
+                        <select className="select" value={agentRoutingMode} onChange={(event) => setAgentRoutingMode(event.target.value as 'automatic' | 'single')}>
+                          <option value="automatic">Roteamento automático</option>
+                          <option value="single">Agente único</option>
+                        </select>
+                      </div>
+                      {agentRoutingMode === 'single' && (
+                        <div>
+                          <label className="rotulo">Agente principal</label>
+                          <select className="select" value={primaryAgentId} onChange={(event) => setPrimaryAgentId(event.target.value)}>
+                            <option value="">Selecione um agente ativo</option>
+                            {data.agents.filter((agent) => agent.active).map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <button className="btn btn-acao" type="button" disabled={savingAgentRouting || (agentRoutingMode === 'single' && !primaryAgentId)} onClick={saveAgentRouting}>
+                        {savingAgentRouting ? 'Salvando...' : 'Salvar roteamento'}
+                      </button>
+                    </div>
+                  </section>
                   {showNewAgentForm && (
                     <section className="folha" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                       <div className="folha-titulo">{editingAgentId ? 'Editar agente' : 'Criar agente'}</div>
