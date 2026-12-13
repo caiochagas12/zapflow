@@ -156,7 +156,12 @@ function plainObject(value) {
 }
 
 function catalogProduct(products, id) {
-  return Array.isArray(products) ? products.find((p) => String(p.id) === String(id || '')) : null;
+  const candidate = Array.isArray(products) ? products.find((p) => String(p.id) === String(id || '')) : null;
+  if (!candidate) return null;
+  // A lista recebida pelo prompt deve ser a da unidade atual; a consulta local
+  // impede que um contrato injete um produto de outra unidade ou um objeto forjado.
+  const current = db.prepare('SELECT id, name, category, description, price, active FROM products WHERE id = ?').get(String(id || ''));
+  return current?.active ? { ...candidate, ...current } : null;
 }
 
 export function validateApprovalRequest(contract, products = []) {
@@ -210,6 +215,15 @@ export function canDecideApproval(userId, category, unitId = unidadeAtualId()) {
   const user = redeDb.prepare('SELECT dono, ativo FROM auth_users WHERE id = ?').get(userId);
   if (!user?.ativo) return false;
   return Boolean(user.dono) || temEspecial(permissoesNaUnidade(userId, unitId), APPROVAL_CATEGORIES[category].permission);
+}
+
+export function approvalCatalogIsCurrent(approval) {
+  const productId = approval?.requested?.productId || approval?.original?.productId || approval?.request?.productId;
+  if (!productId) return true;
+  const product = db.prepare('SELECT id, active, price FROM products WHERE id = ?').get(String(productId));
+  if (!product?.active) return false;
+  if (approval.category === 'discount' && Number(product.price) !== Number(approval.original?.amount)) return false;
+  return true;
 }
 
 export function registerApprovalRequest({ contactId, agent, contract, products = [] }) {
@@ -342,6 +356,11 @@ export function markContinuation(approvalId, status, messageId = null) {
 }
 
 export function claimApprovalContinuation(approvalId) {
+  const currentApproval = getApproval(approvalId);
+  if (currentApproval && currentApproval.status !== 'rejected' && !approvalCatalogIsCurrent(currentApproval)) {
+    markContinuation(approvalId, 'stale');
+    return false;
+  }
   const now = new Date().toISOString();
   const result = db.prepare(`UPDATE human_approvals
     SET continuation_status = 'generating', continuation_started_at = ?, continuation_attempts = continuation_attempts + 1, updated_at = ?
@@ -444,6 +463,7 @@ export function decideApproval({ contactId, approvalId, action, expectedVersion,
   if (Number(expectedVersion) !== approval.version) throw Object.assign(new Error('A solicitação mudou. Atualize a conversa antes de decidir.'), { status: 409, code: 'VERSAO_OBSOLETA' });
   const latestClient = db.prepare("SELECT rowid FROM messages WHERE contact_id = ? AND sender = 'client' ORDER BY rowid DESC LIMIT 1").get(contactId)?.rowid || 0;
   if (latestClient > approval.turnRowid) throw Object.assign(new Error('O pedido mudou depois da solicitação. Substitua a pendência antes de decidir.'), { status: 409, code: 'PEDIDO_ALTERADO' });
+  if (action !== 'reject' && !approvalCatalogIsCurrent(approval)) throw Object.assign(new Error('O produto ou preço mudou desde a solicitação. Atualize o atendimento antes de autorizar.'), { status: 409, code: 'CATALOGO_OBSOLETO' });
   const decision = normalizedDecision(action, approval, body);
   const status = { approve: 'approved', reject: 'rejected', counter: 'countered', assume: 'assumed' }[action];
   const now = new Date().toISOString();

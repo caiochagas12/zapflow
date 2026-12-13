@@ -2,7 +2,7 @@
 type: object
 status: verified
 universe: live
-revision: working-tree-human-approval-v1
+revision: working-tree-catalog-resolution-fix
 verified: 2026-12-13
 ---
 # Aprovação humana comercial
@@ -11,8 +11,8 @@ verified: 2026-12-13
 
 ## Contrato efetivo
 
-As cinco categorias são `discount`, `deadline`, `availability`, `payment` e `out_of_catalog`. A validação ocorre no backend com o catálogo da unidade; texto livre do LLM nunca é uma decisão. `decideApproval` exige sessão, unidade, permissão específica, versão atual e rejeita o próprio solicitante. A resposta autorizada é renderizada deterministicamente por `renderAuthorizedReply`.
+As cinco categorias são `discount`, `deadline`, `availability`, `payment` e `out_of_catalog`. O prompt interno lista cada produto comercial com seu `productId` exato e instrui o LLM a copiá-lo sem expô-lo. A validação ocorre no backend com o catálogo da unidade e confirma o ID na base local; texto livre do LLM nunca é uma decisão. `decideApproval` exige sessão, unidade, permissão específica, versão atual e rejeita o próprio solicitante. A resposta autorizada é renderizada deterministicamente por `renderAuthorizedReply`.
 
 O módulo preserva recuperação após reinício e entrega ambígua: estados `generating`/`generated` sem mensagem exigem retomada; envio incerto gera `recovery_required` e aviso interno, bloqueando reenvio inseguro.
 
-**Limitação conhecida.** A validação usa IDs de produtos já presentes no catálogo; o Catalog Resolution Fix (identificadores adicionados ao prompt) não foi portado nesta etapa. A superfície visual está em `src/App.tsx` e os testes em `scripts/test-human-approval*.mjs`.
+**Privacidade e escopo.** IDs são contexto interno: `leaksInternalPrompt` bloqueia sua saída e as mensagens de cliente não os incluem. Não há resolução aproximada por nome; nomes semelhantes exigem que o modelo selecione um ID exato listado. A superfície visual está em `src/App.tsx` e os testes em `scripts/test-human-approval*.mjs`.
