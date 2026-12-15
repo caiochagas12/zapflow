@@ -236,6 +236,7 @@ export function initCatalogV3Schema() {
       created_at TEXT NOT NULL
     );
   `);
+  try { db.exec('ALTER TABLE order_item_snapshots ADD COLUMN line_id TEXT'); } catch {}
 
   // Migração não-destrutiva: ajusta itens legados com stock < 0 para service + track_stock=0
   try {
@@ -1028,7 +1029,7 @@ function aggregateConsumptionItems(items) {
  * - 'confirmed': converte reserva em baixa definitiva (ou executa baixa se ainda não feita), idempotente.
  * - 'canceled': libera reserva se 'reserved', ou devolve estoque/insumos se 'deducted', idempotente.
  */
-export function applyOrderStockLifecycle(order, event, { actor = 'system', skipTransaction = false } = {}) {
+export function applyOrderStockLifecycle(order, event, { actor = 'system', skipTransaction = false, lineId = null } = {}) {
   if (!order?.id || !order.product_id) return { ok: true, skipped: true };
   const prod = db.prepare('SELECT * FROM products WHERE id = ?').get(order.product_id);
   if (!prod) return { ok: true, skipped: true };
@@ -1040,7 +1041,9 @@ export function applyOrderStockLifecycle(order, event, { actor = 'system', skipT
 
   // Snapshot imutável de composição e custo no momento da venda
   const ensureSnapshot = () => {
-    const existingSnap = db.prepare('SELECT * FROM order_item_snapshots WHERE order_id = ?').get(order.id);
+    const existingSnap = lineId
+      ? db.prepare('SELECT * FROM order_item_snapshots WHERE order_id = ? AND line_id = ?').get(order.id, lineId)
+      : db.prepare('SELECT * FROM order_item_snapshots WHERE order_id = ? AND line_id IS NULL').get(order.id);
     if (existingSnap) return existingSnap;
     const tree = aggregateConsumptionItems(expandConsumptionTree(prod.id, qty));
     const unitCost = ['composite', 'kit'].includes(prod.item_type) ? computeCompositeCost(prod.id) : roundMoney(Number(prod.cost || 0));
@@ -1048,12 +1051,13 @@ export function applyOrderStockLifecycle(order, event, { actor = 'system', skipT
     const snapId = uid('osnp');
     db.prepare(
       `INSERT INTO order_item_snapshots (
-        id, order_id, product_id, variant_id, item_name, item_type, quantity, unit,
+        id, order_id, line_id, product_id, variant_id, item_name, item_type, quantity, unit,
         unit_price, unit_cost, total_cost, composition_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       snapId,
       order.id,
+      lineId,
       prod.id,
       order.variant_id || null,
       order.item_name || prod.name,
@@ -1066,7 +1070,7 @@ export function applyOrderStockLifecycle(order, event, { actor = 'system', skipT
       JSON.stringify(tree),
       now
     );
-    db.prepare('UPDATE orders SET unit_cost = ?, total_cost = ? WHERE id = ?').run(unitCost, totalCost, order.id);
+    if (!lineId) db.prepare('UPDATE orders SET unit_cost = ?, total_cost = ? WHERE id = ?').run(unitCost, totalCost, order.id);
     return db.prepare('SELECT * FROM order_item_snapshots WHERE id = ?').get(snapId);
   };
 
@@ -1084,7 +1088,10 @@ export function applyOrderStockLifecycle(order, event, { actor = 'system', skipT
     const cancelMoves = db
       .prepare("SELECT COUNT(*) AS c FROM stock_movements WHERE dedupe_key LIKE 'ord_cancel_%' AND dedupe_key LIKE ?")
       .get(`%:${order.id}:%`).c;
-    const key = (base) => (cancelMoves ? `${base}:c${cancelMoves}` : base);
+    const key = (base) => {
+      const scoped = lineId ? `${base}:${lineId}` : base;
+      return cancelMoves ? `${scoped}:c${cancelMoves}` : scoped;
+    };
 
     if (event === 'created') {
       if (curState === 'reserved' || curState === 'deducted') {

@@ -8,6 +8,7 @@
 import { db, getSetting, setSetting, uid, aoAbrirUnidade } from './db.mjs';
 import { logFinanceAudit, syncOrderToFinance } from './finance-v3.mjs';
 import { applyOrderStockLifecycle } from './catalog-v3.mjs';
+import { listOrderLines } from './order-lines.mjs';
 import { todasAsEtapas, funilDaEtapa, PRINCIPAL } from './funis.mjs';
 
 export function initKanbanSchema() {
@@ -338,7 +339,15 @@ export function moveKanbanCard({
       } else if (finEntry && Number(finEntry.paid_cents || 0) > 0) {
         financeSyncNote = 'Pedido cancelado — há valor já recebido no Financeiro que exige estorno manual.';
       }
-      if (cur.stock_state && cur.stock_state !== 'none') {
+      const lines = listOrderLines(entityId);
+      if (lines.length) {
+        for (const line of lines) {
+          const sr = applyOrderStockLifecycle({ ...cur, product_id: line.product_id, variant_id: line.variant_id, item_name: line.item_name, quantity: line.ordered_qty, total_amount: line.line_total_cents / 100, stock_state: line.stock_state }, 'canceled', { actor, skipTransaction: true, lineId: line.id });
+          db.prepare('UPDATE order_lines SET stock_state=?, updated_at=? WHERE id=?').run(sr?.stockState || line.stock_state, now, line.id);
+          stockRestored = stockRestored || Boolean(sr?.stockRestored);
+        }
+        db.prepare("UPDATE orders SET stock_state = CASE WHEN EXISTS (SELECT 1 FROM order_lines WHERE order_id = ? AND stock_state IN ('reserved','deducted')) THEN 'reserved' WHEN EXISTS (SELECT 1 FROM order_lines WHERE order_id = ? AND stock_state = 'returned') THEN 'returned' ELSE 'released' END WHERE id = ?").run(entityId, entityId, entityId);
+      } else if (cur.stock_state && cur.stock_state !== 'none') {
         const sr = applyOrderStockLifecycle(cur, 'canceled', { actor, skipTransaction: true });
         stockRestored = Boolean(sr?.stockRestored);
       } else if (cur.product_id && Number(cur.quantity) > 0) {
@@ -354,7 +363,15 @@ export function moveKanbanCard({
     // Execução/confirmação de pedido: converte reserva em baixa definitiva (sem duplicar!)
     if (toStage !== 'cancelado' && toStage !== 'recebido' && fromStage !== toStage) {
       const latestForStock = db.prepare('SELECT * FROM orders WHERE id = ?').get(entityId);
-      if (latestForStock && latestForStock.product_id && latestForStock.stock_state !== 'deducted') {
+      const lines = listOrderLines(entityId);
+      if (lines.length) {
+        for (const line of lines) {
+          if (line.product_id && line.stock_state !== 'deducted') {
+            const sr = applyOrderStockLifecycle({ ...latestForStock, product_id: line.product_id, variant_id: line.variant_id, item_name: line.item_name, quantity: line.ordered_qty, total_amount: line.line_total_cents / 100, stock_state: line.stock_state }, 'confirmed', { actor, skipTransaction: true, lineId: line.id });
+            db.prepare('UPDATE order_lines SET stock_state=?, updated_at=? WHERE id=?').run(sr?.stockState || 'deducted', now, line.id);
+          }
+        }
+      } else if (latestForStock && latestForStock.product_id && latestForStock.stock_state !== 'deducted') {
         applyOrderStockLifecycle(latestForStock, 'confirmed', { actor, skipTransaction: true });
       }
     }
@@ -374,7 +391,15 @@ export function moveKanbanCard({
         financeSyncNote = 'Título financeiro reaberto como a receber.';
       }
       const reopened = db.prepare('SELECT * FROM orders WHERE id = ?').get(entityId);
-      if (reopened && reopened.product_id) {
+      const lines = listOrderLines(entityId);
+      if (lines.length) {
+        for (const line of lines) {
+          if (line.product_id) {
+            const sr = applyOrderStockLifecycle({ ...reopened, product_id: line.product_id, variant_id: line.variant_id, item_name: line.item_name, quantity: line.ordered_qty, total_amount: line.line_total_cents / 100, stock_state: line.stock_state }, toStage === 'recebido' ? 'created' : 'confirmed', { actor, skipTransaction: true, lineId: line.id });
+            db.prepare('UPDATE order_lines SET stock_state=?, updated_at=? WHERE id=?').run(sr?.stockState || line.stock_state, now, line.id);
+          }
+        }
+      } else if (reopened && reopened.product_id) {
         applyOrderStockLifecycle(reopened, toStage === 'recebido' ? 'created' : 'confirmed', { actor, skipTransaction: true });
       }
     }

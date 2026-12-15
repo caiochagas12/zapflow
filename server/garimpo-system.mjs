@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, setSetting, uid, comUnidade, inicioDoDiaLocal } from './db.mjs';
+import { ordersWithLines } from './order-lines.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
@@ -1053,7 +1054,7 @@ export function registerSystemRoutes(app, deps) {
     res.json({ ok: true, meetings: rows });
   });
   app.get('/api/v1/orders', authenticateApiKey, (_req, res) => {
-    const rows = db.prepare('SELECT * FROM orders ORDER BY created_at DESC').all().map((o) => ({ ...o }));
+    const rows = ordersWithLines(db.prepare('SELECT * FROM orders ORDER BY created_at DESC').all());
     res.json({ ok: true, orders: rows });
   });
   app.get('/api/v1/agents', authenticateApiKey, (_req, res) => {

@@ -5,5 +5,6 @@
 - [Conversa, mensagem e persistência](conversation-and-message.md) (verified)
 - [Aprovação humana comercial](human-approval.md) (verified)
 - [Provedor LLM e término da resposta](llm-provider.md) (verified)
+- [Pedido e linhas de pedido](order-lines.md) (verified)
 - [Produto, preço e disponibilidade](product-catalog.md) (verified)
 - [Transporte WhatsApp](whatsapp-transport.md) (verified)

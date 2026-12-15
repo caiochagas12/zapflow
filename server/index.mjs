@@ -93,6 +93,7 @@ import { registerFinanceV3Routes } from './finance-routes-v3.mjs';
 import { computeFinancialOverview, syncLegacyExpenseToFinance, syncOrderToFinance } from './finance-v3.mjs';
 import { registerCatalogV3Routes } from './catalog-routes-v3.mjs';
 import { applyOrderStockLifecycle, createCatalogProduct } from './catalog-v3.mjs';
+import { insertOrderLines, listOrderLines, normalizeOrderItems, ordersWithLines, syncLegacyOrderAggregate } from './order-lines.mjs';
 import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
 import { fetchGitHubSkill } from './agent-skills.mjs';
@@ -420,7 +421,7 @@ app.get('/api/bootstrap', async (req, res) => {
   const proposals = db.prepare('SELECT p.*, c.name as contact_name FROM proposals p LEFT JOIN contacts c ON c.id = p.contact_id ORDER BY p.created_at DESC').all();
   const meetings = listMeetingsDetailed();
   const suppliers = db.prepare('SELECT * FROM suppliers ORDER BY created_at DESC').all();
-  const orders = db.prepare('SELECT * FROM orders ORDER BY sort_order ASC, created_at DESC').all();
+  const orders = ordersWithLines(db.prepare('SELECT * FROM orders ORDER BY sort_order ASC, created_at DESC').all());
   const expenses = db.prepare('SELECT * FROM expenses ORDER BY created_at DESC').all();
   // Cabeçalhos das ferramentas levam chave (Authorization, X-Api-Key): a tela só precisa dos nomes.
   const customTools = db.prepare('SELECT * FROM custom_tools ORDER BY created_at DESC').all().map(({ headers_json, ...t }) => ({
@@ -1776,14 +1777,23 @@ app.post('/api/suppliers/:id/order-restock', async (req, res) => {
 
 // --- Operational Orders (Reserva/Baixa automática de estoque e insumos via Catálogo 3.0!) ---
 app.post('/api/orders', (req, res) => {
-  const { contact_id = null, customer_name, product_id = null, variant_id = null, item_name, quantity = 1, total_amount, notes = '' } = req.body || {};
-  const qty = Math.max(1, Number(quantity) || 1);
-  let prod = product_id ? db.prepare('SELECT * FROM products WHERE id = ?').get(product_id) : null;
-  const finalItem = item_name || prod?.name || 'Pedido';
-  const finalAmount = total_amount !== undefined && total_amount !== '' ? Number(total_amount) : (prod ? Number(prod.price) * qty : 0);
-  if (!Number.isFinite(finalAmount) || finalAmount < 0) {
-    return res.status(400).json({ ok: false, error: 'Valor do pedido inválido: informe um número maior ou igual a zero.' });
+  const { contact_id = null, customer_name, notes = '' } = req.body || {};
+  let normalized;
+  try {
+    const raw = Array.isArray(req.body?.items) && req.body.items.length ? req.body.items : [req.body || {}];
+    const enriched = raw.map((item) => {
+      const product = item.product_id ? db.prepare('SELECT * FROM products WHERE id = ?').get(item.product_id) : null;
+      return { ...item, item_name: item.item_name || product?.name || 'Pedido', unit: item.unit || product?.unit || 'un', product_price: product?.price };
+    });
+    normalized = normalizeOrderItems({ ...req.body, items: enriched });
+  } catch (err) {
+    return res.status(err.statusCode || 400).json({ ok: false, error: err.message });
   }
+  const first = normalized.lines[0];
+  const qty = first.quantity;
+  const finalItem = first.item_name || 'Pedido';
+  const finalAmount = normalized.totalCents / 100;
+  const firstProd = first.product_id ? db.prepare('SELECT * FROM products WHERE id = ?').get(first.product_id) : null;
   const finalCustomer = customer_name || (contact_id ? db.prepare('SELECT name FROM contacts WHERE id = ?').get(contact_id)?.name : '') || 'Cliente avulso';
 
   const id = uid('ord');
@@ -1793,10 +1803,24 @@ app.post('/api/orders', (req, res) => {
     db.exec('BEGIN');
     db.prepare(
       'INSERT INTO orders (id, contact_id, customer_name, product_id, variant_id, item_name, quantity, total_amount, op_stage, notes, stock_state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(id, contact_id || null, finalCustomer, prod?.id || null, variant_id || null, finalItem, qty, finalAmount, 'recebido', notes, 'none', now);
-
+    ).run(id, contact_id || null, finalCustomer, firstProd?.id || null, first.variant_id || null, finalItem, qty, finalAmount, 'recebido', notes, 'none', now);
+    insertOrderLines(id, normalized.lines, now);
     const insertedOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
-    stockResult = applyOrderStockLifecycle(insertedOrder, 'created', { actor: 'owner', skipTransaction: true });
+    const results = [];
+    for (const line of listOrderLines(id)) {
+      const lineResult = applyOrderStockLifecycle({ ...insertedOrder, product_id: line.product_id, variant_id: line.variant_id, item_name: line.item_name, quantity: line.ordered_qty, total_amount: line.line_total_cents / 100, stock_state: line.stock_state }, 'created', { actor: 'owner', skipTransaction: true, lineId: line.id });
+      db.prepare('UPDATE order_lines SET stock_state=?, unit_cost_cents=COALESCE(?, unit_cost_cents), cost_status=CASE WHEN ? IS NULL THEN cost_status ELSE \'confirmed\' END, updated_at=? WHERE id=?').run(
+        lineResult.stockState || 'none',
+        lineResult.unitCost === undefined || lineResult.unitCost === null ? null : Math.round(Number(lineResult.unitCost) * 100),
+        lineResult.unitCost === undefined || lineResult.unitCost === null ? null : lineResult.unitCost,
+        now,
+        line.id
+      );
+      results.push(lineResult);
+    }
+    db.prepare("UPDATE orders SET stock_state = CASE WHEN EXISTS (SELECT 1 FROM order_lines WHERE order_id = ? AND stock_state = 'deducted') THEN 'deducted' WHEN EXISTS (SELECT 1 FROM order_lines WHERE order_id = ? AND stock_state = 'reserved') THEN 'reserved' ELSE 'none' END WHERE id = ?").run(id, id, id);
+    syncLegacyOrderAggregate(id);
+    stockResult = { stockState: db.prepare('SELECT stock_state FROM orders WHERE id = ?').get(id).stock_state, lowStockAlerts: results.flatMap((r) => r.lowStockAlerts || []) };
     db.exec('COMMIT');
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch {}
@@ -1834,13 +1858,17 @@ app.post('/api/orders', (req, res) => {
     note: 'Pedido registrado na esteira operacional.',
     meta: { totalAmount: finalAmount, quantity: qty, stockState: stockResult?.stockState || 'none' },
   });
-  res.json({ ok: true, order: savedOrder, stockState: stockResult?.stockState || 'none', lowStockAlert, lowStockAlerts: stockResult?.lowStockAlerts || [] });
+  res.json({ ok: true, order: ordersWithLines([savedOrder])[0], stockState: stockResult?.stockState || 'none', lowStockAlert, lowStockAlerts: stockResult?.lowStockAlerts || [] });
 });
 
 app.patch('/api/orders/:id', (req, res) => {
   const cur = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
   if (!cur) return res.status(404).json({ ok: false, error: 'Pedido não encontrado' });
-  const { op_stage, notes, quantity, total_amount, toIndex } = req.body || {};
+  const { op_stage, notes, quantity, total_amount, items, toIndex } = req.body || {};
+  const currentLines = listOrderLines(cur.id);
+  if ((quantity !== undefined || total_amount !== undefined) && currentLines.length > 1 && !Array.isArray(items)) {
+    return res.status(409).json({ ok: false, error: 'Pedido com múltiplos itens exige edição pelo campo items.' });
+  }
   // Valida antes de mexer em etapa/estoque, para não aplicar metade do PATCH.
   if (total_amount !== undefined && !(Number.isFinite(Number(total_amount)) && Number(total_amount) >= 0)) {
     return res.status(400).json({ ok: false, error: 'Valor do pedido inválido: informe um número maior ou igual a zero.' });
@@ -1858,6 +1886,26 @@ app.patch('/api/orders/:id', (req, res) => {
       });
     } catch (err) {
       return res.status(err.statusCode || 400).json({ ok: false, error: err.message });
+    }
+  }
+
+  if (Array.isArray(items)) {
+    const existingLines = listOrderLines(cur.id);
+    if (existingLines.some((line) => ['reserved', 'deducted'].includes(line.stock_state))) {
+      return res.status(409).json({ ok: false, error: 'Itens com estoque reservado ou baixado não podem ser substituídos; ajuste a quantidade por item.' });
+    }
+    let normalized;
+    try { normalized = normalizeOrderItems({ items: items.map((item) => ({ ...item, product_price: item.product_id ? db.prepare('SELECT price FROM products WHERE id = ?').get(item.product_id)?.price : undefined })) }); }
+    catch (err) { return res.status(err.statusCode || 400).json({ ok: false, error: err.message }); }
+    try {
+      db.exec('BEGIN');
+      db.prepare('DELETE FROM order_lines WHERE order_id = ?').run(cur.id);
+      insertOrderLines(cur.id, normalized.lines, new Date().toISOString());
+      syncLegacyOrderAggregate(cur.id);
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch {}
+      return res.status(400).json({ ok: false, error: err.message });
     }
   }
 
@@ -1887,6 +1935,18 @@ app.patch('/api/orders/:id', (req, res) => {
         new Date().toISOString(),
         cur.id
       );
+      const line = db.prepare('SELECT * FROM order_lines WHERE order_id = ? ORDER BY created_at, id LIMIT 1').get(cur.id);
+      if (line) {
+        db.prepare('UPDATE order_lines SET ordered_qty=?, line_total_cents=?, unit_price_cents=?, stock_state=?, updated_at=? WHERE id=?').run(
+          nextQty,
+          Math.round(nextAmount * 100),
+          nextQty > 0 ? Math.floor(Math.round(nextAmount * 100) / nextQty) : 0,
+          db.prepare('SELECT stock_state FROM orders WHERE id = ?').get(cur.id)?.stock_state || line.stock_state,
+          new Date().toISOString(),
+          line.id
+        );
+        syncLegacyOrderAggregate(cur.id);
+      }
       db.exec('COMMIT');
     } catch (err) {
       db.exec('ROLLBACK');
@@ -1904,7 +1964,7 @@ app.patch('/api/orders/:id', (req, res) => {
   }
 
   const finalOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(cur.id);
-  res.json({ ok: true, ...finalOrder, paymentNotice: moveResult?.paymentNotice || null, stockRestored: moveResult?.stockRestored || false });
+  res.json({ ok: true, ...ordersWithLines([finalOrder])[0], paymentNotice: moveResult?.paymentNotice || null, stockRestored: moveResult?.stockRestored || false });
 });
 
 // --- Expenses (Motoboys, Insumos, Custos do Dia) ---
