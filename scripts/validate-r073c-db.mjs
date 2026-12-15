@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
+import path from 'node:path';
 import fs from 'node:fs';
 
 const file = process.argv[2] || '/app/data/crm.sqlite';
@@ -14,12 +15,27 @@ const orders = count('orders');
 const lines = count('order_lines');
 const issues = count('order_line_migration_issues');
 const snapshots = tables.has('order_item_snapshots') ? db.prepare('SELECT order_id, unit_cost, composition_json FROM order_item_snapshots ORDER BY order_id').all() : [];
+const failures = [];
+const assets = path.resolve(path.dirname(file), 'media', 'orders');
+if (tables.has('order_attachments')) {
+  for (const row of db.prepare('SELECT id, storage_relpath, size_bytes, sha256 FROM order_attachments').iterate()) {
+    const full = path.resolve(assets, row.storage_relpath);
+    if (!full.startsWith(assets + path.sep) || !fs.existsSync(full) ||
+        !fs.realpathSync(full).startsWith(fs.realpathSync(assets) + path.sep) ||
+        fs.statSync(full).size !== row.size_bytes ||
+        crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex') !== row.sha256) {
+      failures.push('Invalid attachment: ' + row.id);
+    }
+  }
+}
 const result = {
+  attachments: count('order_attachments'),
   file, orders, orderLines: lines, migrationIssues: issues,
   orderTotalCents: has('orders', 'total_amount') ? Math.round(Number(db.prepare('SELECT COALESCE(SUM(total_amount),0) n FROM orders WHERE total_amount >= 0').get().n) * 100) : null,
   financialEntries: count('fin_entries'), financialTotalCents: totals('fin_entries', 'amount_cents'),
-  inventoryMovements: count('inventory_movements'), inventoryBalances: count('inventory_balances'),
-  inventoryDelta: totals('inventory_movements', 'quantity'),
+  inventoryMovements: count('stock_movements'), inventoryBalances: count('products'),
+  inventoryStock: totals('products', 'stock'), reservedStock: totals('products', 'reserved_stock'),
+  payments: count('fin_entry_payments'), paidCents: totals('fin_entries', 'paid_cents'),
   snapshotHash: crypto.createHash('sha256').update(JSON.stringify(snapshots)).digest('hex'),
   integrity: db.prepare('PRAGMA integrity_check').get().integrity_check,
   foreignKeyViolations: db.prepare('PRAGMA foreign_key_check').all().length,
@@ -27,8 +43,7 @@ const result = {
   databaseSha256: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
 };
 db.close();
-const failures = [];
-for (const key of ['orders', 'orderLines', 'migrationIssues', 'orderTotalCents', 'snapshotHash']) {
+for (const key of Object.keys(expected)) {
   if (expected[key] !== undefined && result[key] !== expected[key]) failures.push(`${key}: expected ${expected[key]}, got ${result[key]}`);
 }
 if (result.integrity !== 'ok') failures.push(`integrity: ${result.integrity}`);

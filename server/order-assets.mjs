@@ -1,10 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, getSetting, uid, aoAbrirUnidade, unidadeAtualId } from './db.mjs';
+import { DATA_DIR, db, getSetting, uid, aoAbrirUnidade, unidadeAtualId } from './db.mjs';
 import { listOrderLines } from './order-lines.mjs';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
 const ASSET_DIR = path.join(DATA_DIR, 'media', 'orders');
 const MAX_BYTES = 10 * 1024 * 1024;
 const DEFAULT_BRAND = { name: "D'ARTES", primary: '#122F90', secondary: '#FD6748', background: '#FDF8EB' };
@@ -118,7 +117,17 @@ export function registerOrderAssetRoutes(app) {
     } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); }
   });
   app.get('/api/orders/:id/attachments', (req, res) => { const order = orderFor(req.params.id); if (!order) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); res.json({ ok: true, attachments: db.prepare('SELECT id, order_id, order_line_id, filename, mime, size_bytes, sha256, created_at FROM order_attachments WHERE order_id = ? ORDER BY created_at').all(order.id) }); });
-  app.get('/api/orders/:id/attachments/:attachmentId', (req, res) => { const a = db.prepare('SELECT * FROM order_attachments WHERE id = ? AND order_id = ?').get(req.params.attachmentId, req.params.id); if (!a) return res.status(404).json({ ok: false, error: 'Anexo não encontrado.' }); const full = path.resolve(ASSET_DIR, a.storage_relpath); if (!full.startsWith(`${path.resolve(ASSET_DIR)}${path.sep}`) || !fs.existsSync(full)) return res.status(404).json({ ok: false, error: 'Arquivo não encontrado.' }); res.type(a.mime); res.setHeader('Content-Disposition', `attachment; filename="${a.filename.replace(/"/g, '')}"`); res.send(fs.readFileSync(full)); });
+  app.get('/api/orders/:id/attachments/:attachmentId', (req, res) => {
+    const a = db.prepare('SELECT * FROM order_attachments WHERE id = ? AND order_id = ?').get(req.params.attachmentId, req.params.id);
+    if (!a) return res.status(404).json({ ok: false, error: 'Anexo não encontrado.' });
+    const full = path.resolve(ASSET_DIR, a.storage_relpath);
+    if (!full.startsWith(`${path.resolve(ASSET_DIR)}${path.sep}`) || !fs.existsSync(full)) return res.status(404).json({ ok: false, error: 'Arquivo não encontrado.' });
+    const bytes = fs.readFileSync(full);
+    if (crypto.createHash('sha256').update(bytes).digest('hex') !== a.sha256) {
+      return res.status(409).json({ ok: false, error: 'Anexo corrompido. Restaure o arquivo do backup.' });
+    }
+    res.type(a.mime); res.setHeader('Content-Disposition', `attachment; filename="${a.filename.replace(/"/g, '')}"`); res.send(bytes);
+  });
   app.post('/api/orders/:id/lines/:lineId/personalizations', (req, res) => { try { const line = lineFor(req.params.id, req.params.lineId); if (!line) fail('Linha do pedido não encontrada.', 404); const unitIndex = Number(req.body?.unitIndex); if (!Number.isInteger(unitIndex) || unitIndex < 1 || unitIndex > Number(line.ordered_qty)) fail('Unidade personalizada fora da quantidade do item.'); const id = uid('pers'); const now = new Date().toISOString(); db.prepare('INSERT INTO order_personalizations (id, order_line_id, unit_index, specs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, line.id, unitIndex, JSON.stringify(req.body?.specs || {}), now, now); res.status(201).json({ ok: true, personalization: { id, order_line_id: line.id, unit_index: unitIndex, specs: req.body?.specs || {}, created_at: now } }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.get('/api/orders/:id/personalizations', (req, res) => { if (!orderFor(req.params.id)) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); const rows = db.prepare('SELECT p.* FROM order_personalizations p JOIN order_lines l ON l.id = p.order_line_id WHERE l.order_id = ? ORDER BY l.id, p.unit_index').all(req.params.id).map((p) => ({ ...p, specs: JSON.parse(p.specs_json || '{}') })); res.json({ ok: true, personalizations: rows }); });
   app.get('/api/orders/:id/artwork', (req, res) => { if (!orderFor(req.params.id)) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); res.json({ ok: true, artwork: latestArtwork(req.params.id) }); });

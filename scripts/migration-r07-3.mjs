@@ -5,9 +5,9 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 
-const root = path.join(process.env.ZAPFLOW_DATA_DIR || '/tmp/zapflow-r073-data', 'run');
-fs.rmSync(root, { recursive: true, force: true });
-fs.mkdirSync(root, { recursive: true });
+const base = process.env.ZAPFLOW_DATA_DIR || '/tmp/zapflow-r073-data';
+fs.mkdirSync(base, { recursive: true });
+const root = fs.mkdtempSync(path.join(base, 'run-'));
 const dbPath = path.join(root, 'crm.sqlite');
 const backupPath = path.join(root, 'legacy-backup.sqlite');
 const totalOrders = 10000;
@@ -28,7 +28,7 @@ fs.copyFileSync(dbPath, backupPath);
 const manifest = (file) => {
   const conn = new DatabaseSync(file);
   const count = (sql) => Number(conn.prepare(sql).get().n);
-  const out = { orders: count('SELECT COUNT(*) n FROM orders'), snapshots: count('SELECT COUNT(*) n FROM order_item_snapshots'), totalCents: Math.round(Number(conn.prepare('SELECT COALESCE(SUM(total_amount),0) total FROM orders WHERE total_amount >= 0').get().total) * 100), sha: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
+  const out = { snapshotsHash: crypto.createHash('sha256').update(JSON.stringify(conn.prepare('SELECT order_id, unit_cost, composition_json FROM order_item_snapshots ORDER BY order_id').all())).digest('hex'), orders: count('SELECT COUNT(*) n FROM orders'), snapshots: count('SELECT COUNT(*) n FROM order_item_snapshots'), totalCents: Math.round(Number(conn.prepare('SELECT COALESCE(SUM(total_amount),0) total FROM orders WHERE total_amount >= 0').get().total) * 100), sha: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
   conn.close();
   return out;
 };
@@ -58,7 +58,14 @@ const integrity = conn.prepare('PRAGMA integrity_check').get().integrity_check;
 const foreignKeyViolations = conn.prepare('PRAGMA foreign_key_check').all().length;
 const journalMode = conn.prepare('PRAGMA journal_mode').get().journal_mode;
 const synchronous = conn.prepare('PRAGMA synchronous').get().synchronous;
-const snapshotsHash = crypto.createHash('sha256').update(JSON.stringify(conn.prepare('SELECT order_id, unit_cost, composition_json FROM order_item_snapshots ORDER BY order_id').all())).digest('hex');
+const snapshotsHash = migrated.snapshotsHash;
+const checkHistory = (state) => {
+  for (const key of ['orders', 'snapshots', 'snapshotsHash', 'totalCents']) {
+    assert.equal(state[key], legacyManifest[key], key);
+  }
+};
+checkHistory(migrated);
+assert.equal(conn.prepare('SELECT SUM(line_total_cents) AS n FROM order_lines').get().n, legacyManifest.totalCents);
 conn.close();
 assert.equal(migratedLines, totalOrders - inconsistent);
 assert.equal(issues, inconsistent);
@@ -81,6 +88,7 @@ const restoredLegacy = manifest(dbPath);
 assert.deepEqual(restoredLegacy, legacyManifest, 'backup restaura o manifesto legado');
 child = start();
 await waitReady(child);
+checkHistory(manifest(dbPath));
 const restoredLines = lineCounts();
 assert.equal(restoredLines, migratedLines, 're-migração após restauração converge');
 await stop(child, 'SIGTERM');

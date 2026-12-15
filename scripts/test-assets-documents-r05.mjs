@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { startTestServer } from './lib/servidor-de-teste.mjs';
 
-const t = await startTestServer();
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r05-'));
+const t = await startTestServer({ env: { ZAPFLOW_DATA_DIR: dir } });
 try {
   const created = await t.api('/api/orders', { method: 'POST', body: { customer_name: 'Cliente Sintético', notes: 'nota interna', items: [{ item_name: 'Arte teste', quantity: 2, unit_price: 12.34 }] } });
   assert.equal(created.status, 200, JSON.stringify(created));
@@ -30,5 +35,15 @@ try {
   assert.equal(docs[0].text.includes('nota interna'), false);
   const downloaded = await t.api(`/api/orders/${order.id}/attachments/${upload.json.attachment.id}`);
   assert.equal(downloaded.status, 200, downloaded.text);
+  const url = `/api/orders/${order.id}/attachments/${upload.json.attachment.id}`;
+  const rel = fs.readdirSync(dir, { recursive: true }).find(f => f.endsWith(upload.json.attachment.id + '.png'));
+  const file = path.join(dir, rel);
+  const backup = fs.readFileSync(file);
+  fs.unlinkSync(file);
+  assert.equal((await t.api(url)).status, 404);
+  fs.writeFileSync(file, Buffer.alloc(backup.length));
+  assert.equal((await t.api(url)).status, 409);
+  fs.writeFileSync(file, backup);
+  assert.deepEqual(Buffer.from(await (await t.raw(url)).arrayBuffer()), Buffer.from(png.split(',')[1], 'base64'));
   console.log('R05 assets/documents: PASS');
-} finally { t.stop(); }
+} finally { t.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
