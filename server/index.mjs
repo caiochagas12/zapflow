@@ -276,10 +276,11 @@ app.post('/api/kanban/move', (req, res) => {
       note: String(req.body?.note || ''),
       override: Boolean(req.body?.override),
       overrideReason: String(req.body?.overrideReason || ''),
+      expectedVersion: req.body?.expectedVersion ?? req.body?.aggregate_version,
     });
     res.json(out);
   } catch (err) {
-    res.status(err.statusCode || 400).json({ ok: false, error: err.message });
+    res.status(err.statusCode || 400).json({ ok: false, error: err.message, code: err.code, currentVersion: err.currentVersion });
   }
 });
 

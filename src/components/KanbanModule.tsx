@@ -345,7 +345,7 @@ export function KanbanModule({
       const res = await fetch('/api/kanban/move', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ board, entityId, toStage, toIndex }),
+        body: JSON.stringify({ board, entityId, toStage, toIndex, expectedVersion: board === 'operational' ? (snapshotOrders.find((o) => o.id === entityId) as any)?.aggregate_version : undefined }),
       });
       const out = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
       if (!res.ok || !out.ok) {

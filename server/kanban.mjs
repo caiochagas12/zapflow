@@ -161,6 +161,7 @@ export function moveKanbanCard({
   note = '',
   override = false,
   overrideReason = '',
+  expectedVersion,
 }) {
   if (!['commercial', 'operational'].includes(board)) {
     const err = new Error('Quadro inválido. Use "commercial" ou "operational".');
@@ -286,6 +287,10 @@ export function moveKanbanCard({
   }
 
   const fromStage = cur.op_stage;
+  if (expectedVersion !== undefined && Number(expectedVersion) !== Number(cur.aggregate_version || 1)) {
+    const err = new Error('O pedido foi alterado por outra pessoa. Atualize antes de mover.');
+    err.statusCode = 409; err.code = 'ORDER_VERSION_CONFLICT'; err.currentVersion = Number(cur.aggregate_version || 1); throw err;
+  }
   validateProductionTransition({ orderId: entityId, fromStage, toStage, override, overrideReason, actor });
   // Pedidos governados pelo R04 validam o sinal em qualquer entrada produtiva,
   // inclusive pelos IDs legados. Pedidos sem termos permanecem compatíveis.
@@ -311,7 +316,7 @@ export function moveKanbanCard({
 
   db.exec('BEGIN');
   try {
-    db.prepare('UPDATE orders SET op_stage = ?, sort_order = ?, updated_at = ? WHERE id = ?').run(
+    db.prepare('UPDATE orders SET op_stage = ?, sort_order = ?, aggregate_version = aggregate_version + 1, updated_at = ? WHERE id = ?').run(
       toStage,
       insertAt,
       now,
