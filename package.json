@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "start": "node server/index.mjs",
     "test": "node scripts/run-tests.mjs",
+    "e2e:r07.2a": "node scripts/e2e-r07-2a.mjs",
     "redefinir-senha": "node scripts/redefinir-senha.mjs"
   },
   "dependencies": {
@@ -28,6 +29,7 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
