@@ -9,12 +9,16 @@ try {
   const full = await make('upfront_100');
   const delivery = await make('delivery_100');
   const custom = await make('custom', 3333);
+  const legacy = (await api('/api/orders', { method: 'POST', body: { customer_name: 'Legado R04.1', items: [{ item_name: 'Legado', quantity: 1, total_amount: 10 }] } })).json.order;
+  assert.equal((await api(`/api/orders/${legacy.id}`, { method: 'PATCH', body: { op_stage: 'preparo' } })).status, 200, 'pedido sem termos explícitos preserva compatibilidade pré-R04');
   const orders = (await api('/api/bootstrap')).json.orders;
   assert.equal(orders.find((o) => o.id === half.id).financial.terms.depositRequiredCents, 5000);
   assert.equal(orders.find((o) => o.id === full.id).financial.terms.depositRequiredCents, 10000);
   assert.equal(orders.find((o) => o.id === delivery.id).financial.terms.depositRequiredCents, 0);
   assert.equal(orders.find((o) => o.id === custom.id).financial.terms.depositRequiredCents, 3333);
 
+  const blockedLegacyStage = await api(`/api/orders/${half.id}`, { method: 'PATCH', body: { op_stage: 'preparo' } });
+  assert.equal(blockedLegacyStage.status, 409, 'política R04 também vale para a etapa legada de produção');
   const blocked = await api(`/api/orders/${half.id}`, { method: 'PATCH', body: { op_stage: 'em_producao' } });
   assert.equal(blocked.status, 409, 'sinal pendente bloqueia produção');
   assert.throws(() => authorizeProductionException(half.id, { actor: 'user', reason: 'não autorizado' }), /Apenas gestor/);

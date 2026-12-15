@@ -286,9 +286,9 @@ export function moveKanbanCard({
 
   const fromStage = cur.op_stage;
   validateProductionTransition({ orderId: entityId, fromStage, toStage, override, overrideReason, actor });
-  // Compatibilidade: os IDs legados continuam aceitando movimentação; o bloqueio
-  // financeiro começa ao entrar na execução produtiva efetiva.
-  if (['em_producao', 'conferencia'].includes(toStage)) assertProductionAuthorized(entityId);
+  // Pedidos governados pelo R04 validam o sinal em qualquer entrada produtiva,
+  // inclusive pelos IDs legados. Pedidos sem termos permanecem compatíveis.
+  if (toStage !== 'recebido' && toStage !== 'cancelado') assertProductionAuthorized(entityId);
   validateProductionCompletion(entityId, toStage);
   const fromPosition = Number(cur.sort_order || 0);
 

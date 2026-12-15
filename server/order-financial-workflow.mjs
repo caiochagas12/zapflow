@@ -8,6 +8,7 @@ export function initOrderFinancialWorkflowSchema() {
   for (const sql of [
     "ALTER TABLE orders ADD COLUMN payment_terms_json TEXT NOT NULL DEFAULT '{}'",
     'ALTER TABLE orders ADD COLUMN deposit_required_cents INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE orders ADD COLUMN payment_policy_enforced INTEGER NOT NULL DEFAULT 0',
   ]) { try { db.exec(sql); } catch {} }
   db.exec(`
     CREATE TABLE IF NOT EXISTS order_production_exceptions (
@@ -35,7 +36,7 @@ export function setOrderPaymentTerms(orderId, { kind, customDepositCents } = {})
   const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
   if (!order) throw Object.assign(new Error('Pedido não encontrado.'), { statusCode: 404 });
   const terms = normalizeOrderTerms({ totalCents: toCents(order.total_amount), kind, customDepositCents });
-  db.prepare('UPDATE orders SET payment_terms_json = ?, deposit_required_cents = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(terms), terms.depositRequiredCents, new Date().toISOString(), orderId);
+  db.prepare('UPDATE orders SET payment_terms_json = ?, deposit_required_cents = ?, payment_policy_enforced = 1, updated_at = ? WHERE id = ?').run(JSON.stringify(terms), terms.depositRequiredCents, new Date().toISOString(), orderId);
   return orderFinancialSummary(orderId);
 }
 
@@ -69,6 +70,10 @@ export function orderFinancialSummary(orderId) {
 }
 
 export function assertProductionAuthorized(orderId) {
+  const order = db.prepare('SELECT payment_policy_enforced, payment_terms_json FROM orders WHERE id = ?').get(orderId);
+  let terms = {}; try { terms = JSON.parse(order?.payment_terms_json || '{}') || {}; } catch {}
+  const governed = Number(order?.payment_policy_enforced || 0) === 1 || TERMS.has(terms.kind);
+  if (!governed) return orderFinancialSummary(orderId);
   const summary = orderFinancialSummary(orderId);
   if (!summary || summary.depositOutstandingCents <= 0) return summary;
   const exception = db.prepare("SELECT * FROM order_production_exceptions WHERE order_id = ? AND active = 1 ORDER BY created_at DESC LIMIT 1").get(orderId);

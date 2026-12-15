@@ -1815,7 +1815,8 @@ app.post('/api/orders', (req, res) => {
     ).run(id, contact_id || null, finalCustomer, firstProd?.id || null, first.variant_id || null, finalItem, qty, finalAmount, 'recebido', notes, 'none', now);
     insertOrderLines(id, normalized.lines, now);
     instantiateProductionChecklists(id, listOrderLines(id));
-    initializeOrderPaymentTerms(id, req.body?.payment_terms || req.body?.paymentTerms || 'upfront_50', req.body?.custom_deposit_cents);
+    const hasPaymentPolicy = req.body?.payment_terms !== undefined || req.body?.paymentTerms !== undefined || req.body?.custom_deposit_cents !== undefined || req.body?.customDepositCents !== undefined;
+    if (hasPaymentPolicy) initializeOrderPaymentTerms(id, req.body?.payment_terms || req.body?.paymentTerms || 'upfront_50', req.body?.custom_deposit_cents ?? req.body?.customDepositCents);
     const insertedOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     const results = [];
     for (const line of listOrderLines(id)) {
