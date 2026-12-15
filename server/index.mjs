@@ -1881,6 +1881,10 @@ app.patch('/api/orders/:id', (req, res) => {
   const cur = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
   if (!cur) return res.status(404).json({ ok: false, error: 'Pedido não encontrado' });
   const { op_stage, notes, quantity, total_amount, items, toIndex, override, overrideReason } = req.body || {};
+  const expectedVersion = req.body?.expectedVersion ?? req.body?.aggregate_version;
+  if (expectedVersion !== undefined && Number(expectedVersion) !== Number(cur.aggregate_version || 1)) {
+    return res.status(409).json({ ok: false, code: 'ORDER_VERSION_CONFLICT', error: 'O pedido foi alterado por outra pessoa. Atualize antes de salvar.', currentVersion: Number(cur.aggregate_version || 1) });
+  }
   const currentLines = listOrderLines(cur.id);
   if ((quantity !== undefined || total_amount !== undefined) && currentLines.length > 1 && !Array.isArray(items)) {
     return res.status(409).json({ ok: false, error: 'Pedido com múltiplos itens exige edição pelo campo items.' });
@@ -1981,8 +1985,9 @@ app.patch('/api/orders/:id', (req, res) => {
     }
   }
 
+  if (expectedVersion !== undefined) db.prepare('UPDATE orders SET aggregate_version = aggregate_version + 1, updated_at = ? WHERE id = ?').run(new Date().toISOString(), cur.id);
   const finalOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(cur.id);
-  res.json({ ok: true, ...ordersWithLines([finalOrder])[0], paymentNotice: moveResult?.paymentNotice || null, stockRestored: moveResult?.stockRestored || false });
+  res.json({ ok: true, ...ordersWithLines([finalOrder])[0], version: Number(finalOrder.aggregate_version || 1), paymentNotice: moveResult?.paymentNotice || null, stockRestored: moveResult?.stockRestored || false });
 });
 
 // --- Expenses (Motoboys, Insumos, Custos do Dia) ---

@@ -4,6 +4,9 @@ const t = await startTestServer();
 try {
   const created = await t.api('/api/orders', { method: 'POST', body: { customer_name: 'Cliente R06', items: [{ item_name: 'Produto R06', quantity: 3, unit_price: 10 }] } });
   assert.equal(created.status, 200, JSON.stringify(created)); const id = created.json.order.id;
+  const version = Number(created.json.order.aggregate_version || 1);
+  const firstEdit = await t.api(`/api/orders/${id}`, { method: 'PATCH', body: { notes: 'primeira edição', expectedVersion: version } }); assert.equal(firstEdit.status, 200, JSON.stringify(firstEdit));
+  const staleEdit = await t.api(`/api/orders/${id}`, { method: 'PATCH', body: { notes: 'edição obsoleta', expectedVersion: version } }); assert.equal(staleEdit.status, 409); assert.equal(staleEdit.json.code, 'ORDER_VERSION_CONFLICT');
   const list = await t.api('/api/operations/orders?q=Cliente%20R06'); assert.equal(list.status, 200, JSON.stringify(list)); assert.equal(list.json.total, 1);
   const ws = await t.api('/api/operations/workspace'); assert.equal(ws.status, 200); assert.ok(ws.json.remainingByProduct.some((x) => x.product === 'Produto R06'));
   const log = await t.api(`/api/orders/${id}/logistics`, { method: 'PATCH', body: { state: 'retirada', expectedDeliveryAt: '2099-01-02', recipient: 'Cliente R06' } }); assert.equal(log.status, 200, JSON.stringify(log)); assert.equal(log.json.order.logistics_state, 'retirada');

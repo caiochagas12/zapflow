@@ -25,6 +25,8 @@ try {
   assert.equal(reviewed.status, 200, JSON.stringify(reviewed));
   const docs = await Promise.all(['quotation', 'service-order', 'internal-service-order'].map((name) => t.api(`/api/orders/${order.id}/documents/${name}`)));
   for (const doc of docs) { assert.equal(doc.status, 200, doc.text); assert.match(doc.text, /^%PDF-1\.4/); assert.match(doc.text, /Cliente Sint/); }
+  const rawQuotation = Buffer.from(await (await t.raw(`/api/orders/${order.id}/documents/quotation`)).arrayBuffer());
+  assert.ok(rawQuotation.includes(Buffer.from([0xE7])), 'PDF preserves Portuguese accents');
   assert.equal(docs[0].text.includes('nota interna'), false);
   const downloaded = await t.api(`/api/orders/${order.id}/attachments/${upload.json.attachment.id}`);
   assert.equal(downloaded.status, 200, downloaded.text);

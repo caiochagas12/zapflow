@@ -86,15 +86,17 @@ function orderDocument(orderId, kind) {
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${htmlEscape(title)}</title><style>:root{--primary:${htmlEscape(brand.primary)};--secondary:${htmlEscape(brand.secondary)};--bg:${htmlEscape(brand.background)}}body{font-family:Arial,sans-serif;background:var(--bg);color:#172033;padding:32px}h1{color:var(--primary);border-bottom:4px solid var(--secondary)}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left}</style></head><body><h1>${htmlEscape(brand.name)} · ${htmlEscape(title)}</h1><p>Cliente: ${customer}</p><p>Pedido: ${htmlEscape(order.id)}</p><table><thead><tr><th>Item</th><th>Qtd.</th><th>Valor unitário</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table><p><strong>Total: R$ ${total}</strong></p>${privateBlock}</body></html>`;
 }
 
-function pdfEscape(value) { return String(value).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)').replace(/[^\x20-\x7e]/g, '?'); }
+const WINANSI = { á: '\xE1', à: '\xE0', â: '\xE2', ã: '\xE3', ä: '\xE4', é: '\xE9', ê: '\xEA', ë: '\xEB', í: '\xED', î: '\xEE', ï: '\xEF', ó: '\xF3', ô: '\xF4', õ: '\xF5', ö: '\xF6', ú: '\xFA', û: '\xFB', ü: '\xFC', ç: '\xE7', Á: '\xC1', À: '\xC0', Â: '\xC2', Ã: '\xC3', É: '\xC9', Ê: '\xCA', Í: '\xCD', Ó: '\xD3', Ô: '\xD4', Õ: '\xD5', Ú: '\xDA', Ç: '\xC7', '—': '\x97', '’': '\x92' };
+function pdfEscape(value) { return String(value).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)').replace(/[^\x20-\x7e\xA0-\xFF]/g, (c) => WINANSI[c] || '?'); }
 function orderPdf(orderId, kind) {
   const order = orderFor(orderId); if (!order) fail('Pedido não encontrado.', 404);
   const lines = listOrderLines(orderId); const internal = kind === 'internal'; const brand = { ...DEFAULT_BRAND, ...(getSetting('brand_config', {}) || {}) };
-  const title = kind === 'quotation' ? 'Orcamento comercial' : internal ? 'Ordem de servico - Interna' : 'Ordem de servico - Cliente';
+  const title = kind === 'quotation' ? 'Orçamento comercial' : internal ? 'Ordem de serviço - Interna' : 'Ordem de serviço - Cliente';
   const text = [`${brand.name || 'ZapFlow'} - ZapFlow`, title, `Cliente: ${order.customer_name || 'Cliente'}`, `Pedido: ${order.id}`, '', ...lines.map((l) => `${l.item_name} | qtd ${l.ordered_qty} | R$ ${((internal ? Number(l.unit_cost_cents || 0) : Number(l.unit_price_cents || 0)) / 100).toFixed(2)} | total R$ ${(Number(l.line_total_cents || 0) / 100).toFixed(2)}`), '', `Total: R$ ${Number(order.total_amount || 0).toFixed(2)}`];
   if (internal) text.push(`Observacoes internas: ${order.notes || ''}`);
   const commands = ['BT', '/F1 11 Tf', '50 790 Td', ...text.flatMap((line, i) => [`(${pdfEscape(line)}) Tj`, i < text.length - 1 ? '0 -18 Td' : '']), 'ET'].join('\n');
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', `<< /Length ${Buffer.byteLength(commands, 'latin1')} >>\nstream\n${commands}\nendstream`];
+  objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
   let pdf = '%PDF-1.4\n'; const offsets = [0]; objects.forEach((obj, i) => { offsets.push(Buffer.byteLength(pdf, 'latin1')); pdf += `${i + 1} 0 obj\n${obj}\nendobj\n`; }); const xref = Buffer.byteLength(pdf, 'latin1');
   pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.slice(1).map((o) => `${String(o).padStart(10, '0')} 00000 n `).join('\n')}\ntrailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(pdf, 'latin1');
