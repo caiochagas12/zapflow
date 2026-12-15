@@ -1,0 +1,37 @@
+import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+
+const file = process.argv[2] || '/app/data/crm.sqlite';
+const expected = JSON.parse(process.env.EXPECTED_MANIFEST || '{}');
+const db = new DatabaseSync(file, { readOnly: true });
+const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((x) => x.name));
+const count = (table) => tables.has(table) ? Number(db.prepare(`SELECT COUNT(*) n FROM "${table}"`).get().n) : null;
+const columns = (table) => tables.has(table) ? new Set(db.prepare(`PRAGMA table_info("${table}")`).all().map((x) => x.name)) : new Set();
+const has = (table, col) => columns(table).has(col);
+const totals = (table, field) => has(table, field) ? Number(db.prepare(`SELECT COALESCE(SUM("${field}"),0) n FROM "${table}"`).get().n) : null;
+const orders = count('orders');
+const lines = count('order_lines');
+const issues = count('order_line_migration_issues');
+const snapshots = tables.has('order_item_snapshots') ? db.prepare('SELECT order_id, unit_cost, composition_json FROM order_item_snapshots ORDER BY order_id').all() : [];
+const result = {
+  file, orders, orderLines: lines, migrationIssues: issues,
+  orderTotalCents: has('orders', 'total_amount') ? Math.round(Number(db.prepare('SELECT COALESCE(SUM(total_amount),0) n FROM orders WHERE total_amount >= 0').get().n) * 100) : null,
+  financialEntries: count('fin_entries'), financialTotalCents: totals('fin_entries', 'amount_cents'),
+  inventoryMovements: count('inventory_movements'), inventoryBalances: count('inventory_balances'),
+  inventoryDelta: totals('inventory_movements', 'quantity'),
+  snapshotHash: crypto.createHash('sha256').update(JSON.stringify(snapshots)).digest('hex'),
+  integrity: db.prepare('PRAGMA integrity_check').get().integrity_check,
+  foreignKeyViolations: db.prepare('PRAGMA foreign_key_check').all().length,
+  journalMode: db.prepare('PRAGMA journal_mode').get().journal_mode,
+  databaseSha256: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
+};
+db.close();
+const failures = [];
+for (const key of ['orders', 'orderLines', 'migrationIssues', 'orderTotalCents', 'snapshotHash']) {
+  if (expected[key] !== undefined && result[key] !== expected[key]) failures.push(`${key}: expected ${expected[key]}, got ${result[key]}`);
+}
+if (result.integrity !== 'ok') failures.push(`integrity: ${result.integrity}`);
+if (result.foreignKeyViolations !== 0) failures.push(`foreignKeyViolations: ${result.foreignKeyViolations}`);
+console.log(JSON.stringify({ ok: failures.length === 0, result, failures }));
+if (failures.length) process.exitCode = 1;
