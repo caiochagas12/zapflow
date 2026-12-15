@@ -7,19 +7,13 @@ import {
   ArrowUpRight,
   Briefcase,
   Building2,
-  Calendar,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Dumbbell,
-  FileText,
   Flame,
   Globe,
   GripVertical,
   History,
-  Inbox,
-  Layers,
   MessageSquare,
   Package,
   PawPrint,
@@ -30,14 +24,10 @@ import {
   ShoppingBag,
   Stethoscope,
   Trash2,
-  Truck,
   UtensilsCrossed,
   Wallet,
-  Wrench,
   X,
   XCircle,
-  Archive as ArchiveIcon,
-  GitBranch,
 } from 'lucide-react';
 import type { BootstrapData, Contact, KanbanHistoryItem, OrderItem } from '../types';
 import { EnergyBar, RingGauge, SegmentBlocks } from './BentoWidgets';
@@ -354,15 +344,6 @@ export function KanbanModule({
     }
   };
 
-  const getStageIcon = (id: string) => {
-    if (id === 'novo') return Inbox;
-    if (id === 'qualificacao') return Search;
-    if (id === 'proposta') return FileText;
-    if (id === 'reuniao') return Calendar;
-    if (id === 'fechado') return CheckCircle2;
-    return Layers;
-  };
-
   const getLeadVisual = (c: Contact) => {
     const text = `${(c.dossier?.tags || []).join(' ')} ${c.dossier?.pain || ''} ${c.niche || ''}`.toLowerCase();
     if (/restaurante|card[aá]pio|delivery/.test(text)) return { Icon: UtensilsCrossed, label: 'Gastronomia', tone: 'warm' };
@@ -453,7 +434,7 @@ export function KanbanModule({
               <div className="bento-title">Pipeline em negociação</div>
               <div className="bento-sub">Etapas abertas (exclui fechados)</div>
             </div>
-            <button className="bento-arrow" type="button" onClick={() => setFunnelMode('comercial')} aria-label="Ver funil comercial">
+            <button className="bento-arrow" type="button" onClick={() => setFunnelMode('operacional')} aria-label="Ver pedidos">
               <ArrowUpRight size={15} />
             </button>
           </div>
@@ -509,33 +490,13 @@ export function KanbanModule({
 
       {/* Barra de controle do Kanban */}
       <div className="kb-toolbar">
-        <div className="segmentado" role="tablist" aria-label="Tipo de funil">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={funnelMode === 'comercial'}
-            className={funnelMode === 'comercial' ? 'active' : ''}
-            onClick={() => setFunnelMode('comercial')}
-          >
-            Comercial ({data.contacts.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={funnelMode === 'operacional'}
-            className={funnelMode === 'operacional' ? 'active' : ''}
-            onClick={() => setFunnelMode('operacional')}
-          >
-            Operacional · Pedidos ({validOrders.length})
-          </button>
-        </div>
-
+        <span className="kb-board-label">Pedidos ({validOrders.length})</span>
         <div className="kb-toolbar-right">
           <label className="kb-search">
             <Search size={14} />
             <input
               type="search"
-              placeholder={funnelMode === 'comercial' ? 'Buscar lead...' : 'Buscar pedido...'}
+              placeholder="Buscar pedido..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -550,15 +511,13 @@ export function KanbanModule({
             <option value="value_desc">Maior valor</option>
             <option value="recent">Mais recentes</option>
           </select>
-          {funnelMode === 'operacional' && (
-            <button
-              type="button"
-              className={`btn ${showCanceledOrders ? 'btn-acao' : ''}`}
-              onClick={() => setShowCanceledOrders((v) => !v)}
-            >
-              Cancelados ({data.orders.filter((o) => o.op_stage === 'cancelado').length})
-            </button>
-          )}
+          <button
+            type="button"
+            className={`btn ${showCanceledOrders ? 'btn-acao' : ''}`}
+            onClick={() => setShowCanceledOrders((v) => !v)}
+          >
+            Cancelados ({data.orders.filter((o) => o.op_stage === 'cancelado').length})
+          </button>
           <button
             className="btn"
             type="button"
@@ -570,7 +529,7 @@ export function KanbanModule({
             <History size={14} /> Histórico
           </button>
           <button className="btn" type="button" onClick={() => setEditingStages((v) => !v)}>
-            <Pencil size={14} /> Etapas
+            <Pencil size={14} /> Editar
           </button>
           <button className="btn btn-acao" type="button" onClick={() => setShowNewOrder((v) => !v)}>
             <Plus size={15} /> Registrar pedido
@@ -582,11 +541,11 @@ export function KanbanModule({
       {editingStages && (
         <section className="folha" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="folha-titulo">
-            <span>Personalizar etapas ({funnelMode === 'comercial' ? `Funil ${funilExtra ? funilExtra.nome : 'Principal'}` : 'Funil Operacional'})</span>
+            <span>Editar etapas da esteira de pedidos</span>
             <button className="btn btn-quieto" type="button" onClick={() => setEditingStages(false)}>Fechar</button>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {(funnelMode === 'comercial' ? (funilExtra ? funilExtra.etapas : data.commercialStages) : data.operationalStages).map((st, idx, arr) => (
+            {(data.operationalStages || []).map((st, idx, arr) => (
               <div key={st.id} className="kb-stage-chip">
                 <input
                   className="input"
@@ -597,7 +556,7 @@ export function KanbanModule({
                     if (!label || label === st.label) return;
                     const list = [...arr];
                     list[idx] = { ...list[idx], label };
-                    await saveStagesList(funnelMode === 'comercial' ? 'commercial' : 'operational', list, 'Nome da etapa atualizado');
+                    await saveStagesList('operational', list, 'Nome da etapa atualizado');
                   }}
                 />
                 {idx > 0 && (
@@ -608,7 +567,7 @@ export function KanbanModule({
                     onClick={() => {
                       const list = [...arr];
                       [list[idx - 1], list[idx]] = [list[idx], list[idx - 1]];
-                      saveStagesList(funnelMode === 'comercial' ? 'commercial' : 'operational', list, 'Ordem das etapas atualizada');
+                      saveStagesList('operational', list, 'Ordem das etapas atualizada');
                     }}
                   >
                     <ChevronLeft size={13} />
@@ -622,7 +581,7 @@ export function KanbanModule({
                     onClick={() => {
                       const list = [...arr];
                       [list[idx + 1], list[idx]] = [list[idx], list[idx + 1]];
-                      saveStagesList(funnelMode === 'comercial' ? 'commercial' : 'operational', list, 'Ordem das etapas atualizada');
+                      saveStagesList('operational', list, 'Ordem das etapas atualizada');
                     }}
                   >
                     <ChevronRight size={13} />
@@ -635,7 +594,7 @@ export function KanbanModule({
                     title="Remover etapa (somente se vazia)"
                     onClick={() => {
                       const list = arr.filter((_, i) => i !== idx);
-                      saveStagesList(funnelMode === 'comercial' ? 'commercial' : 'operational', list, 'Etapa removida');
+                      saveStagesList('operational', list, 'Etapa removida');
                     }}
                   >
                     <Trash2 size={13} />
@@ -656,11 +615,11 @@ export function KanbanModule({
               type="button"
               onClick={async () => {
                 if (!newStageLabel.trim()) return;
-                const base = funnelMode === 'comercial' ? (funilExtra ? funilExtra.etapas : data.commercialStages) : data.operationalStages;
+                const base = data.operationalStages || [];
                 const id = newStageLabel.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_');
                 const list = [...base, { id: id || `etapa_${base.length + 1}`, label: newStageLabel.trim() }];
                 setNewStageLabel('');
-                await saveStagesList(funnelMode === 'comercial' ? 'commercial' : 'operational', list, 'Etapa adicionada');
+                await saveStagesList('operational', list, 'Etapa adicionada');
               }}
             >
               <Plus size={15} /> Adicionar
@@ -747,59 +706,8 @@ export function KanbanModule({
         </section>
       )}
 
-      {/* Vários funis: cada cliente anda no dele */}
-      {funnelMode === 'comercial' && (
-        <div className="kb-funis" role="tablist" aria-label="Funis">
-          <GitBranch size={14} className="kb-funis-icone" aria-hidden />
-          {[{ id: 'principal', nome: 'Principal', clientes: (data.funis || []).find((f) => f.principal)?.clientes ?? data.contacts.length }, ...funisExtras].map((f) => (
-            <button key={f.id} type="button" role="tab" aria-selected={funilAtual === f.id} className={`kb-funil${funilAtual === f.id ? ' ativo' : ''}`} onClick={() => setFunilAtual(f.id)}>
-              {f.nome} <small>{f.clientes}</small>
-            </button>
-          ))}
-          {novoFunil === null ? (
-            <button type="button" className="kb-funil novo" onClick={() => setNovoFunil('')}><Plus size={13} /> Funil</button>
-          ) : (
-            <form
-              className="kb-funil-form"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const r = await fetch('/api/funis', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nome: novoFunil }) });
-                const out = await r.json();
-                if (!r.ok) return toast(out.error || 'Não foi possível criar o funil.');
-                setNovoFunil(null);
-                await reloadBootstrap();
-                setFunilAtual(out.id);
-                setEditingStages(true);
-                toast(`Funil "${out.nome}" criado. Ajuste as etapas dele.`);
-              }}
-            >
-              <input className="input" autoFocus required maxLength={60} placeholder="Ex.: Corporativo, Rápido" value={novoFunil} onChange={(e) => setNovoFunil(e.target.value)} />
-              <button type="submit" className="btn btn-acao">Criar</button>
-              <button type="button" className="btn btn-quieto" onClick={() => setNovoFunil(null)}>Cancelar</button>
-            </form>
-          )}
-          {funilExtra && (
-            <button
-              type="button"
-              className="kb-funil arquivar"
-              title="Arquivar este funil (só se não tiver cliente)"
-              onClick={async () => {
-                const r = await fetch(`/api/funis/${funilExtra.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ arquivado: true }) });
-                const out = await r.json();
-                if (!r.ok) return toast(out.error || 'Não foi possível arquivar.');
-                setFunilAtual('principal');
-                await reloadBootstrap();
-                toast(`Funil "${funilExtra.nome}" arquivado.`);
-              }}
-            >
-              <ArchiveIcon size={13} /> Arquivar
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* QUADRO COMERCIAL */}
-      {funnelMode === 'comercial' ? (
+      {/* ESTEIRA ÚNICA DE PEDIDOS */}
+      {false ? (
         <div className="funil-grade">
           {commercialStages.map((st, stageIdx) => {
             const list = sortContacts(filteredContacts.filter((c) => c.stage === st.id));
@@ -807,7 +715,6 @@ export function KanbanModule({
             const share = totalBoardCommercialValue > 0 ? Math.round((total / totalBoardCommercialValue) * 100) : 0;
             const prevStage = commercialStages[stageIdx - 1];
             const nextStage = commercialStages[stageIdx + 1];
-            const StageIcon = getStageIcon(st.id);
             const isDropTarget = dragRef.current?.board === 'commercial' && dropTarget?.stageId === st.id;
 
             return (
@@ -847,9 +754,6 @@ export function KanbanModule({
                 <header className="raia-ed-topo">
                   <div className="raia-ed-linha">
                     <div className="raia-ed-id">
-                      <span className="raia-ed-ico" aria-hidden="true">
-                        <StageIcon size={14} strokeWidth={2.1} />
-                      </span>
                       <span className="raia-ed-nome">{st.label}</span>
                       <span className="raia-ed-qtd">{list.length}</span>
                     </div>
@@ -1037,7 +941,6 @@ export function KanbanModule({
             const share = totalBoardOperationalValue > 0 && st.id !== 'cancelado' ? Math.round((total / totalBoardOperationalValue) * 100) : 0;
             const prevOpStage = stageIdx > 0 && operationalStages[stageIdx - 1]?.id !== 'cancelado' ? operationalStages[stageIdx - 1] : null;
             const nextOpStage = operationalStages[stageIdx + 1]?.id !== 'cancelado' ? operationalStages[stageIdx + 1] : null;
-            const OpIcon = st.id === 'cancelado' ? XCircle : stageIdx === 0 ? Clock : stageIdx === 1 ? Wrench : stageIdx === 2 ? Truck : CheckCircle2;
             const isDropTarget = dragRef.current?.board === 'operational' && dropTarget?.stageId === st.id;
 
             return (
@@ -1077,9 +980,6 @@ export function KanbanModule({
                 <header className="raia-ed-topo">
                   <div className="raia-ed-linha">
                     <div className="raia-ed-id">
-                      <span className="raia-ed-ico" aria-hidden="true">
-                        <OpIcon size={14} strokeWidth={2.1} />
-                      </span>
                       <span className="raia-ed-nome">{st.label}</span>
                       <span className="raia-ed-qtd">{list.length}</span>
                     </div>
