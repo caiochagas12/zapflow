@@ -1190,6 +1190,12 @@ export function KanbanModule({
                                 <button className="lead-btn" type="button" title="Abrir orçamento para impressão" onClick={() => window.open(`/api/orders/${o.id}/documents/quotation`, '_blank', 'noopener,noreferrer')}>
                                   <FileText size={13} />
                                 </button>
+                                <button className="lead-btn" type="button" title="Abrir ordem de serviço — cliente" onClick={() => window.open(`/api/orders/${o.id}/documents/service-order`, '_blank', 'noopener,noreferrer')}>
+                                  <FileText size={13} />
+                                </button>
+                                <button className="lead-btn" type="button" title="Abrir ordem de serviço — interna" onClick={() => window.open(`/api/orders/${o.id}/documents/internal-service-order`, '_blank', 'noopener,noreferrer')}>
+                                  <FileText size={13} />
+                                </button>
                                 {prevOpStage && st.id !== 'cancelado' && (
                                   <button
                                     className="lead-btn"

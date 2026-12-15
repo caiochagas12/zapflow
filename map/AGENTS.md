@@ -6,6 +6,7 @@
 - Localizar outros componentes → [Objetos](objects/runtime/_index.md) e [processos](processes/_index.md).
 - Conferir evidência e atualizar → [Contrato do mapa](CONTEXT.md).
 - Executar o E2E isolado → `npm run e2e:r07.2a` com `E2E_BASE_URL` apontando para uma instância descartável.
+- Matriz E01–E14 → `npm run e2e:r07.2c` com `E2E_BASE_URL` apontando para uma instância descartável.
 
 Esta cópia acompanha a árvore de integração baseada no upstream `89640d9`. Cards
 `candidate` descrevem pontos de integração ainda ausentes nessa base.

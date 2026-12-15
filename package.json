@@ -11,6 +11,7 @@
     "start": "node server/index.mjs",
     "test": "node scripts/run-tests.mjs",
     "e2e:r07.2a": "node scripts/e2e-r07-2a.mjs",
+    "e2e:r07.2c": "node scripts/e2e-r07-2c.mjs",
     "redefinir-senha": "node scripts/redefinir-senha.mjs"
   },
   "dependencies": {
