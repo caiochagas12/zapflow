@@ -5,6 +5,8 @@ import fs from 'node:fs';
 
 const file = process.argv[2] || '/app/data/crm.sqlite';
 const expected = JSON.parse(process.env.EXPECTED_MANIFEST || '{}');
+const required = ['orders', 'orderLines', 'migrationIssues', 'orderTotalCents', 'financialEntries', 'payments', 'inventoryMovements', 'attachments'];
+if (required.some((key) => !Number.isSafeInteger(expected[key]) || expected[key] < 0)) throw new Error(`EXPECTED_MANIFEST requires nonnegative integer values for ${required.join(', ')}`);
 const db = new DatabaseSync(file, { readOnly: true });
 const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((x) => x.name));
 const count = (table) => tables.has(table) ? Number(db.prepare(`SELECT COUNT(*) n FROM "${table}"`).get().n) : null;
@@ -16,7 +18,11 @@ const lines = count('order_lines');
 const issues = count('order_line_migration_issues');
 const snapshots = tables.has('order_item_snapshots') ? db.prepare('SELECT order_id, unit_cost, composition_json FROM order_item_snapshots ORDER BY order_id').all() : [];
 const failures = [];
-const assets = path.resolve(path.dirname(file), 'media', 'orders');
+const dataDir = path.basename(path.dirname(file)) === 'unidades' ? path.dirname(path.dirname(file)) : path.dirname(file);
+const assets = path.resolve(dataDir, 'media', 'orders');
+for (const table of ['orders', 'order_lines', 'order_line_migration_issues', 'fin_entries', 'fin_entry_payments', 'stock_movements', 'products', 'order_attachments']) {
+  if (!tables.has(table)) failures.push(`Missing table: ${table}`);
+}
 if (tables.has('order_attachments')) {
   for (const row of db.prepare('SELECT id, storage_relpath, size_bytes, sha256 FROM order_attachments').iterate()) {
     const full = path.resolve(assets, row.storage_relpath);

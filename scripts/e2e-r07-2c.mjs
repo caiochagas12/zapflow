@@ -158,10 +158,22 @@ try {
 
   await run('E09', async () => {
     await openOrderList(page);
-    const before = await page.locator('tbody tr').count();
-    await page.getByRole('button', { name: 'Duplicar', exact: true }).first().click();
-    await page.waitForTimeout(300);
-    assert.ok(await page.locator('tbody tr').count() >= before);
+    const beforeOrders = (await (await page.request.get('/api/bootstrap')).json()).orders;
+    const source = beforeOrders.find((item) => item.id === orderId);
+    assert.ok(source);
+    const before = beforeOrders.map((item) => item.id);
+    await page.locator('tbody tr').filter({ hasText: orderId }).getByRole('button', { name: 'Duplicar' }).click();
+    await page.waitForFunction(async (ids) => {
+      const data = await (await fetch('/api/bootstrap')).json();
+      return data.orders.some((item) => !ids.includes(item.id));
+    }, before);
+    const after = (await (await page.request.get('/api/bootstrap')).json()).orders;
+    const copies = after.filter((item) => !before.includes(item.id));
+    assert.equal(copies.length, 1);
+    assert.notEqual(copies[0].id, source.id);
+    assert.equal(copies[0].total_amount, source.total_amount);
+    assert.equal(copies[0].items_count, source.items_count);
+    assert.deepEqual(after.find((item) => item.id === source.id), source);
   });
 
   await run('E10', async () => {
