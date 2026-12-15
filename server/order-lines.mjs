@@ -95,14 +95,17 @@ export function normalizeOrderItems(payload = {}) {
     const qty = Number(item.quantity ?? item.ordered_qty ?? 1);
     if (!(qty > 0) || !Number.isFinite(qty)) throw Object.assign(new Error(`Quantidade inválida no item ${index + 1}.`), { statusCode: 400 });
     const explicitTotal = item.total_amount !== undefined && item.total_amount !== '' ? CENTS(item.total_amount) : null;
-    const unitCents = item.unit_price_cents !== undefined ? Math.round(Number(item.unit_price_cents))
+    const unitCents = item.unit_price_cents !== undefined ? Number(item.unit_price_cents)
       : item.unit_price !== undefined ? CENTS(item.unit_price)
         : item.product_price !== undefined ? CENTS(item.product_price) : null;
+    if (unitCents !== null && (!Number.isSafeInteger(unitCents) || unitCents < 0)) throw Object.assign(new Error(`Preço unitário inválido no item ${index + 1}.`), { statusCode: 400 });
     const lineTotal = explicitTotal !== null ? explicitTotal : Math.round((unitCents ?? 0) * qty);
-    if (!Number.isFinite(lineTotal) || lineTotal < 0) throw Object.assign(new Error(`Valor inválido no item ${index + 1}.`), { statusCode: 400 });
+    if (!Number.isSafeInteger(lineTotal) || lineTotal < 0) throw Object.assign(new Error(`Valor inválido no item ${index + 1}.`), { statusCode: 400 });
     return { ...item, quantity: qty, unit_price_cents: unitCents ?? Math.floor(lineTotal / qty), line_total_cents: lineTotal };
   });
-  return { lines, totalCents: lines.reduce((sum, line) => sum + line.line_total_cents, 0) };
+  const totalCents = lines.reduce((sum, line) => sum + line.line_total_cents, 0);
+  if (!Number.isSafeInteger(totalCents)) throw Object.assign(new Error('Total do pedido inválido.'), { statusCode: 400 });
+  return { lines, totalCents };
 }
 
 export function insertOrderLines(orderId, lines, now) {
@@ -113,9 +116,10 @@ export function insertOrderLines(orderId, lines, now) {
   return lines.map((line) => {
     const id = uid('oline');
     const specification = String(line.specification || '').trim();
+    const composition = specification || line.personalization_required || line.artwork_approval_required ? JSON.stringify({ specification, personalizationRequired: Boolean(line.personalization_required), artworkApprovalRequired: Boolean(line.artwork_approval_required) }) : '[]';
     insert.run(id, orderId, line.product_id || null, line.variant_id || null, line.item_name || 'Pedido', line.quantity,
       line.unit || 'un', line.unit_price_cents, line.line_total_cents, line.unit_cost_cents ?? null,
-      line.cost_status || (line.unit_cost_cents !== undefined ? 'confirmed' : 'unknown'), specification ? JSON.stringify({ specification }) : '[]', now, now);
+      line.cost_status || (line.unit_cost_cents !== undefined ? 'confirmed' : 'unknown'), composition, now, now);
     return db.prepare('SELECT * FROM order_lines WHERE id = ?').get(id);
   });
 }
@@ -124,7 +128,10 @@ export function syncLegacyOrderAggregate(orderId) {
   const lines = listOrderLines(orderId);
   if (!lines.length) return null;
   const first = lines[0];
-  const totalCents = lines.reduce((sum, line) => sum + Number(line.line_total_cents || 0), 0);
+  const subtotalCents = lines.reduce((sum, line) => sum + Number(line.line_total_cents || 0), 0);
+  const adjustment = db.prepare('SELECT discount_cents, freight_cents FROM orders WHERE id=?').get(orderId);
+  const totalCents = subtotalCents - Number(adjustment.discount_cents || 0) + Number(adjustment.freight_cents || 0);
+  if (!Number.isSafeInteger(totalCents) || totalCents < 0 || Number(adjustment.discount_cents || 0) > subtotalCents) throw Object.assign(new Error('Desconto excede o subtotal do pedido.'), { statusCode: 400 });
   db.prepare(`UPDATE orders SET product_id=?, variant_id=?, item_name=?, quantity=?, total_amount=?, unit_cost=?, total_cost=?, items_count=?, aggregate_version=aggregate_version+1, updated_at=? WHERE id=?`)
     .run(first.product_id, first.variant_id, lines.length === 1 ? first.item_name : `${first.item_name} (+${lines.length - 1} itens)`, first.ordered_qty,
       MONEY(totalCents), first.unit_cost_cents === null ? 0 : MONEY(first.unit_cost_cents),

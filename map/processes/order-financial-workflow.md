@@ -6,4 +6,11 @@ cancelamento não estorna automaticamente. A produção efetiva exige o sinal ou
 exceção autorizada, com ator, motivo e data; nenhuma exceção marca o recebível como
 pago.
 
+Em R08, todo pedido novo recebe termos persistidos, inclusive quando a criação manual
+omite `payment_terms`. O padrão é `upfront_50`. Pedidos legados sem política
+persistida mantêm a compatibilidade. O sinal usa o total acordado após desconto e
+frete. O recebimento inicial é registrado em `fin_entry_payments` na transação de
+criação. Uma repetição com o mesmo `client_request_id` não cria outro pedido nem
+pagamento; um payload diferente com a mesma chave recebe conflito.
+
 Fontes: [order-financial-workflow](../../server/order-financial-workflow.mjs) · [finance-v3](../../server/finance-v3.mjs) · [production workflow](../../server/production-workflow.mjs)

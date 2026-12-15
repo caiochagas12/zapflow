@@ -6,7 +6,7 @@ try {
   const product = (await api('/api/catalog/v3/products', { method: 'POST', body: { name: 'R03 produto', item_type: 'physical', category: 'R03', price: 20, cost: 5, stock: 20, unit: 'un' } })).json.product;
   const template = await api('/api/production/checklist-templates', { method: 'POST', body: { productId: product.id, name: 'Conferência R03', items: ['Medir', 'Embalar'] } });
   assert.equal(template.status, 201);
-  const created = (await api('/api/orders', { method: 'POST', body: { customer_name: 'Cliente R03', items: [{ product_id: product.id, quantity: 2 }] } })).json.order;
+  const created = (await api('/api/orders', { method: 'POST', body: { customer_name: 'Cliente R03', payment_terms: 'delivery_100', items: [{ product_id: product.id, quantity: 2 }] } })).json.order;
   const detail = await api(`/api/production/orders/${created.id}`);
   assert.equal(detail.status, 200);
   assert.equal(detail.json.lines[0].checklist.length, 1, 'template deve ser instanciado como snapshot');

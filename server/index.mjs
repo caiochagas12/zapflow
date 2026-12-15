@@ -5,10 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, localDate, setSetting, uid, fecharBoot, naUnidade, comUnidade, unidadeAtualId, versaoDosContatos } from './db.mjs';
-import { escolherUnidadeMiddleware, manterUnidade, conferirAcessoAUnidade, ID_UNIDADE_PRINCIPAL, idsDasUnidadesAtivas, ehDono } from './rede.mjs';
+import { escolherUnidadeMiddleware, manterUnidade, conferirAcessoAUnidade, ID_UNIDADE_PRINCIPAL, idsDasUnidadesAtivas, ehDono, podeAbrirUnidade, redeDb } from './rede.mjs';
 import { registerRedeRoutes } from './rede-routes.mjs';
 import { registerEquipeRoutes } from './equipe-routes.mjs';
-import { exigirPermissaoMiddleware, filtrarBootstrap, filtrarMetricas } from './permissoes.mjs';
+import { exigirPermissaoMiddleware, filtrarBootstrap, filtrarMetricas, pode } from './permissoes.mjs';
 import { alcanceMiddleware, atendeFila, consultaLiberada, filtroClienteDasMetricas, motivoContraAcaoDaConsulta, semReais, veValores } from './alcance.mjs';
 import { registerPerfilRoutes } from './perfil.mjs';
 import { registerVerComoRoutes, verComoMiddleware } from './ver-como.mjs';
@@ -90,12 +90,12 @@ import { registerTrackingRoutes } from './tracking.mjs';
 import { registerSystemRoutes, readSystemConfig, detectImageTypeFromMagic } from './garimpo-system.mjs';
 import { registerDocTemplateRoutes } from './doc-templates.mjs';
 import { registerFinanceV3Routes } from './finance-routes-v3.mjs';
-import { computeFinancialOverview, syncLegacyExpenseToFinance, syncOrderToFinance } from './finance-v3.mjs';
+import { computeFinancialOverview, registerEntryPayment, syncLegacyExpenseToFinance, syncOrderToFinance } from './finance-v3.mjs';
 import { registerCatalogV3Routes } from './catalog-routes-v3.mjs';
 import { applyOrderStockLifecycle, createCatalogProduct } from './catalog-v3.mjs';
 import { insertOrderLines, listOrderLines, normalizeOrderItems, ordersWithLines, syncLegacyOrderAggregate } from './order-lines.mjs';
 import { instantiateProductionChecklists, productionSummary, registerProductionRoutes } from './production-workflow.mjs';
-import { assertProductionAuthorized, initializeOrderPaymentTerms, orderFinancialSummary, registerOrderFinancialRoutes } from './order-financial-workflow.mjs';
+import { assertProductionAuthorized, initializeOrderPaymentTerms, refreshOrderPaymentTerms, orderFinancialSummary, registerOrderFinancialRoutes } from './order-financial-workflow.mjs';
 import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
 import { fetchGitHubSkill } from './agent-skills.mjs';
@@ -107,7 +107,7 @@ import { registerOrderAssetRoutes } from './order-assets.mjs';
 import { registerOperationsWorkspaceRoutes } from './operations-workspace.mjs';
 // Por último: os índices precisam de todas as tabelas já criadas pelos módulos acima.
 import './indices.mjs';
-import { contatoPorTelefone, telefoneParaGuardar } from './telefone.mjs';
+import { contatoPorTelefone, telefoneIncompleto, telefoneParaGuardar } from './telefone.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
@@ -1792,11 +1792,29 @@ app.post('/api/suppliers/:id/order-restock', async (req, res) => {
 // --- Operational Orders (Reserva/Baixa automática de estoque e insumos via Catálogo 3.0!) ---
 app.post('/api/orders', (req, res) => {
   const { contact_id = null, customer_name, notes = '' } = req.body || {};
+  const newCustomer = req.body?.new_customer;
+  if (newCustomer && (typeof newCustomer.name !== 'string' || !newCustomer.name.trim() || typeof newCustomer.phone !== 'string' || telefoneIncompleto(newCustomer.phone))) return res.status(400).json({ ok: false, error: 'Informe nome e WhatsApp válidos para o novo cliente.' });
+  if (newCustomer && contact_id) return res.status(400).json({ ok: false, error: 'Selecione um cliente ou cadastre um novo.' });
+  if (newCustomer && req.authType === 'session' && !ehDono(req.authUser) && !pode(req.permissoes, 'clientes', 'criar')) return res.status(403).json({ ok: false, error: 'Seu cargo não permite cadastrar clientes.', code: 'SEM_PERMISSAO' });
+  let resolvedContactId = contact_id;
+  if (newCustomer) resolvedContactId = contatoPorTelefone(db, telefoneParaGuardar(newCustomer.phone), 'id')?.id || null;
+  const requestId = req.body?.client_request_id;
+  if (requestId !== undefined && (typeof requestId !== 'string' || !/^[\w-]{8,100}$/.test(requestId))) return res.status(400).json({ ok: false, error: 'Identificador da solicitação inválido.' });
+  const requestHash = requestId ? crypto.createHash('sha256').update(JSON.stringify(req.body)).digest('hex') : null;
+  const existing = requestId ? db.prepare('SELECT * FROM orders WHERE client_request_id = ?').get(requestId) : null;
+  if (existing && existing.client_request_hash !== requestHash) return res.status(409).json({ ok: false, error: 'Identificador já usado para outro pedido.' });
+  if (existing) return res.json({ ok: true, deduplicated: true, order: ordersWithLines([existing])[0] });
+  const initialReceived = req.body?.initial_received_cents ?? 0;
+  if (!Number.isSafeInteger(initialReceived) || initialReceived < 0) return res.status(400).json({ ok: false, error: 'Valor recebido inicial inválido, informe centavos inteiros.' });
+  if (initialReceived > 0 && req.authType === 'session' && !ehDono(req.authUser) && !pode(req.permissoes, 'financeiro', 'criar')) return res.status(403).json({ ok: false, error: 'Seu cargo não permite registrar recebimentos.', code: 'SEM_PERMISSAO' });
+  if (initialReceived > 0 && (typeof req.body?.payment_method !== 'string' || !req.body.payment_method.trim() || req.body.payment_method.length > 40)) return res.status(400).json({ ok: false, error: 'Informe um meio de pagamento válido.' });
   let normalized;
   try {
+    if (resolvedContactId && !db.prepare('SELECT id FROM contacts WHERE id = ?').get(resolvedContactId)) throw Object.assign(new Error('Cliente não encontrado nesta unidade.'), { statusCode: 400 });
     const raw = Array.isArray(req.body?.items) && req.body.items.length ? req.body.items : [req.body || {}];
     const enriched = raw.map((item) => {
       const product = item.product_id ? db.prepare('SELECT * FROM products WHERE id = ?').get(item.product_id) : null;
+      if (item.product_id && !product) throw Object.assign(new Error('Produto não encontrado nesta unidade.'), { statusCode: 400 });
       return { ...item, item_name: item.item_name || product?.name || 'Pedido', unit: item.unit || product?.unit || 'un', product_price: product?.price };
     });
     normalized = normalizeOrderItems({ ...req.body, items: enriched });
@@ -1804,24 +1822,46 @@ app.post('/api/orders', (req, res) => {
     return res.status(err.statusCode || 400).json({ ok: false, error: err.message });
   }
   const first = normalized.lines[0];
+  const discountCents = req.body?.discount_cents ?? 0;
+  const freightCents = req.body?.freight_cents ?? 0;
+  if (![discountCents, freightCents].every((value) => Number.isSafeInteger(value) && value >= 0) || discountCents > normalized.totalCents) return res.status(400).json({ ok: false, error: 'Desconto ou frete inválido, informe centavos inteiros e desconto até o subtotal.' });
+  const agreedTotalCents = normalized.totalCents - discountCents + freightCents;
+  if (!Number.isSafeInteger(agreedTotalCents)) return res.status(400).json({ ok: false, error: 'Total do pedido fora do limite permitido.' });
+  const validDate = (value) => value == null || value === '' || (/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value);
+  if (![req.body?.deadline_at, req.body?.event_date, req.body?.expected_delivery_at].every(validDate)) return res.status(400).json({ ok: false, error: 'Data inválida. Use AAAA-MM-DD.' });
+  if (req.body?.production_priority && !['normal', 'alta', 'urgente'].includes(req.body.production_priority)) return res.status(400).json({ ok: false, error: 'Prioridade de produção inválida.' });
+  if (req.body?.logistics_state && !['retirada', 'entrega'].includes(req.body.logistics_state)) return res.status(400).json({ ok: false, error: 'Forma de entrega inválida.' });
+  if (req.body?.logistics_state === 'entrega' && !String(req.body.delivery_address || '').trim()) return res.status(400).json({ ok: false, error: 'Informe o endereço para entrega.' });
+  const responsibleId = req.body?.responsible_id || req.authUser?.id || null;
+  if (responsibleId && (!redeDb.prepare('SELECT id FROM auth_users WHERE id=? AND ativo=1').get(responsibleId) || !podeAbrirUnidade({ id: responsibleId }, req.unidadeId || unidadeAtualId()))) return res.status(400).json({ ok: false, error: 'Responsável não pertence a esta unidade.' });
   const qty = first.quantity;
   const finalItem = first.item_name || 'Pedido';
-  const finalAmount = normalized.totalCents / 100;
+  const finalAmount = agreedTotalCents / 100;
+  if (initialReceived > agreedTotalCents) return res.status(400).json({ ok: false, error: 'Recebimento inicial excede o total do pedido.' });
   const firstProd = first.product_id ? db.prepare('SELECT * FROM products WHERE id = ?').get(first.product_id) : null;
-  const finalCustomer = customer_name || (contact_id ? db.prepare('SELECT name FROM contacts WHERE id = ?').get(contact_id)?.name : '') || 'Cliente avulso';
+  const finalCustomer = (newCustomer && resolvedContactId ? db.prepare('SELECT name FROM contacts WHERE id = ?').get(resolvedContactId)?.name : '') || newCustomer?.name?.trim() || customer_name || (resolvedContactId ? db.prepare('SELECT name FROM contacts WHERE id = ?').get(resolvedContactId)?.name : '') || 'Cliente avulso';
 
   const id = uid('ord');
   const now = new Date().toISOString();
   let stockResult = null;
   try {
     db.exec('BEGIN');
+    if (newCustomer && !resolvedContactId) {
+      resolvedContactId = uid('cnt');
+      db.prepare("INSERT INTO contacts (id,name,phone,stage,niche,deal_value,dossier_json,created_at,address,customer_origin) VALUES (?,?,?,'novo','geral',0,'{}',?,?,?)").run(resolvedContactId, newCustomer.name.trim(), telefoneParaGuardar(newCustomer.phone), now, String(newCustomer.address || '').trim() || null, String(newCustomer.origin || '').trim() || null);
+    }
     db.prepare(
-      'INSERT INTO orders (id, contact_id, customer_name, product_id, variant_id, item_name, quantity, total_amount, op_stage, notes, stock_state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(id, contact_id || null, finalCustomer, firstProd?.id || null, first.variant_id || null, finalItem, qty, finalAmount, 'recebido', notes, 'none', now);
+      'INSERT INTO orders (id, contact_id, customer_name, product_id, variant_id, item_name, quantity, total_amount, op_stage, notes, stock_state, created_at, client_request_id, client_request_hash, subtotal_cents, discount_cents, freight_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, resolvedContactId || null, finalCustomer, firstProd?.id || null, first.variant_id || null, finalItem, qty, finalAmount, 'recebido', notes, 'none', now, requestId || null, requestHash, normalized.totalCents, discountCents, freightCents);
+    db.prepare('UPDATE orders SET deadline_at=?, event_date=?, expected_delivery_at=?, production_priority=?, responsible_id=?, logistics_state=?, delivery_address=?, delivery_instructions=?, customer_origin=? WHERE id=?').run(
+      req.body?.deadline_at || null, req.body?.event_date || null, req.body?.expected_delivery_at || null,
+      req.body?.production_priority || 'normal', responsibleId, req.body?.logistics_state || 'retirada',
+      String(req.body?.delivery_address || '').trim() || null, String(req.body?.delivery_instructions || '').trim() || null,
+      String(req.body?.customer_origin || '').trim() || null, id
+    );
     insertOrderLines(id, normalized.lines, now);
     instantiateProductionChecklists(id, listOrderLines(id));
-    const hasPaymentPolicy = req.body?.payment_terms !== undefined || req.body?.paymentTerms !== undefined || req.body?.custom_deposit_cents !== undefined || req.body?.customDepositCents !== undefined;
-    if (hasPaymentPolicy) initializeOrderPaymentTerms(id, req.body?.payment_terms || req.body?.paymentTerms || 'upfront_50', req.body?.custom_deposit_cents ?? req.body?.customDepositCents);
+    initializeOrderPaymentTerms(id, req.body?.payment_terms ?? req.body?.paymentTerms ?? 'upfront_50', req.body?.custom_deposit_cents ?? req.body?.customDepositCents ?? 0);
     const insertedOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     const results = [];
     for (const line of listOrderLines(id)) {
@@ -1837,6 +1877,8 @@ app.post('/api/orders', (req, res) => {
     }
     db.prepare("UPDATE orders SET stock_state = CASE WHEN EXISTS (SELECT 1 FROM order_lines WHERE order_id = ? AND stock_state = 'deducted') THEN 'deducted' WHEN EXISTS (SELECT 1 FROM order_lines WHERE order_id = ? AND stock_state = 'reserved') THEN 'reserved' ELSE 'none' END WHERE id = ?").run(id, id, id);
     syncLegacyOrderAggregate(id);
+    const entryId = syncOrderToFinance(db.prepare('SELECT * FROM orders WHERE id = ?').get(id));
+    if (initialReceived > 0) registerEntryPayment(entryId, { amount_cents: initialReceived, method: req.body.payment_method, actor: String(req.authUser?.id || 'owner') });
     stockResult = { stockState: db.prepare('SELECT stock_state FROM orders WHERE id = ?').get(id).stock_state, lowStockAlerts: results.flatMap((r) => r.lowStockAlerts || []) };
     db.exec('COMMIT');
   } catch (err) {
@@ -1845,13 +1887,13 @@ app.post('/api/orders', (req, res) => {
   }
 
   const lowStockAlert = stockResult?.lowStockAlerts?.[0] || null;
-  if (contact_id) {
-    const contactBefore = db.prepare('SELECT id, name, stage FROM contacts WHERE id = ?').get(contact_id);
+  if (resolvedContactId) {
+    const contactBefore = db.prepare('SELECT id, name, stage FROM contacts WHERE id = ?').get(resolvedContactId);
     if (contactBefore && contactBefore.stage !== 'fechado') {
-      db.prepare("UPDATE contacts SET stage = 'fechado', deal_value = ?, updated_at = ? WHERE id = ?").run(finalAmount, now, contact_id);
+      db.prepare("UPDATE contacts SET stage = 'fechado', deal_value = ?, updated_at = ? WHERE id = ?").run(finalAmount, now, resolvedContactId);
       recordKanbanHistory({
         board: 'commercial',
-        entityId: contact_id,
+        entityId: resolvedContactId,
         entityName: contactBefore.name,
         fromStage: contactBefore.stage,
         toStage: 'fechado',
@@ -1860,11 +1902,10 @@ app.post('/api/orders', (req, res) => {
         meta: { orderId: id, totalAmount: finalAmount },
       });
     } else if (contactBefore) {
-      db.prepare('UPDATE contacts SET deal_value = ?, updated_at = ? WHERE id = ?').run(finalAmount, now, contact_id);
+      db.prepare('UPDATE contacts SET deal_value = ?, updated_at = ? WHERE id = ?').run(finalAmount, now, resolvedContactId);
     }
   }
   const savedOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
-  try { syncOrderToFinance(savedOrder); } catch {}
   recordKanbanHistory({
     board: 'operational',
     entityId: id,
@@ -1920,11 +1961,15 @@ app.patch('/api/orders/:id', (req, res) => {
     let normalized;
     try { normalized = normalizeOrderItems({ items: items.map((item) => ({ ...item, product_price: item.product_id ? db.prepare('SELECT price FROM products WHERE id = ?').get(item.product_id)?.price : undefined })) }); }
     catch (err) { return res.status(err.statusCode || 400).json({ ok: false, error: err.message }); }
+    const paid = db.prepare('SELECT paid_cents, refunded_cents FROM fin_entries WHERE order_id=?').get(cur.id);
+    if (Number(paid?.paid_cents || 0) - Number(paid?.refunded_cents || 0) > normalized.totalCents - Number(cur.discount_cents || 0) + Number(cur.freight_cents || 0)) return res.status(409).json({ ok: false, error: 'Novo total menor que o valor já recebido.' });
     try {
       db.exec('BEGIN');
       db.prepare('DELETE FROM order_lines WHERE order_id = ?').run(cur.id);
       insertOrderLines(cur.id, normalized.lines, new Date().toISOString());
       syncLegacyOrderAggregate(cur.id);
+      refreshOrderPaymentTerms(cur.id);
+      if (!cur.source_contract_id) syncOrderToFinance(db.prepare('SELECT * FROM orders WHERE id=?').get(cur.id));
       db.exec('COMMIT');
     } catch (err) {
       try { db.exec('ROLLBACK'); } catch {}
@@ -1935,6 +1980,8 @@ app.patch('/api/orders/:id', (req, res) => {
   if (notes !== undefined || quantity !== undefined || total_amount !== undefined) {
     const nextQty = quantity !== undefined ? Math.max(1, Number(quantity) || 1) : cur.quantity;
     const nextAmount = total_amount !== undefined ? Number(total_amount) : cur.total_amount;
+    const paid = db.prepare('SELECT paid_cents, refunded_cents FROM fin_entries WHERE order_id=?').get(cur.id);
+    if (Math.round(nextAmount * 100) < Number(paid?.paid_cents || 0) - Number(paid?.refunded_cents || 0)) return res.status(409).json({ ok: false, error: 'Novo total menor que o valor já recebido.' });
     const nextNotes = notes !== undefined ? String(notes) : cur.notes;
     const latest = db.prepare('SELECT * FROM orders WHERE id = ?').get(cur.id);
     const stockTouched = latest.product_id && ['reserved', 'deducted'].includes(latest.stock_state);
@@ -1959,30 +2006,25 @@ app.patch('/api/orders/:id', (req, res) => {
         cur.id
       );
       const line = db.prepare('SELECT * FROM order_lines WHERE order_id = ? ORDER BY created_at, id LIMIT 1').get(cur.id);
-      if (line) {
+      if (line && (quantity !== undefined || total_amount !== undefined)) {
+        const lineSubtotalCents = Math.round(nextAmount * 100) + Number(latest.discount_cents || 0) - Number(latest.freight_cents || 0);
+        if (lineSubtotalCents < 0) throw Object.assign(new Error('Total menor que o frete acordado.'), { statusCode: 400 });
         db.prepare('UPDATE order_lines SET ordered_qty=?, line_total_cents=?, unit_price_cents=?, stock_state=?, updated_at=? WHERE id=?').run(
           nextQty,
-          Math.round(nextAmount * 100),
-          nextQty > 0 ? Math.floor(Math.round(nextAmount * 100) / nextQty) : 0,
+          lineSubtotalCents,
+          nextQty > 0 ? Math.floor(lineSubtotalCents / nextQty) : 0,
           db.prepare('SELECT stock_state FROM orders WHERE id = ?').get(cur.id)?.stock_state || line.stock_state,
           new Date().toISOString(),
           line.id
         );
         syncLegacyOrderAggregate(cur.id);
+        refreshOrderPaymentTerms(cur.id);
+        if (!cur.source_contract_id) syncOrderToFinance(db.prepare('SELECT * FROM orders WHERE id=?').get(cur.id));
       }
       db.exec('COMMIT');
     } catch (err) {
       db.exec('ROLLBACK');
       return res.status(400).json({ ok: false, error: err.message });
-    }
-    // Se houver título financeiro ainda sem pagamento, mantém o valor sincronizado
-    const entry = db.prepare("SELECT * FROM fin_entries WHERE origin_type = 'order' AND (order_id = ? OR origin_ref_id = ?)").get(cur.id, cur.id);
-    if (entry && Number(entry.paid_cents || 0) === 0 && entry.status !== 'canceled') {
-      db.prepare('UPDATE fin_entries SET amount_cents = ?, updated_at = ? WHERE id = ?').run(
-        Math.round(Number(nextAmount || 0) * 100),
-        new Date().toISOString(),
-        entry.id
-      );
     }
   }
 

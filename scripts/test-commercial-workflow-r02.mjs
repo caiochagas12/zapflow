@@ -28,8 +28,14 @@ try {
   assert.equal(converted.order.items.length, 2, 'conversão preserva todos os itens');
   assert.equal(converted.proposal.commercial_stage, 'venda_confirmada');
   assert.ok(converted.order.source_proposal_id === proposal.id);
+  assert.equal(converted.order.payment_policy_enforced, 1);
+  assert.equal(converted.order.deposit_required_cents, Math.ceil(Math.round(converted.order.total_amount * 100) / 2));
   const afterEntries = (await ok('/api/finance/v3/entries')).entries;
   assert.equal(afterEntries.length, beforeEntries.length, 'contrato aceito não ganha recebível duplicado pelo pedido');
+  const noted = await ok(`/api/orders/${converted.order.id}`, { method: 'PATCH', body: { notes: 'Conferido pela operação' } });
+  assert.equal(noted.total_amount, converted.order.total_amount);
+  assert.equal(noted.items.length, 2);
+  assert.equal((await ok('/api/finance/v3/entries')).entries.length, afterEntries.length, 'editar pedido de contrato não duplica recebível');
 
   const repeated = await ok(`/api/proposals/${proposal.id}/convert-order`, { method: 'POST' });
   assert.equal(repeated.deduplicated, true);

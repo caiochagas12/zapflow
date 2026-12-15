@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MaisItens } from './ui/AosPoucos';
-import { BuscaCliente } from './ui/BuscaCliente';
+import { NewOrderForm } from './NewOrderForm';
 import {
   ArrowDown,
   ArrowUp,
@@ -107,7 +107,6 @@ export function KanbanModule({
   const [historyItems, setHistoryItems] = useState<KanbanHistoryItem[]>(data.kanbanHistory || []);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [ordContactId, setOrdContactId] = useState('');
-  const [orderLines, setOrderLines] = useState(() => [{ id: 'line-1', productId: ordProdId, quantity: ordQty, specification: ordNotes }]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [assetOrder, setAssetOrder] = useState<OrderItem | null>(null);
   const [assetState, setAssetState] = useState<{ attachments: any[]; personalizations: any[]; artwork: any[] }>({ attachments: [], personalizations: [], artwork: [] });
@@ -741,86 +740,22 @@ export function KanbanModule({
         </section>
       )}
 
-      {/* Formulário de Novo Pedido com vínculo opcional de cliente */}
-      {showNewOrder && (
-        <section className="folha kb-new-order">
-          <div>
-            <label className="rotulo">Cliente cadastrado (opcional)</label>
-            <BuscaCliente
-              clientes={data.contacts}
-              valor={ordContactId}
-              rotuloVazio="Cliente avulso"
-              onChange={(cid, found) => {
-                setOrdContactId(cid);
-                if (found) setOrdCustomer(found.name);
-              }}
-            />
-          </div>
-          <div>
-            <label className="rotulo">Nome no pedido</label>
-            <input className="input" placeholder="Nome do cliente" value={ordCustomer} onChange={(e) => setOrdCustomer(e.target.value)} />
-          </div>
-          <div className="kb-order-lines">
-            <div className="kb-order-lines-head"><span className="rotulo">Itens do pedido</span><button className="btn btn-secundario" type="button" onClick={() => setOrderLines((lines) => [...lines, { id: `line-${Date.now()}`, productId: '', quantity: '1', specification: '' }])}><Plus size={14} /> Adicionar item</button></div>
-            {orderLines.map((line, index) => {
-              const product = data.products.find((p) => p.id === line.productId);
-              const lineTotal = Math.round(Number(product?.price || 0) * Math.max(0, Number(line.quantity) || 0) * 100) / 100;
-              return <div className="kb-order-line" key={line.id}>
-                <select className="select" aria-label={`Produto do item ${index + 1}`} value={line.productId} onChange={(e) => setOrderLines((lines) => lines.map((current) => current.id === line.id ? { ...current, productId: e.target.value } : current))}>
-                  <option value="">Selecione um item...</option>
-                  {data.products.map((p) => <option key={p.id} value={p.id}>{p.name} ({fmtMoney(p.price)} · {p.stock < 0 ? 'Ilimitado' : `Est: ${p.stock}`})</option>)}
-                </select>
-                <input className="input mono" aria-label={`Quantidade do item ${index + 1}`} type="number" min={1} value={line.quantity} onChange={(e) => setOrderLines((lines) => lines.map((current) => current.id === line.id ? { ...current, quantity: e.target.value } : current))} />
-                <input className="input" aria-label={`Especificação do item ${index + 1}`} placeholder="Especificação" value={line.specification} onChange={(e) => setOrderLines((lines) => lines.map((current) => current.id === line.id ? { ...current, specification: e.target.value } : current))} />
-                <span className="mono">{fmtMoney(lineTotal)}</span>
-                {orderLines.length > 1 && <button className="btn btn-icon" type="button" aria-label={`Remover item ${index + 1}`} onClick={() => setOrderLines((lines) => lines.filter((current) => current.id !== line.id))}><Trash2 size={15} /></button>}
-              </div>;
-            })}
-            <div className="kb-order-total">Total: <strong>{fmtMoney(orderLines.reduce((sum, line) => { const p = data.products.find((item) => item.id === line.productId); return sum + Math.round(Number(p?.price || 0) * Math.max(0, Number(line.quantity) || 0) * 100); }, 0) / 100)}</strong></div>
-          </div>
-          <button
-            className="btn btn-acao"
-            type="button"
-            onClick={async () => {
-              const r = await fetch('/api/orders', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  contact_id: ordContactId || null,
-                  customer_name: ordCustomer || 'Cliente Balcão',
-                  items: orderLines.map((line) => {
-                    const product = data.products.find((item) => item.id === line.productId);
-                    return { product_id: line.productId || null, item_name: product?.name || 'Pedido', quantity: Number(line.quantity) || 1, specification: line.specification };
-                  }),
-                  notes: ordNotes,
-                }),
-              });
-              const out = await r.json();
-              if (out.ok) {
-                setOrdContactId('');
-                setOrdCustomer('');
-                setOrdNotes('');
-                setOrdQty('1');
-                setOrderLines([{ id: 'line-1', productId: '', quantity: '1', specification: '' }]);
-                setShowNewOrder(false);
-                setFunnelMode('operacional');
-                await reloadBootstrap();
-                emitZapFlowSync(['kanban', 'finance', 'catalog', 'dashboard']);
-                if (out.lowStockAlert) {
-                  toast(`Estoque baixo: ${out.lowStockAlert.name} (${out.lowStockAlert.stock} un.) — título a receber lançado no Financeiro.`);
-                } else {
-                  toast('Pedido criado na esteira e título a receber lançado no Financeiro (pendente).');
-                }
-              } else {
-                toast(out.error || 'Falha ao criar pedido.');
-              }
-            }}
-          >
-            Lançar pedido
-          </button>
-        </section>
-      )}
-
+      {showNewOrder && <NewOrderForm
+        data={data}
+        initialContactId={ordContactId}
+        initialCustomerName={ordCustomer}
+        initialProductId={ordProdId}
+        initialQuantity={ordQty}
+        initialNotes={ordNotes}
+        onCancel={() => setShowNewOrder(false)}
+        onSaved={async () => {
+          setOrdContactId(''); setOrdCustomer(''); setOrdProdId(''); setOrdQty('1'); setOrdNotes('');
+          setShowNewOrder(false); setFunnelMode('operacional');
+          await reloadBootstrap();
+          emitZapFlowSync(['kanban', 'finance', 'catalog', 'dashboard']);
+          toast('Pedido criado e financeiro atualizado.');
+        }}
+      />}
       {/* ESTEIRA ÚNICA DE PEDIDOS */}
       {false ? (
         <div className="funil-grade">

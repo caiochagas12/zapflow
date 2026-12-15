@@ -50,7 +50,7 @@ try {
   const productA = (await api('/api/catalog/v3/products', { method: 'POST', body: { name: 'R01 A', item_type: 'physical', category: 'R01', price: 12, cost: 3, stock: 10, unit: 'un' } })).json.product;
   const productB = (await api('/api/catalog/v3/products', { method: 'POST', body: { name: 'R01 B', item_type: 'physical', category: 'R01', price: 8, cost: 2, stock: 10, unit: 'un' } })).json.product;
   const stock = async (id) => Number((await api('/api/catalog/v3/products')).json.products.find((p) => p.id === id).stock);
-  const multiStock = (await api('/api/orders', { method: 'POST', body: { customer_name: 'Estoque multi', items: [
+  const multiStock = (await api('/api/orders', { method: 'POST', body: { customer_name: 'Estoque multi', payment_terms: 'delivery_100', items: [
     { product_id: productA.id, quantity: 2 },
     { product_id: productB.id, quantity: 1 },
   ] } })).json.order;

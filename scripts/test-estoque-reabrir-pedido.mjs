@@ -14,7 +14,7 @@ try {
     method: 'POST',
     body: { name: 'Bolo de pote', item_type: 'physical', category: 'Doces', price: 15, cost: 5, unit: 'un', stock: 10, min_stock: 1 },
   })).json.product;
-  const pedido = (await api('/api/orders', { method: 'POST', body: { customer_name: 'Ana', product_id: prod.id, quantity: 2 } })).json.order;
+  const pedido = (await api('/api/orders', { method: 'POST', body: { customer_name: 'Ana', product_id: prod.id, quantity: 2, payment_terms: 'delivery_100' } })).json.order;
 
   await mover(pedido.id, 'preparo');
   assert.equal(await estoque(prod.id), 8, 'em preparo: baixa 2');

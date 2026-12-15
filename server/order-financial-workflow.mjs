@@ -9,8 +9,14 @@ export function initOrderFinancialWorkflowSchema() {
     "ALTER TABLE orders ADD COLUMN payment_terms_json TEXT NOT NULL DEFAULT '{}'",
     'ALTER TABLE orders ADD COLUMN deposit_required_cents INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE orders ADD COLUMN payment_policy_enforced INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE orders ADD COLUMN client_request_id TEXT',
+    'ALTER TABLE orders ADD COLUMN client_request_hash TEXT',
+    'ALTER TABLE orders ADD COLUMN subtotal_cents INTEGER',
+    'ALTER TABLE orders ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE orders ADD COLUMN freight_cents INTEGER NOT NULL DEFAULT 0',
   ]) { try { db.exec(sql); } catch {} }
   db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_client_request_id ON orders(client_request_id) WHERE client_request_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS order_production_exceptions (
       id TEXT PRIMARY KEY, order_id TEXT NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL,
       created_at TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1
@@ -27,8 +33,11 @@ export function initOrderFinancialWorkflowSchema() {
 aoAbrirUnidade(initOrderFinancialWorkflowSchema);
 
 export function normalizeOrderTerms({ totalCents, kind = 'upfront_50', customDepositCents = 0 } = {}) {
-  const normalized = TERMS.has(kind) ? kind : 'upfront_50';
-  const deposit = normalized === 'upfront_100' ? totalCents : normalized === 'custom' ? Math.max(0, Math.min(totalCents, Math.round(Number(customDepositCents) || 0))) : normalized === 'delivery_100' ? 0 : Math.ceil(totalCents / 2);
+  if (!TERMS.has(kind)) throw Object.assign(new Error('Condição de pagamento inválida.'), { statusCode: 400 });
+  if (!Number.isSafeInteger(totalCents) || totalCents < 0) throw Object.assign(new Error('Total do pedido inválido.'), { statusCode: 400 });
+  if (kind === 'custom' && (!Number.isSafeInteger(customDepositCents) || customDepositCents < 0 || customDepositCents > totalCents)) throw Object.assign(new Error('Entrada personalizada deve estar entre zero e o total do pedido, em centavos.'), { statusCode: 400 });
+  const normalized = kind;
+  const deposit = normalized === 'upfront_100' ? totalCents : normalized === 'custom' ? customDepositCents : normalized === 'delivery_100' ? 0 : Math.ceil(totalCents / 2);
   return { kind: normalized, customDepositCents: normalized === 'custom' ? deposit : null, depositRequiredCents: deposit };
 }
 
@@ -44,6 +53,13 @@ export function initializeOrderPaymentTerms(orderId, kind = 'upfront_50', custom
   return setOrderPaymentTerms(orderId, { kind, customDepositCents });
 }
 
+export function refreshOrderPaymentTerms(orderId) {
+  const order = db.prepare('SELECT payment_policy_enforced, payment_terms_json FROM orders WHERE id=?').get(orderId);
+  if (!order?.payment_policy_enforced) return;
+  const terms = JSON.parse(order.payment_terms_json || '{}');
+  initializeOrderPaymentTerms(orderId, terms.kind, terms.customDepositCents ?? 0);
+}
+
 function orderEntry(orderId) { return db.prepare("SELECT * FROM fin_entries WHERE origin_type = 'order' AND origin_ref_id = ?").get(orderId); }
 
 export function orderFinancialSummary(orderId) {
@@ -51,6 +67,7 @@ export function orderFinancialSummary(orderId) {
   if (!order) return null;
   let terms = {}; try { terms = JSON.parse(order.payment_terms_json || '{}') || {}; } catch {}
   const entry = orderEntry(orderId);
+  const productionException = db.prepare('SELECT id, actor, reason, created_at FROM order_production_exceptions WHERE order_id = ? AND active = 1 ORDER BY created_at DESC LIMIT 1').get(orderId) || null;
   const receivedCents = entry ? Math.max(0, Number(entry.paid_cents || 0) - Number(entry.refunded_cents || 0)) : 0;
   const directCosts = db.prepare('SELECT * FROM order_direct_costs WHERE order_id = ? ORDER BY created_at').all(orderId);
   const costsKnown = directCosts.every((x) => x.status === 'confirmed') && db.prepare("SELECT COUNT(*) as n FROM order_lines WHERE order_id = ? AND cost_status = 'unknown'").get(orderId).n === 0;
@@ -61,7 +78,7 @@ export function orderFinancialSummary(orderId) {
   return {
     orderId, terms: { kind: terms.kind || 'upfront_50', depositRequiredCents: Number(order.deposit_required_cents || terms.depositRequiredCents || 0) },
     receivedCents, outstandingCents: Math.max(0, revenueCents - receivedCents), depositOutstandingCents: Math.max(0, Number(order.deposit_required_cents || 0) - receivedCents),
-    paymentHistory: entry ? db.prepare('SELECT * FROM fin_entry_payments WHERE entry_id = ? ORDER BY created_at').all(entry.id) : [],
+    paymentHistory: entry ? db.prepare('SELECT * FROM fin_entry_payments WHERE entry_id = ? ORDER BY created_at').all(entry.id) : [], productionException,
     directCosts, revenueCents, directCostCents: costsKnown ? totalCostCents : null,
     grossProfitCents: costsKnown ? revenueCents - totalCostCents : null,
     grossMarginPct: costsKnown && revenueCents > 0 ? Number((((revenueCents - totalCostCents) / revenueCents) * 100).toFixed(2)) : null,

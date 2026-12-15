@@ -14751,11 +14751,25 @@ html[data-theme='dark'] .zf-composer {
 }
 
 .kb-new-order {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: stretch;
+}
+
+.r08-fields, .r08-line {
   display: grid;
-  grid-template-columns: repeat(5, minmax(140px, 1fr)) auto;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
   align-items: end;
 }
+
+.r08-line { border-top: 1px solid var(--linha); padding-top: 12px; }
+.r08-fields label, .r08-line label { display: grid; gap: 5px; min-width: 0; }
+.r08-fields label:has(input[type="checkbox"]), .r08-line label:has(input[type="checkbox"]) { display: flex; align-items: center; }
+.r08-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.r08-history ul { margin: 6px 0 0; padding-left: 20px; }
+.kb-new-order [role="alert"] { color: var(--vermelho, #b42318); }
 
 .kb-drop-line {
   height: 3px;
@@ -14921,9 +14935,6 @@ html[data-theme='dark'] .zf-composer {
 }
 
 @media (max-width: 1180px) {
-  .kb-new-order {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .ag-auto-grid {
     grid-template-columns: 1fr;
   }

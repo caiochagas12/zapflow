@@ -16,7 +16,7 @@ try {
   })).json.product;
 
   // Recebido: reserva (ou baixa, conforme a configuração do catálogo)
-  const pedido = (await api('/api/orders', { method: 'POST', body: { customer_name: 'Bia', product_id: prod.id, quantity: 3 } })).json.order;
+  const pedido = (await api('/api/orders', { method: 'POST', body: { customer_name: 'Bia', product_id: prod.id, quantity: 3, payment_terms: 'delivery_100' } })).json.order;
   const antes = await produto(prod.id);
   const comprometido = (p) => Number(p.reserved_stock || 0) + (10 - Number(p.stock));
   assert.equal(comprometido(antes), 3, 'pedido de 3 compromete 3');
