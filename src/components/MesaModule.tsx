@@ -167,6 +167,13 @@ export function MesaModule({ ir, onToast }: { ir: IrDaMesa; onToast?: (m: string
       void carregar();
     } catch {}
   };
+  const abrirPedidos = (filtro = '') => {
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem('zf-order-list-filter', filtro);
+      sessionStorage.removeItem('zf-order-list-query');
+    }
+    ir.aba('kanban');
+  };
   const agoraH = new Date().getHours();
 
   // ── Agora: o que pede a pessoa primeiro ────────────────────────────────────
@@ -698,7 +705,7 @@ export function MesaModule({ ir, onToast }: { ir: IrDaMesa; onToast?: (m: string
         </div>
       </section>
       {erro && <p className="proposal-error" role="alert">{erro}</p>}
-      {workspace && <section className="ci-cartao mz-operacao-resumo"><Cabeca icone={<ClipboardList size={15} />} titulo="Minha bancada" ir={() => ir.aba('kanban')} rotuloIr="Abrir pedidos" /><div className="ci-legenda"><button type="button" onClick={() => ir.aba('kanban')}>Atrasados <b>{workspace.overdue.length}</b></button><button type="button" onClick={() => ir.aba('kanban')}>Para hoje <b>{workspace.dueToday.length}</b></button><button type="button" onClick={() => ir.aba('kanban')}>Bloqueados <b>{workspace.blocked.length}</b></button><button type="button" onClick={() => ir.aba('kanban')}>Aguardando retirada <b>{workspace.awaitingPickup.length}</b></button></div></section>}
+      {workspace && <section className="ci-cartao mz-operacao-resumo"><Cabeca icone={<ClipboardList size={15} />} titulo="Minha bancada" ir={() => abrirPedidos()} rotuloIr="Abrir pedidos" /><div className="ci-legenda"><button type="button" onClick={() => abrirPedidos('overdue')}>Atrasados <b>{workspace.overdue.length}</b></button><button type="button" onClick={() => abrirPedidos('today')}>Para hoje <b>{workspace.dueToday.length}</b></button><button type="button" onClick={() => abrirPedidos('blocked')}>Bloqueados <b>{workspace.blocked.length}</b></button><button type="button" onClick={() => abrirPedidos('logistics:retirada')}>Aguardando retirada <b>{workspace.awaitingPickup.length}</b></button></div></section>}
 
       {(cartoes.length > 0 || listas.length > 0) && (
         <div className={`mz-grade ${lado.length ? '' : 'sem-lado'}`}>

@@ -52,7 +52,11 @@ export function registerOperationsWorkspaceRoutes(app) {
     if (req.query.priority) { clauses.push('o.production_priority = ?'); params.push(String(req.query.priority)); }
     if (req.query.approval === 'pending') { clauses.push("EXISTS (SELECT 1 FROM artwork_versions av JOIN order_lines al ON al.id = av.order_line_id WHERE al.order_id = o.id AND av.status != 'approved')"); }
     if (req.query.deadline === 'overdue') { clauses.push("COALESCE(o.expected_delivery_at, o.deadline_at) < date('now','localtime')"); }
+    if (req.query.deadline === 'today') { clauses.push("COALESCE(o.expected_delivery_at, o.deadline_at) = date('now','localtime')"); }
+    if (req.query.blocked === 'true') { clauses.push("EXISTS (SELECT 1 FROM production_blockers pb WHERE pb.order_id = o.id AND pb.status = 'open')"); }
     if (req.query.payment === 'open') { clauses.push("EXISTS (SELECT 1 FROM fin_entries f WHERE f.order_id = o.id AND f.status IN ('pending','partial','overdue'))"); }
+    if (req.query.from) { clauses.push("COALESCE(o.expected_delivery_at, o.deadline_at) >= ?"); params.push(String(req.query.from).slice(0, 10)); }
+    if (req.query.to) { clauses.push("COALESCE(o.expected_delivery_at, o.deadline_at) <= ?"); params.push(String(req.query.to).slice(0, 10)); }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''; const total = Number(db.prepare(`SELECT COUNT(*) c FROM orders o ${where}`).get(...params)?.c || 0); const rows = db.prepare(`SELECT o.* FROM orders o ${where} ORDER BY COALESCE(o.expected_delivery_at, o.deadline_at, o.created_at) ${String(req.query.sort || '').toLowerCase() === 'desc' ? 'DESC' : 'ASC'} LIMIT ? OFFSET ?`).all(...params, pageSize, (page - 1) * pageSize).map((o) => ({ ...o, items: listOrderLines(o.id), production: productionSummary(o.id), financial: orderFinancialSummary(o.id) }));
     res.json({ ok: true, page, pageSize, total, pages: Math.ceil(total / pageSize), orders: rows });
   });

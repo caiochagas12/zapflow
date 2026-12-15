@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MaisItens } from './ui/AosPoucos';
 import { BuscaCliente } from './ui/BuscaCliente';
 import {
@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   Briefcase,
   Building2,
+  CalendarDays,
   ChevronLeft,
   ChevronRight,
   Dumbbell,
@@ -113,7 +114,11 @@ export function KanbanModule({
   const [orderListOpen, setOrderListOpen] = useState(false);
   const [orderList, setOrderList] = useState<OrderItem[]>([]);
   const [orderListTotal, setOrderListTotal] = useState(0);
-  const [orderListQuery, setOrderListQuery] = useState('');
+  const [orderListQuery, setOrderListQuery] = useState(() => (typeof window !== 'undefined' ? sessionStorage.getItem('zf-order-list-query') || '' : ''));
+  const [orderListFilter, setOrderListFilter] = useState(() => (typeof window !== 'undefined' ? sessionStorage.getItem('zf-order-list-filter') || '' : ''));
+  const [deliveryCalendarOpen, setDeliveryCalendarOpen] = useState(false);
+  const [deliveryMonth, setDeliveryMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const [deliveryOrders, setDeliveryOrders] = useState<OrderItem[]>([]);
 
   // Estado + Ref de drag para confiabilidade total entre Safari/Chrome/WebKit
   const dragRef = useRef<{ board: 'commercial' | 'operational'; id: string } | null>(null);
@@ -132,9 +137,38 @@ export function KanbanModule({
   };
   const loadOrderList = async () => {
     const qs = new URLSearchParams({ page: '1', pageSize: '50', q: orderListQuery });
+    if (orderListFilter === 'overdue' || orderListFilter === 'today') qs.set('deadline', orderListFilter);
+    if (orderListFilter === 'blocked') qs.set('blocked', 'true');
+    if (orderListFilter.startsWith('logistics:')) qs.set('logistics', orderListFilter.slice(10));
     const out = await fetch(`/api/operations/orders?${qs}`).then((r) => r.json());
     setOrderList(out.orders || []); setOrderListTotal(Number(out.total || 0));
   };
+  useEffect(() => {
+    if (typeof window !== 'undefined' && (sessionStorage.getItem('zf-order-list-query') || sessionStorage.getItem('zf-order-list-filter'))) {
+      setOrderListOpen(true); void loadOrderList(); sessionStorage.removeItem('zf-order-list-query'); sessionStorage.removeItem('zf-order-list-filter');
+    }
+  }, []);
+  const loadDeliveryCalendar = async (month = deliveryMonth) => {
+    const from = new Date(month.getFullYear(), month.getMonth(), 1).toISOString().slice(0, 10);
+    const to = new Date(month.getFullYear(), month.getMonth() + 1, 0).toISOString().slice(0, 10);
+    const qs = new URLSearchParams({ page: '1', pageSize: '100', from, to, sort: 'asc' });
+    const out = await fetch(`/api/operations/orders?${qs}`).then((r) => r.json());
+    setDeliveryOrders(out.orders || []);
+  };
+  const deliveryCalendarCells = useMemo(() => {
+    const year = deliveryMonth.getFullYear(); const month = deliveryMonth.getMonth(); const first = new Date(year, month, 1);
+    const cells: { iso: string; day: number; inMonth: boolean }[] = [];
+    for (let i = first.getDay() - 1; i >= 0; i--) { const d = new Date(year, month, 1 - i - 1); cells.push({ iso: d.toISOString().slice(0, 10), day: d.getDate(), inMonth: false }); }
+    const days = new Date(year, month + 1, 0).getDate();
+    for (let d = 1; d <= days; d++) { const dt = new Date(year, month, d); cells.push({ iso: dt.toISOString().slice(0, 10), day: d, inMonth: true }); }
+    while (cells.length % 7) { const d = new Date(year, month + 1, cells.length - first.getDay() - days + 1); cells.push({ iso: d.toISOString().slice(0, 10), day: d.getDate(), inMonth: false }); }
+    return cells;
+  }, [deliveryMonth]);
+  const deliveryByDay = useMemo(() => {
+    const map = new Map<string, OrderItem[]>();
+    for (const order of deliveryOrders) { const day = String((order as any).expected_delivery_at || (order as any).deadline_at || '').slice(0, 10); if (day) map.set(day, [...(map.get(day) || []), order]); }
+    return map;
+  }, [deliveryOrders]);
   const uploadOrderAsset = (file: File, kind: 'attachment' | 'artwork') => {
     if (!assetOrder) return;
     const reader = new FileReader(); reader.onload = async () => {
@@ -560,6 +594,13 @@ export function KanbanModule({
             Lista ({orderListTotal || validOrders.length})
           </button>
           <button
+            className={`btn ${deliveryCalendarOpen ? 'btn-acao' : ''}`}
+            type="button"
+            onClick={() => { setDeliveryCalendarOpen((v) => !v); void loadDeliveryCalendar(); }}
+          >
+            <CalendarDays size={14} /> Calendário
+          </button>
+          <button
             className="btn"
             type="button"
             onClick={() => {
@@ -581,8 +622,30 @@ export function KanbanModule({
       {orderListOpen && (
         <section className="folha" aria-label="Lista de pedidos">
           <div className="folha-titulo"><span>Lista de pedidos</span><span className="muted">{orderListTotal} resultado(s)</span></div>
-          <div className="kb-toolbar"><label className="kb-search"><Search size={14} /><input placeholder="Cliente, telefone ou número" value={orderListQuery} onChange={(e) => setOrderListQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void loadOrderList(); }} /></label></div>
+          <div className="kb-toolbar"><label className="kb-search"><Search size={14} /><input placeholder="Cliente, telefone ou número" value={orderListQuery} onChange={(e) => { setOrderListQuery(e.target.value); setOrderListFilter(''); }} onKeyDown={(e) => { if (e.key === 'Enter') void loadOrderList(); }} /></label></div>
           <div className="table-wrap"><table><thead><tr><th>Pedido</th><th>Cliente</th><th>Etapa</th><th>Logística</th><th>Prazo</th><th>Ações</th></tr></thead><tbody>{orderList.map((row) => <tr key={row.id}><td>{row.id}</td><td>{row.customer_name}</td><td>{row.op_stage}</td><td><select value={(row as any).logistics_state || 'preparacao'} onChange={async (e) => { await fetch(`/api/orders/${row.id}/logistics`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: e.target.value }) }); void loadOrderList(); }}><option value="preparacao">Aguardando preparação</option><option value="retirada">Aguardando retirada</option><option value="entrega">Aguardando entrega</option><option value="entregue">Entregue</option></select></td><td>{String((row as any).expected_delivery_at || (row as any).deadline_at || '').slice(0, 10) || '—'}</td><td><button type="button" className="btn" onClick={() => openOrderAssets(row)}>Abrir</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${row.id}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); await reloadBootstrap(); void loadOrderList(); }}>Duplicar</button></td></tr>)}</tbody></table></div>
+        </section>
+      )}
+
+      {deliveryCalendarOpen && (
+        <section className="folha" aria-label="Calendário de entregas">
+          <div className="folha-titulo">
+            <button type="button" className="btn btn-quieto" onClick={() => { const d = new Date(deliveryMonth); d.setMonth(d.getMonth() - 1); setDeliveryMonth(d); void loadDeliveryCalendar(d); }}>‹</button>
+            <span>Entregas e prazos · {deliveryMonth.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}</span>
+            <button type="button" className="btn btn-quieto" onClick={() => { const d = new Date(deliveryMonth); d.setMonth(d.getMonth() + 1); setDeliveryMonth(d); void loadDeliveryCalendar(d); }}>›</button>
+          </div>
+          <div className="table-wrap">
+            <div className="kb-calendar-grid" role="grid">
+              {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((day) => <strong key={day}>{day}</strong>)}
+              {deliveryCalendarCells.map((cell) => {
+                const orders = deliveryByDay.get(cell.iso) || []; const overdue = cell.iso < new Date().toISOString().slice(0, 10) && orders.length > 0;
+                return <div key={cell.iso} className={`kb-calendar-day ${cell.inMonth ? '' : 'is-outside'} ${overdue ? 'is-overdue' : ''}`} role="gridcell">
+                  <span>{cell.day}</span>
+                  {orders.map((order) => <button key={order.id} type="button" className="kb-calendar-order" onClick={() => openOrderAssets(order)} title={`${order.customer_name || ''} · ${order.id}`}><b>{order.id}</b><small>{order.customer_name || 'Cliente'}</small></button>)}
+                </div>;
+              })}
+            </div>
+          </div>
         </section>
       )}
 
