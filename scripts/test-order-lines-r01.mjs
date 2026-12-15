@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { startTestServer } from './lib/servidor-de-teste.mjs';
 
-const { api, stop } = await startTestServer();
+const { api, stop, base } = await startTestServer();
 try {
   const bootstrap = await api('/api/bootstrap');
   assert.ok(bootstrap.json.orders.some((item) => item.items?.length >= 1), 'migração inicial deve expor linhas para pedidos legados');
@@ -21,6 +21,11 @@ try {
   assert.equal(order.items.length, 2);
   assert.equal(order.items_count, 2);
   assert.equal(order.total_amount, 25.02, 'agregado deve somar em centavos');
+  const key = (await api('/api/system/keys', { method: 'POST', body: { name: 'R01 teste' } })).json.key;
+  const legacyRead = await fetch(`${base}/api/v1/orders`, { headers: { Authorization: `Bearer ${key}` } });
+  const legacyPayload = await legacyRead.json();
+  assert.equal(legacyRead.status, 200);
+  assert.equal(legacyPayload.orders.find((item) => item.id === order.id).items.length, 2, 'API legada não pode reduzir pedido multi-item a um item');
 
 
   const edited = await api(`/api/orders/${order.id}`, {
