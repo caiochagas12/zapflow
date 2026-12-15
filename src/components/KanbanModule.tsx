@@ -313,6 +313,24 @@ export function KanbanModule({
     }
   };
 
+  const deleteLead = async (contact: Contact) => {
+    const name = String(contact.name || 'este lead');
+    if (!window.confirm(`Excluir definitivamente "${name}"? Esta ação remove o lead e seus registros de conversa e não pode ser desfeita.`)) return;
+    setBusyId(contact.id);
+    try {
+      const res = await fetch(`/api/contacts/${encodeURIComponent(contact.id)}`, { method: 'DELETE' });
+      const out = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+      if (!res.ok || !out.ok) throw new Error(out.error || 'Não foi possível excluir o lead.');
+      await reloadBootstrap();
+      emitZapFlowSync(['kanban', 'customers', 'dashboard', 'inbox', 'finance']);
+      toast(`Lead "${name}" excluído definitivamente.`);
+    } catch (err: any) {
+      toast(err?.message || 'Não foi possível excluir o lead.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const saveStagesList = async (kind: 'commercial' | 'operational', nextList: { id: string; label: string }[], msg: string) => {
     try {
       const extra = kind === 'commercial' && funilExtra;
@@ -974,6 +992,16 @@ export function KanbanModule({
                                   onClick={() => openChat(c.id)}
                                 >
                                   <MessageSquare size={13} />
+                                </button>
+                                <button
+                                  className="lead-btn"
+                                  type="button"
+                                  title="Excluir lead definitivamente"
+                                  aria-label={`Excluir definitivamente ${displayName}`}
+                                  disabled={busyId === c.id}
+                                  onClick={() => deleteLead(c)}
+                                >
+                                  <Trash2 size={13} />
                                 </button>
                                 {nextStage && (
                                   <button

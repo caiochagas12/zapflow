@@ -13,7 +13,7 @@ import { alcanceMiddleware, atendeFila, consultaLiberada, filtroClienteDasMetric
 import { registerPerfilRoutes } from './perfil.mjs';
 import { registerVerComoRoutes, verComoMiddleware } from './ver-como.mjs';
 import { nivelEmpresaMiddleware, registerPadroesRoutes } from './padroes.mjs';
-import { auditoriaMiddleware } from './auditoria.mjs';
+import { auditoriaMiddleware, registrarAuditoria } from './auditoria.mjs';
 import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, retryFailedAiTurn, continueAfterHumanApproval } from './inbound.mjs';
 import {
   securityHeadersMiddleware,
@@ -1216,6 +1216,81 @@ app.patch('/api/contacts/:id', (req, res) => {
   );
   const updated = db.prepare('SELECT * FROM contacts WHERE id = ?').get(req.params.id);
   res.json({ ok: true, ...updated, dossier: JSON.parse(updated.dossier_json || '{}') });
+});
+
+// Exclusão definitiva só é permitida para leads sem compromisso comercial ou financeiro.
+// Registros efêmeros são removidos na mesma transação; histórico de negócio fica protegido.
+app.delete('/api/contacts/:id', (req, res) => {
+  const contactId = String(req.params.id || '');
+  const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
+  if (!contact) return res.status(404).json({ ok: false, error: 'Contato não encontrado.' });
+
+  const businessRefs = [
+    ['orders', 'contact_id', 'pedido(s)'],
+    ['proposals', 'contact_id', 'proposta(s)'],
+    ['meetings', 'contact_id', 'reunião(ões)'],
+    ['fin_entries', 'contact_id', 'lançamento(s) financeiro(s)'],
+    ['fin_contracts', 'contact_id', 'contrato(s)'],
+    ['processos', 'cliente_id', 'processo(s)'],
+    ['negociacoes', 'cliente_id', 'negociação(ões)'],
+    ['human_approvals', 'contact_id', 'aprovação(ões)'],
+    ['pos_venda', 'cliente_id', 'registro(s) de pós-venda'],
+    ['combinados', 'cliente_id', 'compromisso(s)'],
+    ['avaliacoes', 'cliente_id', 'avaliação(ões)'],
+    ['comissoes', 'cliente_id', 'comissão(ões)'],
+    ['pacotes', 'cliente_id', 'pacote(s)'],
+  ];
+  const blockers = businessRefs.flatMap(([table, column, label]) => {
+    try {
+      const count = db.prepare(`SELECT COUNT(*) AS total FROM ${table} WHERE ${column} = ?`).get(contactId)?.total || 0;
+      return count ? [`${count} ${label}`] : [];
+    } catch {
+      return [];
+    }
+  });
+  if (blockers.length) {
+    return res.status(409).json({
+      ok: false,
+      error: `Não é possível excluir este lead porque existem ${blockers.join(', ')}. Resolva esses registros antes da exclusão.`,
+      blockers,
+    });
+  }
+
+  const cleanup = [
+    ['messages', 'contact_id'],
+    ['tracking_clicks', 'contact_id'],
+    ['tracking_events', 'contact_id'],
+    ['contact_touchpoints', 'contact_id'],
+    ['reconciliation_queue', 'contact_id'],
+    ['conversion_queue', 'contact_id'],
+    ['ai_usage_events', 'contact_id'],
+    ['consult_learnings', 'contact_id'],
+    ['avisos', 'cliente_id'],
+    ['regras_execucoes', 'cliente_id'],
+  ];
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const [table, column] of cleanup) {
+        try { db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(contactId); } catch {}
+      }
+      try { db.prepare("DELETE FROM kanban_history WHERE board = 'commercial' AND entity_id = ?").run(contactId); } catch {}
+      db.prepare('DELETE FROM contacts WHERE id = ?').run(contactId);
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw err;
+    }
+    registrarAuditoria({
+      tipo: 'exclusao', userId: req.authUser?.id, userNome: req.authUser?.name, unidadeId: req.unidadeId,
+      modulo: 'clientes', acao: 'apagar', metodo: req.method, caminho: req.path, status: 200,
+      entidade: 'contato', entidadeId: contactId, antes: { id: contact.id, name: contact.name, phone: contact.phone },
+      ip: req.ip, agente: req.get?.('user-agent'),
+    });
+    return res.json({ ok: true, deletedContactId: contactId });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err?.message || 'Não foi possível excluir o lead.' });
+  }
 });
 
 app.get('/api/contacts/:id/messages', (req, res) => {
