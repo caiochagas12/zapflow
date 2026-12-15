@@ -233,6 +233,7 @@ export interface OrderItem {
   op_stage: string;
   notes: string;
   sort_order?: number;
+  aggregate_version?: number;
   updated_at?: string;
   created_at: string;
   items?: Array<{ id: string; item_name: string; ordered_qty: number; completed_qty?: number; cancelled_qty?: number; remaining_qty?: number }>;

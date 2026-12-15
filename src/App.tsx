@@ -1589,6 +1589,9 @@ export default function App() {
   };
 
   const handleMoveOrderStage = async (orderId: string, op_stage: string) => {
+    const previousOrder = data?.orders.find((o) => o.id === orderId);
+    const previousStage = previousOrder?.op_stage;
+    const expectedVersion = previousOrder?.aggregate_version;
     setData((prev) =>
       prev
         ? {
@@ -1597,11 +1600,21 @@ export default function App() {
           }
         : prev
     );
-    await fetch(`/api/orders/${orderId}`, {
+    const response = await fetch(`/api/orders/${orderId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ op_stage }),
+      body: JSON.stringify({ op_stage, expectedVersion }),
     });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.ok) {
+      setData((prev) =>
+        prev && previousStage
+          ? { ...prev, orders: prev.orders.map((o) => (o.id === orderId ? { ...o, op_stage: previousStage } : o)) }
+          : prev
+      );
+      showToast(result.error || 'O pedido foi alterado por outra pessoa. Atualize antes de mover.');
+      return;
+    }
     await loadBootstrap();
     const label = data?.operationalStages.find((s) => s.id === op_stage)?.label || op_stage;
     showToast(`Pedido movido para ${label}`);
