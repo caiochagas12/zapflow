@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Dumbbell,
   Flame,
+  FileText,
   Globe,
   GripVertical,
   History,
@@ -1071,6 +1072,9 @@ export function KanbanModule({
                             <div className="lead-foot">
                               <span className="lead-valor">{fmtMoney(o.total_amount || 0)}</span>
                               <div className="lead-acoes">
+                                <button className="lead-btn" type="button" title="Abrir orçamento para impressão" onClick={() => window.open(`/api/orders/${o.id}/documents/quotation`, '_blank', 'noopener,noreferrer')}>
+                                  <FileText size={13} />
+                                </button>
                                 {prevOpStage && st.id !== 'cancelado' && (
                                   <button
                                     className="lead-btn"

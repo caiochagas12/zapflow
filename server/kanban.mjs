@@ -12,6 +12,7 @@ import { listOrderLines } from './order-lines.mjs';
 import { todasAsEtapas, funilDaEtapa, PRINCIPAL } from './funis.mjs';
 import { activeProductionStages, getProductionStages, validateProductionCompletion, validateProductionTransition } from './production-workflow.mjs';
 import { assertProductionAuthorized } from './order-financial-workflow.mjs';
+import { assertArtworkAuthorized } from './order-assets.mjs';
 
 export function initKanbanSchema() {
   try { db.exec('ALTER TABLE contacts ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0'); } catch {}
@@ -289,6 +290,7 @@ export function moveKanbanCard({
   // Pedidos governados pelo R04 validam o sinal em qualquer entrada produtiva,
   // inclusive pelos IDs legados. Pedidos sem termos permanecem compatíveis.
   if (toStage !== 'recebido' && toStage !== 'cancelado') assertProductionAuthorized(entityId);
+  if (toStage !== 'recebido' && toStage !== 'cancelado') assertArtworkAuthorized(entityId);
   validateProductionCompletion(entityId, toStage);
   const fromPosition = Number(cur.sort_order || 0);
 

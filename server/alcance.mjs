@@ -266,6 +266,7 @@ const REGISTROS = [
   [['POST'], /^\/api\/orders$/i, (req) => clienteDoCorpo(req, 'funil', req.body?.contact_id)],
   [null, /^\/api\/orders\/([^/]+)(\/|$)/i, (req, id) => doCliente(req, 'funil', pedido(id))],
   [null, /^\/api\/orders\/([^/]+)\/(financial|payment-terms|payment|refund|direct-costs|production-exception)$/i, (req, id) => doCliente(req, 'funil', pedido(id))],
+  [null, /^\/api\/orders\/([^/]+)\/(attachments|personalizations|lines|artwork|documents)(\/|$)/i, (req, id) => doCliente(req, 'funil', pedido(id))],
   [['POST'], /^\/api\/meetings$/i, (req) => clienteDoCorpo(req, 'agenda', req.body?.contactId || req.body?.contact_id)],
   // Reunião sem cliente (interna) segue a lista: fica à vista de quem abre a Agenda.
   [null, /^\/api\/meetings\/(?!availability$)([^/]+)(\/|$)/i, (req, id) => {
