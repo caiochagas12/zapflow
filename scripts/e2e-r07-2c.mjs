@@ -5,6 +5,7 @@ const baseURL = process.env.E2E_BASE_URL || 'http://127.0.0.1:4184';
 const stamp = Date.now();
 const account = { name: 'R07.2c E2E', email: `r072c-${stamp}@example.test`, password: 'R07.2c-Synthetic-Only!' };
 const results = {};
+const fixturePng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ baseURL, acceptDownloads: true });
 const page = await context.newPage();
@@ -116,13 +117,19 @@ try {
 
   await run('E06', async () => {
     const drawer = page.getByRole('dialog', { name: 'Arquivos e arte do pedido' });
-    assert.equal(await drawer.getByText('Anexar arquivo', { exact: true }).count(), 1);
-    assert.equal(await drawer.getByText('Adicionar unidade 1', { exact: true }).count(), 1);
+    await drawer.locator('input[type="file"]').nth(0).setInputFiles({ name: 'fixture.png', mimeType: 'image/png', buffer: fixturePng });
+    await drawer.getByText('fixture.png', { exact: true }).waitFor();
+    page.once('dialog', (dialog) => dialog.accept('Nome E2E'));
+    await drawer.getByText('Adicionar unidade 1', { exact: true }).click();
+    await drawer.getByText(/Unidade 1:/).waitFor();
   });
 
   await run('E07', async () => {
     const drawer = page.getByRole('dialog', { name: 'Arquivos e arte do pedido' });
-    assert.equal(await drawer.getByText('Enviar nova arte', { exact: true }).count(), 1);
+    await drawer.locator('input[type="file"]').nth(1).setInputFiles({ name: 'artwork.png', mimeType: 'image/png', buffer: fixturePng });
+    await drawer.getByText(/v\d+ · pending/).waitFor();
+    await drawer.getByRole('button', { name: 'Aprovar', exact: true }).click();
+    await drawer.getByText(/v\d+ · approved/).waitFor();
     await drawer.getByRole('button', { name: 'Fechar' }).click();
   });
 
