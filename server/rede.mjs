@@ -21,7 +21,7 @@ import {
 } from './db.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.resolve(__dirname, '..', 'data');
+const DATA_DIR = path.resolve(process.env.ZAPFLOW_DATA_DIR || path.join(__dirname, '..', 'data'));
 const UNIDADES_DIR = path.join(DATA_DIR, 'unidades');
 
 export const COOKIE_UNIDADE = 'zapflow_unidade';

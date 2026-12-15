@@ -12,6 +12,7 @@
     "test": "node scripts/run-tests.mjs",
     "e2e:r07.2a": "node scripts/e2e-r07-2a.mjs",
     "e2e:r07.2c": "node scripts/e2e-r07-2c.mjs",
+    "migration:r07.3": "node scripts/migration-r07-3.mjs",
     "redefinir-senha": "node scripts/redefinir-senha.mjs"
   },
   "dependencies": {
