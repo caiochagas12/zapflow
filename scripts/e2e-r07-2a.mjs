@@ -39,9 +39,26 @@ try {
   await page.getByRole('button', { name: 'Registrar pedido', exact: true }).waitFor({ timeout: 15000 });
   await page.getByRole('button', { name: 'Registrar pedido', exact: true }).click();
   await page.getByRole('textbox', { name: 'Nome do cliente', exact: true }).fill('Cliente E2E Sintético');
-  const product = page.locator('select').last();
-  await product.selectOption({ label: 'Landing Page de Alta Conversão (R$ 1.990,00 · Ilimitado)' });
+  const lineProducts = page.locator('select[aria-label^="Produto do item"]');
+  await lineProducts.nth(0).selectOption({ index: 1 });
+  await page.getByLabel('Quantidade do item 1', { exact: true }).fill('2');
+  await page.getByLabel('Especificação do item 1', { exact: true }).fill('Acabamento azul');
+  await page.getByRole('button', { name: 'Adicionar item', exact: true }).click();
+  await lineProducts.nth(1).selectOption({ index: 2 });
+  await page.getByLabel('Quantidade do item 2', { exact: true }).fill('3');
+  await page.getByLabel('Especificação do item 2', { exact: true }).fill('Acabamento laranja');
+  await page.getByRole('button', { name: 'Adicionar item', exact: true }).click();
+  assert.equal(await page.getByLabel('Remover item 3', { exact: true }).count(), 1);
+  await page.getByLabel('Remover item 3', { exact: true }).click();
+  assert.equal(await lineProducts.count(), 2);
+  assert.notEqual((await page.getByText(/^Total:/).innerText()).replace(/\s/g, ''), 'Total:R$0,00');
+  const createResponse = page.waitForResponse((response) => response.url().endsWith('/api/orders') && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Lançar pedido', exact: true }).click();
+  const created = await (await createResponse).json();
+  assert.equal(created.ok, true);
+  assert.equal(created.order.items.length, 2);
+  assert.deepEqual(created.order.items.map((line) => Number(line.ordered_qty)).sort((a, b) => a - b), [2, 3]);
+  assert.deepEqual(created.order.items.map((line) => JSON.parse(line.composition_json || '[]').specification).sort(), ['Acabamento azul', 'Acabamento laranja']);
   await page.getByText('Cliente E2E Sintético', { exact: true }).waitFor();
 
   const card = page.getByRole('article').filter({ hasText: 'Cliente E2E Sintético' });

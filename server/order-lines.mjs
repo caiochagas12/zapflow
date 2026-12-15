@@ -109,12 +109,13 @@ export function insertOrderLines(orderId, lines, now) {
   const insert = db.prepare(`INSERT INTO order_lines
     (id, order_id, product_id, variant_id, item_name, ordered_qty, unit, unit_price_cents, line_total_cents,
      unit_cost_cents, cost_status, composition_json, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`);
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   return lines.map((line) => {
     const id = uid('oline');
+    const specification = String(line.specification || '').trim();
     insert.run(id, orderId, line.product_id || null, line.variant_id || null, line.item_name || 'Pedido', line.quantity,
       line.unit || 'un', line.unit_price_cents, line.line_total_cents, line.unit_cost_cents ?? null,
-      line.cost_status || (line.unit_cost_cents !== undefined ? 'confirmed' : 'unknown'), now, now);
+      line.cost_status || (line.unit_cost_cents !== undefined ? 'confirmed' : 'unknown'), specification ? JSON.stringify({ specification }) : '[]', now, now);
     return db.prepare('SELECT * FROM order_lines WHERE id = ?').get(id);
   });
 }

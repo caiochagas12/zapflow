@@ -107,6 +107,7 @@ export function KanbanModule({
   const [historyItems, setHistoryItems] = useState<KanbanHistoryItem[]>(data.kanbanHistory || []);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [ordContactId, setOrdContactId] = useState('');
+  const [orderLines, setOrderLines] = useState(() => [{ id: 'line-1', productId: ordProdId, quantity: ordQty, specification: ordNotes }]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [assetOrder, setAssetOrder] = useState<OrderItem | null>(null);
   const [assetState, setAssetState] = useState<{ attachments: any[]; personalizations: any[]; artwork: any[] }>({ attachments: [], personalizations: [], artwork: [] });
@@ -759,24 +760,23 @@ export function KanbanModule({
             <label className="rotulo">Nome no pedido</label>
             <input className="input" placeholder="Nome do cliente" value={ordCustomer} onChange={(e) => setOrdCustomer(e.target.value)} />
           </div>
-          <div>
-            <label className="rotulo">Produto / Item</label>
-            <select className="select" value={ordProdId} onChange={(e) => setOrdProdId(e.target.value)}>
-              <option value="">Selecione um item...</option>
-              {data.products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({fmtMoney(p.price)} · {p.stock < 0 ? 'Ilimitado' : `Est: ${p.stock}`})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="rotulo">Qtd.</label>
-            <input className="input mono" type="number" min={1} value={ordQty} onChange={(e) => setOrdQty(e.target.value)} />
-          </div>
-          <div>
-            <label className="rotulo">Observação</label>
-            <input className="input" placeholder="Prazo, entrega ou detalhe" value={ordNotes} onChange={(e) => setOrdNotes(e.target.value)} />
+          <div className="kb-order-lines">
+            <div className="kb-order-lines-head"><span className="rotulo">Itens do pedido</span><button className="btn btn-secundario" type="button" onClick={() => setOrderLines((lines) => [...lines, { id: `line-${Date.now()}`, productId: '', quantity: '1', specification: '' }])}><Plus size={14} /> Adicionar item</button></div>
+            {orderLines.map((line, index) => {
+              const product = data.products.find((p) => p.id === line.productId);
+              const lineTotal = Math.round(Number(product?.price || 0) * Math.max(0, Number(line.quantity) || 0) * 100) / 100;
+              return <div className="kb-order-line" key={line.id}>
+                <select className="select" aria-label={`Produto do item ${index + 1}`} value={line.productId} onChange={(e) => setOrderLines((lines) => lines.map((current) => current.id === line.id ? { ...current, productId: e.target.value } : current))}>
+                  <option value="">Selecione um item...</option>
+                  {data.products.map((p) => <option key={p.id} value={p.id}>{p.name} ({fmtMoney(p.price)} · {p.stock < 0 ? 'Ilimitado' : `Est: ${p.stock}`})</option>)}
+                </select>
+                <input className="input mono" aria-label={`Quantidade do item ${index + 1}`} type="number" min={1} value={line.quantity} onChange={(e) => setOrderLines((lines) => lines.map((current) => current.id === line.id ? { ...current, quantity: e.target.value } : current))} />
+                <input className="input" aria-label={`Especificação do item ${index + 1}`} placeholder="Especificação" value={line.specification} onChange={(e) => setOrderLines((lines) => lines.map((current) => current.id === line.id ? { ...current, specification: e.target.value } : current))} />
+                <span className="mono">{fmtMoney(lineTotal)}</span>
+                {orderLines.length > 1 && <button className="btn btn-icon" type="button" aria-label={`Remover item ${index + 1}`} onClick={() => setOrderLines((lines) => lines.filter((current) => current.id !== line.id))}><Trash2 size={15} /></button>}
+              </div>;
+            })}
+            <div className="kb-order-total">Total: <strong>{fmtMoney(orderLines.reduce((sum, line) => { const p = data.products.find((item) => item.id === line.productId); return sum + Math.round(Number(p?.price || 0) * Math.max(0, Number(line.quantity) || 0) * 100); }, 0) / 100)}</strong></div>
           </div>
           <button
             className="btn btn-acao"
@@ -788,8 +788,10 @@ export function KanbanModule({
                 body: JSON.stringify({
                   contact_id: ordContactId || null,
                   customer_name: ordCustomer || 'Cliente Balcão',
-                  product_id: ordProdId || null,
-                  quantity: Number(ordQty) || 1,
+                  items: orderLines.map((line) => {
+                    const product = data.products.find((item) => item.id === line.productId);
+                    return { product_id: line.productId || null, item_name: product?.name || 'Pedido', quantity: Number(line.quantity) || 1, specification: line.specification };
+                  }),
                   notes: ordNotes,
                 }),
               });
@@ -799,6 +801,7 @@ export function KanbanModule({
                 setOrdCustomer('');
                 setOrdNotes('');
                 setOrdQty('1');
+                setOrderLines([{ id: 'line-1', productId: '', quantity: '1', specification: '' }]);
                 setShowNewOrder(false);
                 setFunnelMode('operacional');
                 await reloadBootstrap();
