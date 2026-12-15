@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { startTestServer } from './lib/servidor-de-teste.mjs';
+const t = await startTestServer();
+try {
+  const created = await t.api('/api/orders', { method: 'POST', body: { customer_name: 'Cliente R06', items: [{ item_name: 'Produto R06', quantity: 3, unit_price: 10 }] } });
+  assert.equal(created.status, 200, JSON.stringify(created)); const id = created.json.order.id;
+  const list = await t.api('/api/operations/orders?q=Cliente%20R06'); assert.equal(list.status, 200, JSON.stringify(list)); assert.equal(list.json.total, 1);
+  const ws = await t.api('/api/operations/workspace'); assert.equal(ws.status, 200); assert.ok(ws.json.remainingByProduct.some((x) => x.product === 'Produto R06'));
+  const log = await t.api(`/api/orders/${id}/logistics`, { method: 'PATCH', body: { state: 'retirada', expectedDeliveryAt: '2099-01-02', recipient: 'Cliente R06' } }); assert.equal(log.status, 200, JSON.stringify(log)); assert.equal(log.json.order.logistics_state, 'retirada');
+  const dup = await t.api(`/api/orders/${id}/duplicate`, { method: 'POST', body: {} }); assert.equal(dup.status, 201, JSON.stringify(dup)); assert.notEqual(dup.json.order.id, id);
+  await t.api(`/api/production/orders/${id}/progress`, { method: 'POST', body: { lineId: created.json.order.items[0].id, completedQty: 3, cancelledQty: 0 } });
+  const delivered = await t.api(`/api/orders/${id}/logistics`, { method: 'PATCH', body: { state: 'entregue', actualDeliveryAt: '2099-01-03', recipient: 'Cliente R06' } }); assert.equal(delivered.status, 200, JSON.stringify(delivered));
+  console.log('R06 operations workspace: PASS');
+} finally { t.stop(); }

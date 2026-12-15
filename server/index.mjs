@@ -104,6 +104,7 @@ import { registerCommercialWorkflowRoutes, COMMERCIAL_STAGES } from './commercia
 import { getAgentRouting, saveAgentRouting } from './agent-routing.mjs';
 import { getGoogleCalendarStatus, listMeetingsDetailed, registerGoogleCalendarRoutes } from './google-calendar.mjs';
 import { registerOrderAssetRoutes } from './order-assets.mjs';
+import { registerOperationsWorkspaceRoutes } from './operations-workspace.mjs';
 // Por último: os índices precisam de todas as tabelas já criadas pelos módulos acima.
 import './indices.mjs';
 import { contatoPorTelefone, telefoneParaGuardar } from './telefone.mjs';
@@ -293,6 +294,7 @@ app.get('/api/kanban/history', (req, res) => {
 registerProductionRoutes(app);
 registerOrderFinancialRoutes(app);
 registerOrderAssetRoutes(app);
+registerOperationsWorkspaceRoutes(app);
 
 function lerEstoqueBaixo() {
   return db

@@ -6,6 +6,7 @@
 - [Conversa, mensagem e persistência](conversation-and-message.md) (verified)
 - [Aprovação humana comercial](human-approval.md) (verified)
 - [Provedor LLM e término da resposta](llm-provider.md) (verified)
+- [Espaço operacional](operations-workspace.md) (candidate)
 - [Ativos, personalizações e arte](order-assets.md) (candidate)
 - [Financeiro do pedido](order-financial-workflow.md)
 - [Pedido e linhas de pedido](order-lines.md) (verified)

@@ -110,6 +110,10 @@ export function KanbanModule({
   const [assetOrder, setAssetOrder] = useState<OrderItem | null>(null);
   const [assetState, setAssetState] = useState<{ attachments: any[]; personalizations: any[]; artwork: any[] }>({ attachments: [], personalizations: [], artwork: [] });
   const [assetBusy, setAssetBusy] = useState(false);
+  const [orderListOpen, setOrderListOpen] = useState(false);
+  const [orderList, setOrderList] = useState<OrderItem[]>([]);
+  const [orderListTotal, setOrderListTotal] = useState(0);
+  const [orderListQuery, setOrderListQuery] = useState('');
 
   // Estado + Ref de drag para confiabilidade total entre Safari/Chrome/WebKit
   const dragRef = useRef<{ board: 'commercial' | 'operational'; id: string } | null>(null);
@@ -125,6 +129,11 @@ export function KanbanModule({
       const [a, p, art] = await Promise.all([fetch(`/api/orders/${order.id}/attachments`).then((r) => r.json()), fetch(`/api/orders/${order.id}/personalizations`).then((r) => r.json()), fetch(`/api/orders/${order.id}/artwork`).then((r) => r.json())]);
       setAssetState({ attachments: a.attachments || [], personalizations: p.personalizations || [], artwork: art.artwork || [] });
     } finally { setAssetBusy(false); }
+  };
+  const loadOrderList = async () => {
+    const qs = new URLSearchParams({ page: '1', pageSize: '50', q: orderListQuery });
+    const out = await fetch(`/api/operations/orders?${qs}`).then((r) => r.json());
+    setOrderList(out.orders || []); setOrderListTotal(Number(out.total || 0));
   };
   const uploadOrderAsset = (file: File, kind: 'attachment' | 'artwork') => {
     if (!assetOrder) return;
@@ -546,6 +555,13 @@ export function KanbanModule({
           <button
             className="btn"
             type="button"
+            onClick={() => { setOrderListOpen((v) => !v); void loadOrderList(); }}
+          >
+            Lista ({orderListTotal || validOrders.length})
+          </button>
+          <button
+            className="btn"
+            type="button"
             onClick={() => {
               setHistoryOpen(true);
               loadHistory();
@@ -561,6 +577,14 @@ export function KanbanModule({
           </button>
         </div>
       </div>
+
+      {orderListOpen && (
+        <section className="folha" aria-label="Lista de pedidos">
+          <div className="folha-titulo"><span>Lista de pedidos</span><span className="muted">{orderListTotal} resultado(s)</span></div>
+          <div className="kb-toolbar"><label className="kb-search"><Search size={14} /><input placeholder="Cliente, telefone ou número" value={orderListQuery} onChange={(e) => setOrderListQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void loadOrderList(); }} /></label></div>
+          <div className="table-wrap"><table><thead><tr><th>Pedido</th><th>Cliente</th><th>Etapa</th><th>Logística</th><th>Prazo</th><th>Ações</th></tr></thead><tbody>{orderList.map((row) => <tr key={row.id}><td>{row.id}</td><td>{row.customer_name}</td><td>{row.op_stage}</td><td><select value={(row as any).logistics_state || 'preparacao'} onChange={async (e) => { await fetch(`/api/orders/${row.id}/logistics`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: e.target.value }) }); void loadOrderList(); }}><option value="preparacao">Aguardando preparação</option><option value="retirada">Aguardando retirada</option><option value="entrega">Aguardando entrega</option><option value="entregue">Entregue</option></select></td><td>{String((row as any).expected_delivery_at || (row as any).deadline_at || '').slice(0, 10) || '—'}</td><td><button type="button" className="btn" onClick={() => openOrderAssets(row)}>Abrir</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${row.id}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); await reloadBootstrap(); void loadOrderList(); }}>Duplicar</button></td></tr>)}</tbody></table></div>
+        </section>
+      )}
 
       {/* Editor de etapas com reordenação e proteção contra órfãos */}
       {editingStages && (

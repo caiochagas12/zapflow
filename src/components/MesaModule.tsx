@@ -126,6 +126,7 @@ type Foco = { id: string; icone: React.ReactNode; titulo: string; sub: string; t
 
 export function MesaModule({ ir, onToast }: { ir: IrDaMesa; onToast?: (m: string) => void }) {
   const [m, setM] = useState<Mesa | null>(null);
+  const [workspace, setWorkspace] = useState<{ overdue: any[]; dueToday: any[]; blocked: any[]; awaitingPickup: any[]; remainingByProduct: any[] } | null>(null);
   const [erro, setErro] = useState('');
   useSegurarBoasVindas(!m && !erro);
   const [carregando, setCarregando] = useState(false);
@@ -142,6 +143,8 @@ export function MesaModule({ ir, onToast }: { ir: IrDaMesa; onToast?: (m: string
   }, []);
   useEffect(() => {
     void carregar();
+    const carregarWorkspace = () => fetch('/api/operations/workspace').then((r) => r.json()).then((x) => x.ok && setWorkspace(x)).catch(() => {});
+    void carregarWorkspace();
     const t = window.setInterval(() => void carregar(), 60_000);
     return () => window.clearInterval(t);
   }, [carregar]);
@@ -695,6 +698,7 @@ export function MesaModule({ ir, onToast }: { ir: IrDaMesa; onToast?: (m: string
         </div>
       </section>
       {erro && <p className="proposal-error" role="alert">{erro}</p>}
+      {workspace && <section className="ci-cartao mz-operacao-resumo"><Cabeca icone={<ClipboardList size={15} />} titulo="Minha bancada" ir={() => ir.aba('kanban')} rotuloIr="Abrir pedidos" /><div className="ci-legenda"><button type="button" onClick={() => ir.aba('kanban')}>Atrasados <b>{workspace.overdue.length}</b></button><button type="button" onClick={() => ir.aba('kanban')}>Para hoje <b>{workspace.dueToday.length}</b></button><button type="button" onClick={() => ir.aba('kanban')}>Bloqueados <b>{workspace.blocked.length}</b></button><button type="button" onClick={() => ir.aba('kanban')}>Aguardando retirada <b>{workspace.awaitingPickup.length}</b></button></div></section>}
 
       {(cartoes.length > 0 || listas.length > 0) && (
         <div className={`mz-grade ${lado.length ? '' : 'sem-lado'}`}>

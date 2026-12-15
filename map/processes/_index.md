@@ -7,6 +7,7 @@
 - [Pausa e retomada pelo atendente](human-handoff.md) (verified)
 - [Da entrada até a resposta](inbound-to-reply.md) (verified)
 - [Criação, atualização e recuperação de pedido multi-item](multi-item-order.md) (verified)
+- [Processo: gestão operacional diária](operations-workspace.md) (candidate)
 - [Processo: ativos e documentos do pedido](order-assets.md) (candidate)
 - [Processo: financeiro do pedido](order-financial-workflow.md)
 - [Processo: produção](production-workflow.md)
