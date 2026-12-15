@@ -805,6 +805,8 @@ export default function App() {
   // A Rede mora dentro de Sua Operação. Links antigos (?tab=rede) caem lá.
   // Sua Operação abre no mapa: a empresa aparece lá e um clique entra na operação (a planta).
   const [opsSubTab, setOpsSubTabCru] = useState<OpsSubTab>(() => (entrarDireto ? 'planta' : 'mapa'));
+  const [opsRailAberto, setOpsRailAberto] = useState(true);
+  const [redeRailAberto, setRedeRailAberto] = useState(true);
   const [saindoDaOperacao, setSaindoDaOperacao] = useState(false);
   const setOpsSubTab = (t: OpsSubTab) => {
     setSaindoDaOperacao(false);
@@ -2016,18 +2018,23 @@ export default function App() {
               className={`sb-rail-item ${tab === 'operations' ? 'active' : ''}`}
               type="button"
               title="Sala ao vivo: o mapa e a planta desta unidade"
-              aria-expanded={!sidebarMini ? tab === 'operations' : undefined}
+              aria-expanded={!sidebarMini ? tab === 'operations' && opsRailAberto : undefined}
               onClick={() => {
+                if (tab === 'operations') {
+                  setOpsRailAberto((aberto) => !aberto);
+                  return;
+                }
                 if (!veSala) setOpsSubTab('ficha');
-                else if (tab !== 'operations' || !['mapa', 'planta'].includes(opsSubTab)) setOpsSubTab('mapa');
+                else if (!['mapa', 'planta'].includes(opsSubTab)) setOpsSubTab('mapa');
+                setOpsRailAberto(true);
                 setTab('operations');
               }}
             >
               <span className="sb-rail-ico"><Layers size={16} strokeWidth={1.75} /></span>
               {!sidebarMini && <span className="sb-rail-label">Sala ao vivo</span>}
-              {!sidebarMini && <ChevronDown size={14} className={`sb-rail-seta ${tab === 'operations' ? 'is-aberta' : ''}`} aria-hidden />}
+              {!sidebarMini && <ChevronDown size={14} className={`sb-rail-seta ${tab === 'operations' && opsRailAberto ? 'is-aberta' : ''}`} aria-hidden />}
             </button>
-            {!sidebarMini && tab === 'operations' && podeAba('operations') && (
+            {!sidebarMini && tab === 'operations' && opsRailAberto && podeAba('operations') && (
               <div className="sb-sub" role="group" aria-label="Sala ao vivo">
                 {(
                   [
@@ -2062,14 +2069,21 @@ export default function App() {
               type="button"
               title="Equipe: pessoas, cargos e auditoria"
               data-guia="pessoas-e-cargos"
-              aria-expanded={!sidebarMini ? tab === 'rede' : undefined}
-              onClick={() => irNaRede(secoesRede.includes(redeSecao) ? redeSecao : secoesRede[0])}
+              aria-expanded={!sidebarMini ? tab === 'rede' && redeRailAberto : undefined}
+              onClick={() => {
+                if (tab === 'rede') {
+                  setRedeRailAberto((aberto) => !aberto);
+                  return;
+                }
+                setRedeRailAberto(true);
+                irNaRede(secoesRede.includes(redeSecao) ? redeSecao : secoesRede[0]);
+              }}
             >
               <span className="sb-rail-ico"><Users size={16} strokeWidth={1.75} /></span>
               {!sidebarMini && <span className="sb-rail-label">Pessoas e cargos</span>}
-              {!sidebarMini && <ChevronDown size={14} className={`sb-rail-seta ${tab === 'rede' ? 'is-aberta' : ''}`} aria-hidden />}
+              {!sidebarMini && <ChevronDown size={14} className={`sb-rail-seta ${tab === 'rede' && redeRailAberto ? 'is-aberta' : ''}`} aria-hidden />}
             </button>
-            {!sidebarMini && tab === 'rede' && (
+            {!sidebarMini && tab === 'rede' && redeRailAberto && (
               <div className="sb-sub" role="group" aria-label="Equipe">
                 {secoesRede.map((sec) => (
                   <button key={sec} type="button" className={`sb-sub-item ${redeSecao === sec ? 'active' : ''}`} aria-current={redeSecao === sec ? 'page' : undefined} onClick={() => irNaRede(sec)}>
