@@ -10,6 +10,7 @@ import { logFinanceAudit, syncOrderToFinance } from './finance-v3.mjs';
 import { applyOrderStockLifecycle } from './catalog-v3.mjs';
 import { listOrderLines } from './order-lines.mjs';
 import { todasAsEtapas, funilDaEtapa, PRINCIPAL } from './funis.mjs';
+import { activeProductionStages, getProductionStages, validateProductionCompletion, validateProductionTransition } from './production-workflow.mjs';
 
 export function initKanbanSchema() {
   try { db.exec('ALTER TABLE contacts ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0'); } catch {}
@@ -51,14 +52,7 @@ export function getValidStages(board) {
       { id: 'fechado', label: 'Fechado' },
     ];
   }
-  const stages = getSetting('operational_stages', []);
-  if (Array.isArray(stages) && stages.length > 0) return stages;
-  return [
-    { id: 'recebido', label: 'Recebido' },
-    { id: 'preparo', label: 'Em andamento' },
-    { id: 'entrega', label: 'Pronto / Envio' },
-    { id: 'concluido', label: 'Concluído' },
-  ];
+  return activeProductionStages();
 }
 
 export function recordKanbanHistory({
@@ -163,6 +157,8 @@ export function moveKanbanCard({
   toIndex = null,
   actor = 'owner',
   note = '',
+  override = false,
+  overrideReason = '',
 }) {
   if (!['commercial', 'operational'].includes(board)) {
     const err = new Error('Quadro inválido. Use "commercial" ou "operational".');
@@ -288,6 +284,8 @@ export function moveKanbanCard({
   }
 
   const fromStage = cur.op_stage;
+  validateProductionTransition({ orderId: entityId, fromStage, toStage, override, overrideReason, actor });
+  validateProductionCompletion(entityId, toStage);
   const fromPosition = Number(cur.sort_order || 0);
 
   const destRows = db
@@ -443,7 +441,7 @@ export function moveKanbanCard({
           : stageChanged
             ? `Pedido movido para ${stageLabel}`
             : `Reordenado em ${stageLabel}`),
-      meta: { totalAmount: Number(updated.total_amount || 0), stockRestored, financeStatus: finEntry?.status || 'none' },
+        meta: { totalAmount: Number(updated.total_amount || 0), stockRestored, financeStatus: finEntry?.status || 'none', production: true, overrideReason: overrideReason || null },
     });
   }
 
@@ -482,7 +480,7 @@ export function updateBoardStages({ kind, stages }) {
     const label = String(s?.label || '').trim().slice(0, 60);
     if (!id || !label || seen.has(id)) continue;
     seen.add(id);
-    clean.push({ id, label });
+    clean.push({ id, label, color: String(s?.color || '').trim().slice(0, 20) || undefined, enabled: s?.enabled !== false });
   }
   if (clean.length === 0) {
     const err = new Error('Nenhuma etapa válida encontrada.');

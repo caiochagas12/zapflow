@@ -94,6 +94,7 @@ import { computeFinancialOverview, syncLegacyExpenseToFinance, syncOrderToFinanc
 import { registerCatalogV3Routes } from './catalog-routes-v3.mjs';
 import { applyOrderStockLifecycle, createCatalogProduct } from './catalog-v3.mjs';
 import { insertOrderLines, listOrderLines, normalizeOrderItems, ordersWithLines, syncLegacyOrderAggregate } from './order-lines.mjs';
+import { instantiateProductionChecklists, productionSummary, registerProductionRoutes } from './production-workflow.mjs';
 import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
 import { fetchGitHubSkill } from './agent-skills.mjs';
@@ -268,8 +269,10 @@ app.post('/api/kanban/move', (req, res) => {
       entityId: String(req.body?.entityId || ''),
       toStage: String(req.body?.toStage || ''),
       toIndex: req.body?.toIndex !== undefined ? req.body.toIndex : null,
-      actor: String(req.body?.actor || 'owner'),
+      actor: String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner')),
       note: String(req.body?.note || ''),
+      override: Boolean(req.body?.override),
+      overrideReason: String(req.body?.overrideReason || ''),
     });
     res.json(out);
   } catch (err) {
@@ -285,6 +288,7 @@ app.get('/api/kanban/history', (req, res) => {
   });
   res.json({ ok: true, history: items });
 });
+registerProductionRoutes(app);
 
 function lerEstoqueBaixo() {
   return db
@@ -422,7 +426,7 @@ app.get('/api/bootstrap', async (req, res) => {
   const proposals = db.prepare('SELECT p.*, c.name as contact_name FROM proposals p LEFT JOIN contacts c ON c.id = p.contact_id ORDER BY p.created_at DESC').all();
   const meetings = listMeetingsDetailed();
   const suppliers = db.prepare('SELECT * FROM suppliers ORDER BY created_at DESC').all();
-  const orders = ordersWithLines(db.prepare('SELECT * FROM orders ORDER BY sort_order ASC, created_at DESC').all());
+  const orders = ordersWithLines(db.prepare('SELECT * FROM orders ORDER BY sort_order ASC, created_at DESC').all()).map((order) => ({ ...order, production: productionSummary(order.id) }));
   const expenses = db.prepare('SELECT * FROM expenses ORDER BY created_at DESC').all();
   // Cabeçalhos das ferramentas levam chave (Authorization, X-Api-Key): a tela só precisa dos nomes.
   const customTools = db.prepare('SELECT * FROM custom_tools ORDER BY created_at DESC').all().map(({ headers_json, ...t }) => ({
@@ -1808,6 +1812,7 @@ app.post('/api/orders', (req, res) => {
       'INSERT INTO orders (id, contact_id, customer_name, product_id, variant_id, item_name, quantity, total_amount, op_stage, notes, stock_state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(id, contact_id || null, finalCustomer, firstProd?.id || null, first.variant_id || null, finalItem, qty, finalAmount, 'recebido', notes, 'none', now);
     insertOrderLines(id, normalized.lines, now);
+    instantiateProductionChecklists(id, listOrderLines(id));
     const insertedOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     const results = [];
     for (const line of listOrderLines(id)) {
@@ -1867,7 +1872,7 @@ app.post('/api/orders', (req, res) => {
 app.patch('/api/orders/:id', (req, res) => {
   const cur = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
   if (!cur) return res.status(404).json({ ok: false, error: 'Pedido não encontrado' });
-  const { op_stage, notes, quantity, total_amount, items, toIndex } = req.body || {};
+  const { op_stage, notes, quantity, total_amount, items, toIndex, override, overrideReason } = req.body || {};
   const currentLines = listOrderLines(cur.id);
   if ((quantity !== undefined || total_amount !== undefined) && currentLines.length > 1 && !Array.isArray(items)) {
     return res.status(409).json({ ok: false, error: 'Pedido com múltiplos itens exige edição pelo campo items.' });
@@ -1886,6 +1891,8 @@ app.patch('/api/orders/:id', (req, res) => {
         toStage: String(op_stage),
         toIndex: toIndex !== undefined ? toIndex : null,
         actor: 'owner',
+        override: Boolean(override),
+        overrideReason: String(overrideReason || ''),
       });
     } catch (err) {
       return res.status(err.statusCode || 400).json({ ok: false, error: err.message });

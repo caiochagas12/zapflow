@@ -8,4 +8,5 @@
 - [Provedor LLM e término da resposta](llm-provider.md) (verified)
 - [Pedido e linhas de pedido](order-lines.md) (verified)
 - [Produto, preço e disponibilidade](product-catalog.md) (verified)
+- [Workflow produtivo](production-workflow.md)
 - [Transporte WhatsApp](whatsapp-transport.md) (verified)

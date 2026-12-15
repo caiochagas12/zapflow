@@ -7,3 +7,4 @@
 - [Pausa e retomada pelo atendente](human-handoff.md) (verified)
 - [Da entrada até a resposta](inbound-to-reply.md) (verified)
 - [Criação, atualização e recuperação de pedido multi-item](multi-item-order.md) (verified)
+- [Processo: produção](production-workflow.md)

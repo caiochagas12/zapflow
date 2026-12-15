@@ -116,7 +116,7 @@ export function KanbanModule({
   const maisNaRaia = (id: string) => setLimiteRaia((m) => ({ ...m, [id]: (m[id] || PASSO_RAIA) + PASSO_RAIA }));
   const [dropTarget, setDropTarget] = useState<{ stageId: string; index: number | null } | null>(null);
 
-  const commercialStages = useMemo(() => {
+  const commercialStages = useMemo<{ id: string; label: string; color?: string; enabled?: boolean }[]>(() => {
     const base = funilExtra
       ? funilExtra.etapas
       : data.commercialStages?.length
@@ -141,7 +141,7 @@ export function KanbanModule({
     return [...base, ...extras];
   }, [data.commercialStages, data.contacts, funilExtra, etapasDeFunisExtras]);
 
-  const operationalStages = useMemo(() => {
+  const operationalStages = useMemo<{ id: string; label: string; color?: string; enabled?: boolean }[]>(() => {
     const base = data.operationalStages?.length
       ? data.operationalStages
       : [
@@ -754,7 +754,7 @@ export function KanbanModule({
                 <header className="raia-ed-topo">
                   <div className="raia-ed-linha">
                     <div className="raia-ed-id">
-                      <span className="raia-ed-nome">{st.label}</span>
+                      <span className="raia-ed-nome" style={{ borderLeft: `4px solid ${st.color || 'var(--azul-eletrico)'}`, paddingLeft: 8 }}>{st.label}</span>
                       <span className="raia-ed-qtd">{list.length}</span>
                     </div>
                     <span className="raia-ed-pct">{share}%</span>
@@ -1046,6 +1046,13 @@ export function KanbanModule({
                             </div>
 
                             {o.notes && <p className="lead-desc">{o.notes}</p>}
+
+                            {o.production && (o.production.total_qty > 0 || o.production.blockers.length > 0) && (
+                              <div className="kb-production-meta">
+                                <span>Produção: {o.production.finished_qty}/{o.production.total_qty}</span>
+                                {o.production.blockers.length > 0 && <strong>{o.production.blockers.length} bloqueio(s)</strong>}
+                              </div>
+                            )}
 
                             {finTag && (
                               <div className="kb-card-meta">

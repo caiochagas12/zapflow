@@ -23,6 +23,8 @@ export interface Funil {
 export interface StageDef {
   id: string;
   label: string;
+  color?: string;
+  enabled?: boolean;
 }
 
 export interface CustomToolItem {
@@ -233,6 +235,8 @@ export interface OrderItem {
   sort_order?: number;
   updated_at?: string;
   created_at: string;
+  items?: Array<{ id: string; item_name: string; ordered_qty: number; completed_qty?: number; cancelled_qty?: number; remaining_qty?: number }>;
+  production?: { total_qty: number; finished_qty: number; remaining_qty: number; complete: boolean; blockers: Array<{ id: string; reason: string }> };
 }
 
 export interface KanbanHistoryItem {

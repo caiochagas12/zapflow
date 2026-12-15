@@ -256,6 +256,12 @@ const cartaoDoFunil = (req, board, id) => {
 const REGISTROS = [
   [['POST'], /^\/api\/kanban\/move$/i, (req) => cartaoDoFunil(req, String(req.body?.board || ''), String(req.body?.entityId || ''))],
   [['GET'], /^\/api\/kanban\/history$/i, (req) => cartaoDoFunil(req, String(req.query?.board || ''), req.query?.entityId ? String(req.query.entityId) : '')],
+  [null, /^\/api\/production\/orders\/([^/]+)(\/|$)/i, (req, id) => doCliente(req, 'funil', pedido(id))],
+  [null, /^\/api\/production\/blockers\/([^/]+)(\/|$)/i, (req, id) => {
+    const blocker = db.prepare('SELECT order_id FROM production_blockers WHERE id = ?').get(id);
+    return doCliente(req, 'funil', blocker ? pedido(blocker.order_id) : null);
+  }],
+  [['POST'], /^\/api\/production\/checklist-templates$/i, () => true],
   [['POST'], /^\/api\/orders$/i, (req) => clienteDoCorpo(req, 'funil', req.body?.contact_id)],
   [null, /^\/api\/orders\/([^/]+)(\/|$)/i, (req, id) => doCliente(req, 'funil', pedido(id))],
   [['POST'], /^\/api\/meetings$/i, (req) => clienteDoCorpo(req, 'agenda', req.body?.contactId || req.body?.contact_id)],
