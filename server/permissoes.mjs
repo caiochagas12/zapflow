@@ -512,6 +512,7 @@ const REGRAS = [
   [/^\/api\/(contacts|customers)(\/|$)/, 'clientes'],
   [/^\/api\/(kanban|orders|funis)(\/|$)/, 'funil'],
   [/^\/api\/(proposals|doc-templates|documents)(\/|$)/, 'propostas'],
+  [/^\/api\/commercial(\/|$)/, 'propostas'],
   [/^\/api\/contratos(\/|$)/, 'contratos'],
   [/^\/api\/negociacoes(\/|$)/, 'contratos'],
   [/^\/api\/avisos(\/|$)/, 'base'],

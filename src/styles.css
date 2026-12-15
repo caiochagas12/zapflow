@@ -11071,6 +11071,53 @@ html[data-theme='dark'] .zf-composer {
   overflow: hidden;
 }
 
+.proposal-kanban {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(190px, 1fr));
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.proposal-kanban-column {
+  min-height: 240px;
+  padding: 10px;
+  border: 1px solid var(--linha);
+  border-radius: var(--raio-card);
+  background: var(--superficie);
+}
+
+.proposal-kanban-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 10px;
+  font-size: 12px;
+  color: var(--tinta-2);
+}
+
+.proposal-kanban-head span {
+  min-width: 22px;
+  text-align: center;
+  border-radius: 999px;
+  background: var(--rebaixo);
+}
+
+.proposal-kanban-card {
+  display: grid;
+  gap: 7px;
+  margin-bottom: 8px;
+  padding: 11px;
+  border: 1px solid var(--linha);
+  border-radius: 10px;
+  background: var(--fundo);
+  cursor: pointer;
+}
+
+.proposal-kanban-card strong { font-size: 13px; }
+.proposal-kanban-card span { font-size: 11.5px; color: var(--tinta-2); }
+.proposal-kanban-card select { width: 100%; }
+
 .proposal-table {
   display: flex;
   flex-direction: column;

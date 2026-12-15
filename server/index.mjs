@@ -98,6 +98,7 @@ import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
 import { fetchGitHubSkill } from './agent-skills.mjs';
 import { createAgentUpdateHandler } from './agent-update.mjs';
+import { registerCommercialWorkflowRoutes, COMMERCIAL_STAGES } from './commercial-workflow.mjs';
 import { getAgentRouting, saveAgentRouting } from './agent-routing.mjs';
 import { getGoogleCalendarStatus, listMeetingsDetailed, registerGoogleCalendarRoutes } from './google-calendar.mjs';
 // Por último: os índices precisam de todas as tabelas já criadas pelos módulos acima.
@@ -466,6 +467,7 @@ app.get('/api/bootstrap', async (req, res) => {
     nichePlaybooks: playbooksForBootstrap(),
     crmModules: CRM_MODULES,
     commercialStages: getSetting('commercial_stages', []),
+    commercialQuoteStages: COMMERCIAL_STAGES,
     funis: listarFunis(),
     operationalStages: getSetting('operational_stages', []),
     kanbanHistory: listKanbanHistory({ limit: 50 }),
@@ -560,6 +562,7 @@ registerSetoresRoutes(app);
 registerNotasInternasRoutes(app);
 registerRastroRoutes(app);
 registerContratosRoutes(app);
+registerCommercialWorkflowRoutes(app, { autorDaRequisicao });
 registerProcessosRoutes(app);
 registerAjustesRoutes(app);
 registerAvisosRoutes(app);
@@ -2057,7 +2060,7 @@ app.patch('/api/proposals/:id', (req, res) => {
       return res.json({ ok: true, proposal: db.prepare('SELECT * FROM proposals WHERE id = ?').get(current.id) });
     }
   }
-  db.prepare('UPDATE proposals SET doc_type = ?, title = ?, amount = ?, content_md = ?, status = ? WHERE id = ?').run(docType, title, amount, content, status, current.id);
+  db.prepare("UPDATE proposals SET doc_type = ?, title = ?, amount = ?, content_md = ?, status = ?, commercial_stage = CASE WHEN ? = 'draft' THEN 'em_elaboracao' ELSE commercial_stage END WHERE id = ?").run(docType, title, amount, content, status, status, current.id);
   res.json({ ok: true, proposal: db.prepare('SELECT * FROM proposals WHERE id = ?').get(current.id) });
 });
 

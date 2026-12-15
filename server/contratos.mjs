@@ -256,7 +256,8 @@ export function copiarDetalhes(deId, paraId) {
 /** Ao enviar: grava a validade (se não tinha) e conta na linha do tempo. */
 export function aoEnviarProposta(propostaId, autor) {
   const p = lerProposta(propostaId);
-  if (!p.validade) db.prepare('UPDATE proposals SET validade = ? WHERE id = ?').run(somarDias(localDate(), lerAjuste('proposta.validade_dias')), p.id);
+  if (!p.validade) db.prepare("UPDATE proposals SET validade = ?, commercial_stage = 'orcamento_enviado' WHERE id = ?").run(somarDias(localDate(), lerAjuste('proposta.validade_dias')), p.id);
+  else db.prepare("UPDATE proposals SET commercial_stage = 'orcamento_enviado' WHERE id = ?").run(p.id);
   registrarEvento({ clienteId: p.contact_id, entidade: { tipo: 'proposta', id: p.id }, tipo: 'proposta.enviada', resumo: `Proposta "${p.title}" enviada`, autor });
 }
 
@@ -269,7 +270,7 @@ export function recusarProposta(propostaId, { motivo = '' } = {}, autor = {}) {
   const p = lerProposta(propostaId);
   if (p.status !== 'sent') throw erro(409, 'Só uma proposta enviada pode ser recusada.');
   const m = String(motivo || '').trim().slice(0, 1000);
-  db.prepare("UPDATE proposals SET status = 'rejected', recusa_motivo = ? WHERE id = ?").run(m, p.id);
+  db.prepare("UPDATE proposals SET status = 'rejected', commercial_stage = 'perdido', lost_reason = ?, recusa_motivo = ? WHERE id = ?").run(m, m, p.id);
   registrarEvento({ clienteId: p.contact_id, entidade: { tipo: 'proposta', id: p.id }, tipo: 'proposta.recusada', resumo: `Proposta "${p.title}" recusada`, motivo: m, autor });
   return detalheDaProposta(p.id);
 }
@@ -325,7 +326,7 @@ export function aceitarProposta(propostaId, { canal = 'manual', quem = '', obser
   };
   const docType = p0.doc_type || 'proposta';
   if (!GERAM_CONTRATO.includes(docType)) {
-    db.prepare("UPDATE proposals SET status = 'accepted', aceite_json = ? WHERE id = ?").run(JSON.stringify(aceite), p0.id);
+    db.prepare("UPDATE proposals SET status = 'accepted', commercial_stage = 'venda_confirmada', aceite_json = ? WHERE id = ?").run(JSON.stringify(aceite), p0.id);
     registrarEvento({ clienteId: p0.contact_id, entidade: { tipo: 'proposta', id: p0.id }, tipo: 'proposta.aceita', resumo: `"${p0.title}" confirmado`, autor });
     return { ok: true, proposta: detalheDaProposta(p0.id), contrato: null };
   }
@@ -395,7 +396,7 @@ export function aceitarProposta(propostaId, { canal = 'manual', quem = '', obser
        VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(uid('escopo'), contrato.id, p.escopo_incluido || '', p.escopo_excluido || '', p.limite_ajustes ?? null, p.prazo_entrega || '', 'Escopo da proposta aceita.', autor.autorId || null, autor.autorNome || '', agora);
 
-    db.prepare("UPDATE proposals SET status = 'accepted', aceite_json = ?, contrato_id = ? WHERE id = ?").run(JSON.stringify(aceite), contrato.id, p.id);
+    db.prepare("UPDATE proposals SET status = 'accepted', commercial_stage = 'venda_confirmada', aceite_json = ?, contrato_id = ? WHERE id = ?").run(JSON.stringify(aceite), contrato.id, p.id);
 
     ligar({ origem: { tipo: 'proposta', id: p.id }, destino: { tipo: 'contrato', id: contrato.id }, relacao: 'gerou', autor });
     for (const e of criado.generatedEntries || []) ligar({ origem: { tipo: 'contrato', id: contrato.id }, destino: { tipo: 'parcela', id: e.id }, relacao: 'gerou', autor });

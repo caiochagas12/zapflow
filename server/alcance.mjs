@@ -203,6 +203,10 @@ const FICHAS = [
     const pr = db.prepare('SELECT contact_id FROM proposals WHERE id = ?').get(id);
     return !pr || clienteNoModulo(req, 'propostas', lerCliente(pr.contact_id));
   }],
+  [/^\/api\/commercial\/proposals\/([^/]+)(\/|$)/i, (req, id) => {
+    const pr = db.prepare('SELECT contact_id FROM proposals WHERE id = ?').get(id);
+    return !pr || clienteNoModulo(req, 'propostas', lerCliente(pr.contact_id));
+  }],
   [/^\/api\/processos\/([^/]+)(\/|$)/i, (req, id) => {
     if (['modelos', 'equipe'].includes(id)) return true;
     let pr = null;
@@ -261,6 +265,8 @@ const REGISTROS = [
     return !m?.contact_id || doCliente(req, 'agenda', m);
   }],
   [['POST'], /^\/api\/proposals$/i, (req) => clienteDoCorpo(req, 'propostas', req.body?.contact_id)],
+  [['PATCH'], /^\/api\/commercial\/proposals\/([^/]+)\/stage$/i, (req, id) => doCliente(req, 'propostas', um('SELECT contact_id FROM proposals WHERE id = ?', id))],
+  [['GET'], /^\/api\/commercial\/proposals\/([^/]+)\/history$/i, (req, id) => doCliente(req, 'propostas', um('SELECT contact_id FROM proposals WHERE id = ?', id))],
   [['POST'], /^\/api\/pos-venda$/i, (req) => clienteDoCorpo(req, 'clientes', req.body?.cliente_id)],
   [null, /^\/api\/pos-venda\/([^/]+)\//i, (req, id) => {
     const pv = um('SELECT cliente_id FROM pos_venda WHERE id = ?', id);

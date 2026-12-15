@@ -280,6 +280,11 @@ export interface ProposalItem {
   amount: number;
   content_md: string;
   status: string;
+  commercial_stage?: string;
+  lost_reason?: string;
+  order_id?: string | null;
+  converted_at?: string | null;
+  itens?: Array<{ product_id?: string | null; nome: string; quantidade: number; preco_unit_cents: number; total_cents: number }>;
   created_at: string;
 }
 

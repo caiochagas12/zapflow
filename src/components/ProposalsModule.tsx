@@ -109,6 +109,7 @@ export function ProposalsModule({
   const [section, setSection] = useState<'docs' | 'templates'>('docs');
   const [typeFilter, setTypeFilter] = useState<'all' | DocType>('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [commercialView, setCommercialView] = useState<'lista' | 'kanban'>('lista');
   const [search, setSearch] = useState('');
   const [openedId, setOpenedId] = useState<string | null>(null);
   const [aceiteAberto, setAceiteAberto] = useState(false);
@@ -132,6 +133,15 @@ export function ProposalsModule({
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const commercialStages = [
+    { id: 'novo_orcamento', label: 'Novo orçamento' },
+    { id: 'em_elaboracao', label: 'Em elaboração' },
+    { id: 'orcamento_enviado', label: 'Orçamento enviado' },
+    { id: 'aguardando_pagamento', label: 'Aguardando pagamento' },
+    { id: 'venda_confirmada', label: 'Venda confirmada' },
+    { id: 'perdido', label: 'Perdido' },
+  ];
 
   const loadTemplates = useCallback(async () => {
     try {
@@ -369,6 +379,31 @@ export function ProposalsModule({
     finally { setBusy(false); }
   };
 
+  const moveCommercial = async (item: ProposalItem, stage: string) => {
+    setBusy(true); setError('');
+    try {
+      const reason = stage === 'perdido' ? window.prompt('Motivo da perda (opcional):') || '' : '';
+      const r = await fetch(`/api/commercial/proposals/${item.id}/stage`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage, reason }) });
+      const out = await r.json();
+      if (!r.ok || !out.ok) throw new Error(out.error || 'Não foi possível mover o orçamento.');
+      await refresh();
+    } catch (err) { setError(err instanceof Error ? err.message : 'Falha ao mover orçamento.'); }
+    finally { setBusy(false); }
+  };
+
+  const convertToOrder = async () => {
+    if (!opened || opened.order_id || busy) return;
+    setBusy(true); setError('');
+    try {
+      const r = await fetch(`/api/proposals/${opened.id}/convert-order`, { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+      const out = await r.json();
+      if (!r.ok || !out.ok) throw new Error(out.error || 'Não foi possível criar o pedido.');
+      await refresh();
+      setError('Pedido criado na esteira operacional.');
+    } catch (err) { setError(err instanceof Error ? err.message : 'Falha ao criar pedido.'); }
+    finally { setBusy(false); }
+  };
+
   const startEdit = (item: ProposalItem) => {
     if (item.status !== 'draft') return;
     setDraft({
@@ -560,6 +595,11 @@ export function ProposalsModule({
                 <button type="button" className="btn btn-acao" disabled={busy} onClick={() => (dt === 'aviso' ? changeStatus('accepted') : setAceiteAberto(true))}><Check size={15} /> Aceito</button>
                 <button type="button" className="btn" disabled={busy} onClick={() => changeStatus('rejected')}>Recusado</button>
               </>
+            )}
+            {opened.status === 'accepted' && (
+              <button type="button" className="btn btn-acao" disabled={busy || Boolean(opened.order_id)} onClick={convertToOrder}>
+                {opened.order_id ? 'Pedido criado' : 'Criar pedido'}
+              </button>
             )}
             {opened.status === 'rejected' && (
               <button type="button" className="btn" disabled={busy} onClick={() => changeStatus('draft')}>Reabrir</button>
@@ -966,6 +1006,10 @@ export function ProposalsModule({
             <button type="button" role="tab" aria-selected={typeFilter === 'contrato'} className={typeFilter === 'contrato' ? 'active' : ''} onClick={() => setTypeFilter('contrato')}>Contratos</button>
             <button type="button" role="tab" aria-selected={typeFilter === 'aviso'} className={typeFilter === 'aviso' ? 'active' : ''} onClick={() => setTypeFilter('aviso')}>Avisos</button>
           </div>
+          <div className="segmentado" role="tablist" aria-label="Visão comercial">
+            <button type="button" role="tab" aria-selected={commercialView === 'lista'} className={commercialView === 'lista' ? 'active' : ''} onClick={() => setCommercialView('lista')}>Lista</button>
+            <button type="button" role="tab" aria-selected={commercialView === 'kanban'} className={commercialView === 'kanban' ? 'active' : ''} onClick={() => setCommercialView('kanban')}>Kanban comercial</button>
+          </div>
         </div>
 
         <div className="proposal-toolbar-right">
@@ -1007,7 +1051,29 @@ export function ProposalsModule({
       {error && <p className="proposal-error" role="alert">{error}</p>}
 
       {/* === VISÃO 1: DOCUMENTOS GERADOS === */}
-      {section === 'docs' && (
+      {section === 'docs' && commercialView === 'kanban' && (typeFilter === 'all' || typeFilter === 'proposta') && (
+        <section className="proposal-kanban" aria-label="Kanban comercial de orçamentos">
+          {commercialStages.map((stage) => {
+            const cards = proposals.filter((p) => (p.doc_type || 'proposta') === 'proposta' && (p.commercial_stage || (p.status === 'sent' ? 'orcamento_enviado' : p.status === 'accepted' ? 'venda_confirmada' : p.status === 'rejected' ? 'perdido' : 'em_elaboracao')) === stage.id);
+            return (
+              <div className="proposal-kanban-column" key={stage.id}>
+                <div className="proposal-kanban-head"><strong>{stage.label}</strong><span>{cards.length}</span></div>
+                {cards.map((p) => (
+                  <article className="proposal-kanban-card" key={p.id} onClick={() => { setOpenedId(p.id); setPreviewMode('a4'); }}>
+                    <strong>{p.title}</strong>
+                    <span>{p.contact_name || 'Cliente'} · {money(p.amount)}</span>
+                    <select aria-label={`Mover ${p.title}`} value={p.commercial_stage || 'em_elaboracao'} onClick={(e) => e.stopPropagation()} onChange={(e) => { e.stopPropagation(); void moveCommercial(p, e.target.value); }}>
+                      {commercialStages.map((next) => <option key={next.id} value={next.id}>{next.label}</option>)}
+                    </select>
+                  </article>
+                ))}
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      {section === 'docs' && commercialView === 'lista' && (
         <section className="proposal-table-card">
           {shown.length > 0 ? (
             <div className="proposal-table">
