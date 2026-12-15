@@ -134,6 +134,7 @@ const CHAVES_DE_VALOR = new Set([
   // As mesmas em camelCase (a Consulta e algumas telas devolvem assim).
   'dealValue', 'totalAmount', 'refundedAmount', 'unitCost', 'totalCost', 'amountCents', 'paidCents', 'discountCents',
   'valueCents', 'valorCents', 'aReceberCents', 'vencidoValor', 'comissaoCents', 'custoReal', 'receitaTotal', 'valorDoNegocio',
+  'receivedCents', 'outstandingCents', 'depositOutstandingCents', 'depositRequiredCents', 'grossProfitCents', 'directCostCents',
 ]);
 
 function semValores(v, fundo = 0) {
@@ -264,6 +265,7 @@ const REGISTROS = [
   [['POST'], /^\/api\/production\/checklist-templates$/i, () => true],
   [['POST'], /^\/api\/orders$/i, (req) => clienteDoCorpo(req, 'funil', req.body?.contact_id)],
   [null, /^\/api\/orders\/([^/]+)(\/|$)/i, (req, id) => doCliente(req, 'funil', pedido(id))],
+  [null, /^\/api\/orders\/([^/]+)\/(financial|payment-terms|payment|refund|direct-costs|production-exception)$/i, (req, id) => doCliente(req, 'funil', pedido(id))],
   [['POST'], /^\/api\/meetings$/i, (req) => clienteDoCorpo(req, 'agenda', req.body?.contactId || req.body?.contact_id)],
   // Reunião sem cliente (interna) segue a lista: fica à vista de quem abre a Agenda.
   [null, /^\/api\/meetings\/(?!availability$)([^/]+)(\/|$)/i, (req, id) => {

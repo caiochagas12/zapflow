@@ -237,6 +237,7 @@ export interface OrderItem {
   created_at: string;
   items?: Array<{ id: string; item_name: string; ordered_qty: number; completed_qty?: number; cancelled_qty?: number; remaining_qty?: number }>;
   production?: { total_qty: number; finished_qty: number; remaining_qty: number; complete: boolean; blockers: Array<{ id: string; reason: string }> };
+  financial?: { terms?: { kind: string; depositRequiredCents: number }; receivedCents: number; outstandingCents: number; depositOutstandingCents: number; grossProfitCents?: number | null; grossMarginPct?: number | null; costsComplete?: boolean };
 }
 
 export interface KanbanHistoryItem {

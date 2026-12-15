@@ -1,0 +1,103 @@
+import { db, aoAbrirUnidade, uid } from './db.mjs';
+import { registerEntryPayment, registerEntryRefund } from './finance-v3.mjs';
+const toCents = (value) => Math.round(Number(value || 0) * 100);
+
+const TERMS = new Set(['upfront_50', 'upfront_100', 'delivery_100', 'custom']);
+
+export function initOrderFinancialWorkflowSchema() {
+  for (const sql of [
+    "ALTER TABLE orders ADD COLUMN payment_terms_json TEXT NOT NULL DEFAULT '{}'",
+    'ALTER TABLE orders ADD COLUMN deposit_required_cents INTEGER NOT NULL DEFAULT 0',
+  ]) { try { db.exec(sql); } catch {} }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS order_production_exceptions (
+      id TEXT PRIMARY KEY, order_id TEXT NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL,
+      created_at TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS order_direct_costs (
+      id TEXT PRIMARY KEY, order_id TEXT NOT NULL, title TEXT NOT NULL, amount_cents INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'confirmed' CHECK(status IN ('unknown','estimated','confirmed')),
+      origin_ref_id TEXT, actor TEXT NOT NULL, created_at TEXT NOT NULL,
+      UNIQUE(order_id, origin_ref_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_order_direct_costs_order ON order_direct_costs(order_id);
+  `);
+}
+aoAbrirUnidade(initOrderFinancialWorkflowSchema);
+
+export function normalizeOrderTerms({ totalCents, kind = 'upfront_50', customDepositCents = 0 } = {}) {
+  const normalized = TERMS.has(kind) ? kind : 'upfront_50';
+  const deposit = normalized === 'upfront_100' ? totalCents : normalized === 'custom' ? Math.max(0, Math.min(totalCents, Math.round(Number(customDepositCents) || 0))) : normalized === 'delivery_100' ? 0 : Math.ceil(totalCents / 2);
+  return { kind: normalized, customDepositCents: normalized === 'custom' ? deposit : null, depositRequiredCents: deposit };
+}
+
+export function setOrderPaymentTerms(orderId, { kind, customDepositCents } = {}) {
+  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
+  if (!order) throw Object.assign(new Error('Pedido não encontrado.'), { statusCode: 404 });
+  const terms = normalizeOrderTerms({ totalCents: toCents(order.total_amount), kind, customDepositCents });
+  db.prepare('UPDATE orders SET payment_terms_json = ?, deposit_required_cents = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(terms), terms.depositRequiredCents, new Date().toISOString(), orderId);
+  return orderFinancialSummary(orderId);
+}
+
+export function initializeOrderPaymentTerms(orderId, kind = 'upfront_50', customDepositCents = 0) {
+  return setOrderPaymentTerms(orderId, { kind, customDepositCents });
+}
+
+function orderEntry(orderId) { return db.prepare("SELECT * FROM fin_entries WHERE origin_type = 'order' AND origin_ref_id = ?").get(orderId); }
+
+export function orderFinancialSummary(orderId) {
+  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
+  if (!order) return null;
+  let terms = {}; try { terms = JSON.parse(order.payment_terms_json || '{}') || {}; } catch {}
+  const entry = orderEntry(orderId);
+  const receivedCents = entry ? Math.max(0, Number(entry.paid_cents || 0) - Number(entry.refunded_cents || 0)) : 0;
+  const directCosts = db.prepare('SELECT * FROM order_direct_costs WHERE order_id = ? ORDER BY created_at').all(orderId);
+  const costsKnown = directCosts.every((x) => x.status === 'confirmed') && db.prepare("SELECT COUNT(*) as n FROM order_lines WHERE order_id = ? AND cost_status = 'unknown'").get(orderId).n === 0;
+  const catalogCostCents = db.prepare('SELECT COALESCE(SUM(COALESCE(unit_cost_cents, 0) * ordered_qty), 0) as c FROM order_lines WHERE order_id = ?').get(orderId)?.c || 0;
+  const directCostCents = directCosts.reduce((sum, x) => sum + (x.status === 'confirmed' ? Number(x.amount_cents) : 0), 0);
+  const totalCostCents = Number(catalogCostCents) + directCostCents;
+  const revenueCents = Math.max(0, toCents(order.total_amount) - Number(entry?.discount_cents || 0) - Number(entry?.refunded_cents || 0));
+  return {
+    orderId, terms: { kind: terms.kind || 'upfront_50', depositRequiredCents: Number(order.deposit_required_cents || terms.depositRequiredCents || 0) },
+    receivedCents, outstandingCents: Math.max(0, revenueCents - receivedCents), depositOutstandingCents: Math.max(0, Number(order.deposit_required_cents || 0) - receivedCents),
+    paymentHistory: entry ? db.prepare('SELECT * FROM fin_entry_payments WHERE entry_id = ? ORDER BY created_at').all(entry.id) : [],
+    directCosts, revenueCents, directCostCents: costsKnown ? totalCostCents : null,
+    grossProfitCents: costsKnown ? revenueCents - totalCostCents : null,
+    grossMarginPct: costsKnown && revenueCents > 0 ? Number((((revenueCents - totalCostCents) / revenueCents) * 100).toFixed(2)) : null,
+    costsComplete: costsKnown,
+  };
+}
+
+export function assertProductionAuthorized(orderId) {
+  const summary = orderFinancialSummary(orderId);
+  if (!summary || summary.depositOutstandingCents <= 0) return summary;
+  const exception = db.prepare("SELECT * FROM order_production_exceptions WHERE order_id = ? AND active = 1 ORDER BY created_at DESC LIMIT 1").get(orderId);
+  if (!exception) throw Object.assign(new Error('Produção bloqueada: o sinal acordado ainda não foi recebido.'), { statusCode: 409, code: 'DEPOSIT_REQUIRED' });
+  return { ...summary, exception };
+}
+
+export function authorizeProductionException(orderId, { actor = 'owner', reason = '' } = {}) {
+  if (!['owner', 'gestor', 'admin'].includes(String(actor).toLowerCase())) throw Object.assign(new Error('Apenas gestor ou dono pode autorizar a produção.'), { statusCode: 403 });
+  const text = String(reason || '').trim(); if (!text) throw Object.assign(new Error('Motivo da exceção é obrigatório.'), { statusCode: 400 });
+  const id = uid('opex');
+  db.prepare('INSERT INTO order_production_exceptions (id, order_id, actor, reason, created_at, active) VALUES (?, ?, ?, ?, ?, 1)').run(id, orderId, actor, text, new Date().toISOString());
+  return orderFinancialSummary(orderId);
+}
+
+export function addOrderDirectCost(orderId, { title, amountCents, amount, status = 'confirmed', originRefId = null, actor = 'owner' } = {}) {
+  const cleanTitle = String(title || '').trim(); const cents = amountCents !== undefined ? Math.round(Number(amountCents)) : amount === undefined && status === 'unknown' ? 0 : toCents(amount);
+  if (!cleanTitle || !(cents >= 0) || (status !== 'unknown' && !(cents > 0)) || !['unknown', 'estimated', 'confirmed'].includes(status)) throw Object.assign(new Error('Custo direto inválido.'), { statusCode: 400 });
+  const id = uid('odc'); const now = new Date().toISOString();
+  try { db.prepare('INSERT INTO order_direct_costs (id, order_id, title, amount_cents, status, origin_ref_id, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, orderId, cleanTitle, cents, status, originRefId, actor, now); }
+  catch (err) { if (originRefId && db.prepare('SELECT * FROM order_direct_costs WHERE order_id = ? AND origin_ref_id = ?').get(orderId, originRefId)) return orderFinancialSummary(orderId); throw err; }
+  return orderFinancialSummary(orderId);
+}
+
+export function registerOrderFinancialRoutes(app) {
+  app.get('/api/orders/:id/financial', (req, res) => { const out = orderFinancialSummary(req.params.id); if (!out) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); res.json({ ok: true, ...out }); });
+  app.patch('/api/orders/:id/payment-terms', (req, res) => { try { res.json({ ok: true, ...setOrderPaymentTerms(req.params.id, { kind: req.body?.kind, customDepositCents: req.body?.customDepositCents }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
+  app.post('/api/orders/:id/production-exception', (req, res) => { try { const actor = String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner')); res.status(201).json({ ok: true, ...authorizeProductionException(req.params.id, { actor, reason: req.body?.reason }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
+  app.post('/api/orders/:id/direct-costs', (req, res) => { try { res.status(201).json({ ok: true, ...addOrderDirectCost(req.params.id, { ...req.body, amountCents: req.body?.amountCents ?? req.body?.amount_cents, actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
+  app.post('/api/orders/:id/payment', (req, res) => { try { const entry = orderEntry(req.params.id); if (!entry) return res.status(404).json({ ok: false, error: 'Recebível não encontrado.' }); res.json({ ok: true, ...registerEntryPayment(entry.id, { ...(req.body || {}), actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
+  app.post('/api/orders/:id/refund', (req, res) => { try { const entry = orderEntry(req.params.id); if (!entry) return res.status(404).json({ ok: false, error: 'Recebível não encontrado.' }); res.json({ ok: true, ...registerEntryRefund(entry.id, { ...(req.body || {}), actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
+}

@@ -11,6 +11,7 @@ import { applyOrderStockLifecycle } from './catalog-v3.mjs';
 import { listOrderLines } from './order-lines.mjs';
 import { todasAsEtapas, funilDaEtapa, PRINCIPAL } from './funis.mjs';
 import { activeProductionStages, getProductionStages, validateProductionCompletion, validateProductionTransition } from './production-workflow.mjs';
+import { assertProductionAuthorized } from './order-financial-workflow.mjs';
 
 export function initKanbanSchema() {
   try { db.exec('ALTER TABLE contacts ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0'); } catch {}
@@ -285,6 +286,9 @@ export function moveKanbanCard({
 
   const fromStage = cur.op_stage;
   validateProductionTransition({ orderId: entityId, fromStage, toStage, override, overrideReason, actor });
+  // Compatibilidade: os IDs legados continuam aceitando movimentação; o bloqueio
+  // financeiro começa ao entrar na execução produtiva efetiva.
+  if (['em_producao', 'conferencia'].includes(toStage)) assertProductionAuthorized(entityId);
   validateProductionCompletion(entityId, toStage);
   const fromPosition = Number(cur.sort_order || 0);
 

@@ -95,6 +95,7 @@ import { registerCatalogV3Routes } from './catalog-routes-v3.mjs';
 import { applyOrderStockLifecycle, createCatalogProduct } from './catalog-v3.mjs';
 import { insertOrderLines, listOrderLines, normalizeOrderItems, ordersWithLines, syncLegacyOrderAggregate } from './order-lines.mjs';
 import { instantiateProductionChecklists, productionSummary, registerProductionRoutes } from './production-workflow.mjs';
+import { assertProductionAuthorized, initializeOrderPaymentTerms, orderFinancialSummary, registerOrderFinancialRoutes } from './order-financial-workflow.mjs';
 import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
 import { fetchGitHubSkill } from './agent-skills.mjs';
@@ -289,6 +290,7 @@ app.get('/api/kanban/history', (req, res) => {
   res.json({ ok: true, history: items });
 });
 registerProductionRoutes(app);
+registerOrderFinancialRoutes(app);
 
 function lerEstoqueBaixo() {
   return db
@@ -426,7 +428,7 @@ app.get('/api/bootstrap', async (req, res) => {
   const proposals = db.prepare('SELECT p.*, c.name as contact_name FROM proposals p LEFT JOIN contacts c ON c.id = p.contact_id ORDER BY p.created_at DESC').all();
   const meetings = listMeetingsDetailed();
   const suppliers = db.prepare('SELECT * FROM suppliers ORDER BY created_at DESC').all();
-  const orders = ordersWithLines(db.prepare('SELECT * FROM orders ORDER BY sort_order ASC, created_at DESC').all()).map((order) => ({ ...order, production: productionSummary(order.id) }));
+  const orders = ordersWithLines(db.prepare('SELECT * FROM orders ORDER BY sort_order ASC, created_at DESC').all()).map((order) => ({ ...order, production: productionSummary(order.id), financial: orderFinancialSummary(order.id) }));
   const expenses = db.prepare('SELECT * FROM expenses ORDER BY created_at DESC').all();
   // Cabeçalhos das ferramentas levam chave (Authorization, X-Api-Key): a tela só precisa dos nomes.
   const customTools = db.prepare('SELECT * FROM custom_tools ORDER BY created_at DESC').all().map(({ headers_json, ...t }) => ({
@@ -1813,6 +1815,7 @@ app.post('/api/orders', (req, res) => {
     ).run(id, contact_id || null, finalCustomer, firstProd?.id || null, first.variant_id || null, finalItem, qty, finalAmount, 'recebido', notes, 'none', now);
     insertOrderLines(id, normalized.lines, now);
     instantiateProductionChecklists(id, listOrderLines(id));
+    initializeOrderPaymentTerms(id, req.body?.payment_terms || req.body?.paymentTerms || 'upfront_50', req.body?.custom_deposit_cents);
     const insertedOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     const results = [];
     for (const line of listOrderLines(id)) {

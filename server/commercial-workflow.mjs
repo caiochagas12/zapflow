@@ -2,6 +2,8 @@ import { db, aoAbrirUnidade, uid } from './db.mjs';
 import { applyOrderStockLifecycle } from './catalog-v3.mjs';
 import { syncOrderToFinance } from './finance-v3.mjs';
 import { insertOrderLines, listOrderLines, normalizeOrderItems, ordersWithLines, syncLegacyOrderAggregate } from './order-lines.mjs';
+import { instantiateProductionChecklists } from './production-workflow.mjs';
+import { initializeOrderPaymentTerms } from './order-financial-workflow.mjs';
 
 export const COMMERCIAL_STAGES = [
   { id: 'novo_orcamento', label: 'Novo orçamento' },
@@ -106,6 +108,8 @@ export function createCommercialOrder({ contactId, customerName, items, sourcePr
       first.item_name || 'Pedido', first.quantity, normalized.totalCents / 100, sourceProposalId, sourceContractId, now
     );
     insertOrderLines(id, normalized.lines, now);
+    instantiateProductionChecklists(id, listOrderLines(id));
+    initializeOrderPaymentTerms(id, 'upfront_50');
     const inserted = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
     for (const line of listOrderLines(id)) {
       const result = applyOrderStockLifecycle({ ...inserted, product_id: line.product_id, variant_id: line.variant_id, item_name: line.item_name, quantity: line.ordered_qty, total_amount: line.line_total_cents / 100, stock_state: line.stock_state }, 'created', { actor, skipTransaction: true, lineId: line.id });

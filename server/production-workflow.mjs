@@ -46,7 +46,12 @@ export function initProductionWorkflowSchema() {
     );
     CREATE INDEX IF NOT EXISTS idx_prod_checklists_line ON production_checklists(order_line_id);
   `);
-  if (!Array.isArray(getSetting('operational_stages', null))) setSetting('operational_stages', PRODUCTION_STAGES);
+  const configured = getSetting('operational_stages', null);
+  if (!Array.isArray(configured) || !configured.length) setSetting('operational_stages', PRODUCTION_STAGES);
+  else if (!configured.some((stage) => ['aprovacao', 'fila_producao', 'em_producao', 'conferencia'].includes(stage.id))) {
+    const byId = new Map(configured.map((stage) => [stage.id, stage]));
+    setSetting('operational_stages', PRODUCTION_STAGES.map((base) => ({ ...base, ...(byId.get(base.id) || {}) })));
+  }
 }
 aoAbrirUnidade(initProductionWorkflowSchema);
 

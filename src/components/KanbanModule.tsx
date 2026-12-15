@@ -1053,6 +1053,12 @@ export function KanbanModule({
                                 {o.production.blockers.length > 0 && <strong>{o.production.blockers.length} bloqueio(s)</strong>}
                               </div>
                             )}
+                            {o.financial && (
+                              <div className="kb-production-meta">
+                                <span>{o.financial.outstandingCents > 0 ? 'A receber' : 'Recebido'}</span>
+                                {o.financial.depositOutstandingCents > 0 && <strong>Sinal pendente</strong>}
+                              </div>
+                            )}
 
                             {finTag && (
                               <div className="kb-card-meta">
