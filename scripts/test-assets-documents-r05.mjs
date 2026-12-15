@@ -24,7 +24,7 @@ try {
   const reviewed = await t.api(`/api/orders/${order.id}/artwork/${art.json.artwork.id}/review`, { method: 'POST', body: { action: 'approved', observations: 'ok' } });
   assert.equal(reviewed.status, 200, JSON.stringify(reviewed));
   const docs = await Promise.all(['quotation', 'service-order', 'internal-service-order'].map((name) => t.api(`/api/orders/${order.id}/documents/${name}`)));
-  for (const doc of docs) { assert.equal(doc.status, 200, doc.text); assert.match(doc.text, /Cliente Sintético/); }
+  for (const doc of docs) { assert.equal(doc.status, 200, doc.text); assert.match(doc.text, /^%PDF-1\.4/); assert.match(doc.text, /Cliente Sint/); }
   assert.equal(docs[0].text.includes('nota interna'), false);
   const downloaded = await t.api(`/api/orders/${order.id}/attachments/${upload.json.attachment.id}`);
   assert.equal(downloaded.status, 200, downloaded.text);

@@ -107,6 +107,9 @@ export function KanbanModule({
   const [historyLoading, setHistoryLoading] = useState(false);
   const [ordContactId, setOrdContactId] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [assetOrder, setAssetOrder] = useState<OrderItem | null>(null);
+  const [assetState, setAssetState] = useState<{ attachments: any[]; personalizations: any[]; artwork: any[] }>({ attachments: [], personalizations: [], artwork: [] });
+  const [assetBusy, setAssetBusy] = useState(false);
 
   // Estado + Ref de drag para confiabilidade total entre Safari/Chrome/WebKit
   const dragRef = useRef<{ board: 'commercial' | 'operational'; id: string } | null>(null);
@@ -116,6 +119,27 @@ export function KanbanModule({
   const [limiteRaia, setLimiteRaia] = useState<Record<string, number>>({});
   const maisNaRaia = (id: string) => setLimiteRaia((m) => ({ ...m, [id]: (m[id] || PASSO_RAIA) + PASSO_RAIA }));
   const [dropTarget, setDropTarget] = useState<{ stageId: string; index: number | null } | null>(null);
+  const openOrderAssets = async (order: OrderItem) => {
+    setAssetOrder(order); setAssetBusy(true);
+    try {
+      const [a, p, art] = await Promise.all([fetch(`/api/orders/${order.id}/attachments`).then((r) => r.json()), fetch(`/api/orders/${order.id}/personalizations`).then((r) => r.json()), fetch(`/api/orders/${order.id}/artwork`).then((r) => r.json())]);
+      setAssetState({ attachments: a.attachments || [], personalizations: p.personalizations || [], artwork: art.artwork || [] });
+    } finally { setAssetBusy(false); }
+  };
+  const uploadOrderAsset = (file: File, kind: 'attachment' | 'artwork') => {
+    if (!assetOrder) return;
+    const reader = new FileReader(); reader.onload = async () => {
+      setAssetBusy(true);
+      try {
+        const line = assetOrder.items?.[0]; const body = { filename: file.name, dataUrl: String(reader.result), orderLineId: line?.id };
+        const route = kind === 'attachment' ? `/api/orders/${assetOrder.id}/attachments` : `/api/orders/${assetOrder.id}/attachments`;
+        const saved = await fetch(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+        if (!saved.ok) throw new Error(saved.error || 'Falha no upload.');
+        if (kind === 'artwork' && line) await fetch(`/api/orders/${assetOrder.id}/lines/${line.id}/artwork-versions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ attachmentId: saved.attachment.id, observations: 'Nova versão enviada pela operação.' }) });
+        await openOrderAssets(assetOrder);
+      } catch (e) { toast(e instanceof Error ? e.message : 'Falha no upload.'); } finally { setAssetBusy(false); }
+    }; reader.readAsDataURL(file);
+  };
 
   const commercialStages = useMemo<{ id: string; label: string; color?: string; enabled?: boolean }[]>(() => {
     const base = funilExtra
@@ -1032,6 +1056,7 @@ export function KanbanModule({
                               setDropTarget(null);
                             }}
                             className={`lead-card ${isDragging ? 'is-dragging' : ''} ${busyId === o.id ? 'is-busy' : ''}`}
+                            onClick={() => openOrderAssets(o)}
                           >
                             <div className="lead-card-head">
                               <span className="lead-tile tone-slate" aria-hidden="true">
@@ -1127,6 +1152,21 @@ export function KanbanModule({
               </section>
             );
           })}
+        </div>
+      )}
+
+      {/* Drawer de Histórico de Movimentações do Kanban */}
+      {assetOrder && (
+        <div className="drawer-backdrop" role="presentation" onClick={() => setAssetOrder(null)}>
+          <aside className="drawer" role="dialog" aria-modal="true" aria-label="Arquivos e arte do pedido" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head"><div><strong>{assetOrder.customer_name}</strong><p>Arquivos, personalização e aprovação de arte</p></div><button type="button" className="btn-icon" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></div>
+            {assetBusy && <p className="muted">Atualizando…</p>}
+            <label className="btn btn-acao">Anexar arquivo<input hidden type="file" accept="image/png,image/jpeg,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadOrderAsset(f, 'attachment'); e.currentTarget.value = ''; }} /></label>
+            <label className="btn">Enviar nova arte<input hidden type="file" accept="image/png,image/jpeg,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadOrderAsset(f, 'artwork'); e.currentTarget.value = ''; }} /></label>
+            <h4>Anexos</h4>{assetState.attachments.map((a) => <p key={a.id}><a href={`/api/orders/${assetOrder.id}/attachments/${a.id}`} target="_blank" rel="noreferrer">{a.filename}</a> · {a.mime}</p>)}
+            <h4>Personalizações</h4><button type="button" className="btn" onClick={async () => { const line = assetOrder.items?.[0]; const raw = window.prompt('Texto da personalização da unidade 1'); if (!line || raw === null) return; await fetch(`/api/orders/${assetOrder.id}/lines/${line.id}/personalizations`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unitIndex: 1, specs: { texto: raw } }) }); openOrderAssets(assetOrder); }}>Adicionar unidade 1</button>{assetState.personalizations.length ? assetState.personalizations.map((p) => <p key={p.id}>Unidade {p.unit_index}: {JSON.stringify(p.specs)}</p>) : <p className="muted">Nenhuma personalização individual.</p>}
+            <h4>Histórico de arte</h4>{assetState.artwork.map((v) => <div key={v.id} className="card-row"><span>v{v.version_no} · {v.status}</span>{v.status === 'pending' && <div><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'approved' }) }); openOrderAssets(assetOrder); }}>Aprovar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'rejected' }) }); openOrderAssets(assetOrder); }}>Rejeitar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'revision_requested' }) }); openOrderAssets(assetOrder); }}>Pedir revisão</button></div>}</div>)}
+          </aside>
         </div>
       )}
 
