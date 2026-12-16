@@ -2,8 +2,8 @@
 type: process
 status: verified
 universe: live
-revision: 3b4d158577c87b52371826a3caa7e0142580fc57
-verified: 2026-12-15
+revision: beb2d05a263cd950f59b5d88c46405b96a31e53d
+verified: 2026-12-16
 ---
 # Processo: financeiro do pedido
 
@@ -19,5 +19,7 @@ persistida mantêm a compatibilidade. O sinal usa o total acordado após descont
 frete. O recebimento inicial é registrado em `fin_entry_payments` na transação de
 criação. Uma repetição com o mesmo `client_request_id` não cria outro pedido nem
 pagamento; um payload diferente com a mesma chave recebe conflito.
+
+O painel de pedido mostra saldo, sinal pendente, custo total, lucro, margem e histórico. Financeiro com permissão de criação lança custos diretos. A exceção de sinal exige gestão com acesso financeiro e grava o identificador do ator e o motivo. Custos e margem ficam a apurar enquanto houver custo desconhecido ou estimado. [Painel financeiro](../../src/components/OrderFinancialPanel.tsx) · [Teste financeiro](../../scripts/test-financial-workflow-r04.mjs)
 
 Fontes: [order-financial-workflow](../../server/order-financial-workflow.mjs) · [finance-v3](../../server/finance-v3.mjs) · [production workflow](../../server/production-workflow.mjs)

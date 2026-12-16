@@ -2,7 +2,7 @@
 type: process
 status: verified
 universe: live
-revision: d06f0b7c74f2d48626cbc4dc925d84b317360dd1
+revision: e097209e503632fc775c0069e9124f9d899dd916
 verified: 2026-12-16
 ---
 # Processo: produção
@@ -24,3 +24,11 @@ sem política persistida mantêm o comportamento anterior.
 Fontes: [production-workflow](../../server/production-workflow.mjs) · [kanban](../../server/kanban.mjs) · [KanbanModule](../../src/components/KanbanModule.tsx)
 
 R09 habilita opcionalmente controle de etapa por item. `orders.production_mode` seleciona o modo e `order_lines.production_stage` persiste cada etapa; pedidos legados e novos sem esse modo continuam no Kanban por pedido. Movimentação por item valida versão agregada, transição, sinal, arte da linha e bloqueios, registra histórico com `lineId` e sincroniza a etapa do pedido quando todos os itens alinham. Pedido divergente não pode ser movido em bloco; reordenar na mesma coluna não altera etapas. O modo por pedido só pode ser retomado quando as linhas estão alinhadas. Conclusão verifica quantidades mesmo em pedido itemizado de uma linha; item com histórico produtivo não pode ser removido.
+
+O painel do pedido permite registrar quantidades produzidas e canceladas, resolver bloqueios e marcar ou desmarcar tarefas de checklist. Um modelo novo é configurado na esteira e copiado em novos pedidos ao incluir o produto.
+
+As etapas de criação e revisão ficam disponíveis antes da aprovação de arte. Entrada em produção, incremento da baixa produtiva e entrega verificam a versão vigente. Uma linha com exigência de aprovação e sem versão aparece em Arte a criar e bloqueia essas operações. Havendo personalizações individuais, cada uma tem seu próprio histórico de versões. A [regra e as filas de arte](../../server/order-assets.mjs) compartilham os mesmos destinos e estados com a [lista operacional](../../server/operations-workspace.mjs).
+
+A Bancada conta itens com quantidade pendente nas etapas anteriores a Em produção. Os saldos por categoria e unidade incluem itens em andamento. A lista aplica busca por qualquer linha do pedido em conjunto com prazo, prioridade, responsável e pagamento. O calendário percorre todas as páginas do mês.
+
+O [financeiro do pedido](../../src/components/OrderFinancialPanel.tsx) mostra saldo, custos, margem e histórico a quem tem acesso financeiro e pode ver valores. A [regra financeira](../../server/order-financial-workflow.mjs) registra ator, motivo e data da exceção de sinal. A exceção permite produzir mantendo o saldo do recebível. As respostas de bootstrap, lista e resumo de produção ocultam o custo para perfis sem esse acesso.

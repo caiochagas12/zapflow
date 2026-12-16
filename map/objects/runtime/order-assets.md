@@ -2,7 +2,7 @@
 type: object
 status: verified
 universe: live
-revision: 15ee695c097ae7c8d4e1df23b8f75e599e88ffbc
+revision: aa02da924111e09f9f187340a92f7a46bfc3afa2
 verified: 2026-12-16
 ---
 # Ativos, personalizações e arte
@@ -11,4 +11,4 @@ verified: 2026-12-16
 
 R11 mantém três PDFs nativos de pedido, com paginação e identidade D'ARTES, e acrescenta o orçamento pré-conversão a partir de `proposta_itens`. Documentos de cliente nunca incluem custos ou notas internas. A OS interna mostra especificações, personalizações e notas para produção; custos só entram com acesso ao pedido, permissão `financeiro:ver` e `verValores`. Arte e produção continuam no fluxo existente; o orçamento não cria pedido. [Gerador e rotas](../../../server/order-assets.mjs#L114) · [alcance](../../../server/alcance.mjs#L282) · [permissões](../../../server/permissoes.mjs#L515)
 
-As versões aprovadas são verificadas antes de qualquer avanço produtivo quando houver arte registrada. Pedidos legados sem versões continuam compatíveis; o depósito do R04 continua sendo validado pelo fluxo financeiro. [kanban](../../../server/kanban.mjs)
+`artworkTasks` escolhe a versão de maior número por linha e personalização ou descreve um destino sem arte. Uma exigência em `order_lines.composition_json` bloqueia produção mesmo quando a linha ainda não tem versão. Uma personalização opcional sem versão aparece na fila de criação e permite a produção. `assertArtworkAuthorized` libera Recebido, Criação, Aprovação e cancelamento e é consultada na entrada em produção, baixa de quantidades e entrega. [Arte](../../../server/order-assets.mjs) · [Kanban](../../../server/kanban.mjs) · [Produção](../../../server/production-workflow.mjs)

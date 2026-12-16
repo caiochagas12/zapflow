@@ -18,7 +18,9 @@ Proposta e itens negociados convertem-se em pedido canônico com vínculo idempo
 
 ## Produção, arte e operações/logística
 
-Produção acompanha quantidades por linha, bloqueios e checklists; avanço pode exigir sinal recebido ou exceção autorizada. Arte registrada exige versão aprovada antes do avanço; pedidos legados sem arte seguem compatíveis. Workspace agrega pedidos/linhas para prazos, bloqueios e logística sem substituir fontes de estoque, produção ou pagamentos. Separar prazo produtivo (`deadline_at`), evento (`event_date`) e previsão logística (`expected_delivery_at`); entrega depende de pré-condições produtivas e preserva saldo. Alterações podem bloquear avanço indevidamente, liberar produção sem aprovação, ou marcar entrega sem condições. Fontes: [produção](../processes/production-workflow.md), [arte](../processes/order-assets.md), [operações](../processes/operations-workspace.md), `server/production-workflow.mjs`, `server/order-assets.mjs`, `server/operations-workspace.mjs`.
+Produção acompanha quantidades por linha, bloqueios e checklists. O avanço pode exigir sinal recebido ou exceção autorizada. Uma arte obrigatória sem versão ou com revisão pendente permite criação e aprovação, mas impede entrar em produção, aumentar quantidades produzidas e concluir a entrega. A Bancada e os filtros de arte consultam os mesmos destinos e estados da autorização. O prazo produtivo vem de `deadline_at`, o evento de `event_date` e a previsão logística de `expected_delivery_at`. Uma entrega confirmada preserva o saldo em aberto. [Produção](../processes/production-workflow.md) · [Arte](../processes/order-assets.md) · [Operações](../processes/operations-workspace.md)
+
+Resumos de pedido e produção, painel financeiro e PDFs internos reutilizam a permissão financeira e a visibilidade de valores. Mudanças no painel de custo ou nos campos de bootstrap e da lista devem preservar a ocultação de custos para produção. [Financeiro do pedido](../processes/order-financial-workflow.md) · [Reteste D’ARTES no navegador](../../scripts/e2e-r17-dartes.mjs)
 
 ## Transporte
 

@@ -2,7 +2,7 @@
 type: process
 status: verified
 universe: live
-revision: 07c1e085150e5e971ac0c0d5ac22dea321007748
+revision: e5ffad6573ca8a72e6a099f57312fbf83cc681c2
 verified: 2026-12-16
 ---
 # Processo: gestão operacional diária
@@ -10,5 +10,7 @@ verified: 2026-12-16
 `/api/operations/workspace` entrega atrasos, prazos de hoje, próximos prazos, bloqueios, qualidade, retirada e quantidade restante por produto. `/api/operations/orders` aplica busca, filtros, ordenação, paginação e intervalos de datas no servidor; o Kanban usa esses intervalos para o calendário mensal de entregas. A atualização logística exige pré-condições de produção para marcar entrega e preserva saldo financeiro após a entrega.
 
 Na criação manual R08, `logistics_state` distingue retirada de entrega, `expected_delivery_at` guarda a previsão e `delivery_address`/`delivery_instructions` guardam as instruções. `deadline_at` é o prazo combinado da produção e `event_date` é a data do evento. A criação não preenche `actual_delivery_at` ou o destinatário.
+
+Os indicadores de arte separam criação, aprovação pendente, rejeição e revisão solicitada. Aguardar produção conta itens com saldo até Fila de produção, enquanto a categoria e a unidade somam todo saldo produtivo visível. O clique traz os pedidos correspondentes. A lista combina busca por qualquer item, prazo, prioridade, responsável e saldo aberto, com páginas de 50. O calendário percorre as páginas do mês até o fim. [Consultas e filas](../../server/operations-workspace.mjs) · [Teste com 102 pedidos](../../scripts/test-operations-workspace-r10.mjs)
 
 R10 completa a Minha bancada com links para prazos vencidos, entregas de hoje, próximos prazos, arte sem versão, aprovação da versão vigente, produção pendente, conferência/embalagem, retirada disponível, bloqueios e quantidades restantes por categoria. As filas de produção e embalagem avaliam `production_stage` quando o pedido usa etapas por item. `/api/operations/search` busca pedidos, orçamentos e clientes, respeitando módulos e alcance de cada ficha; valores de proposta são omitidos quando o cargo não os pode ver. `remainingByProduct` preserva o formato anterior; `remainingByCategory` soma por categoria e unidade e usa `Avulsos` para linhas sem produto catalogado. Retirada só aparece disponível quando todas as quantidades vendáveis foram concluídas e os itens alcançaram conferência/embalagem; selecionar `retirada` na criação não marca prontidão. Atrasados, prazos de hoje e próximos, além da fila de retirada, excluem pedidos concluídos; cancelados ficam fora das listas operacionais. O teste de navegador percorre atrasados e retirada até a lista, verifica exclusões e confere a persistência do seletor R09 em [scripts/e2e-r10-workbench.mjs](../../scripts/e2e-r10-workbench.mjs).

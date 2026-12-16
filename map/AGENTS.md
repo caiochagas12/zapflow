@@ -24,3 +24,5 @@ posterior passa a `verified`.
 R09 adiciona controle de etapa por item, persistido em `order_lines`, com histórico e versão agregada. Pedidos sem controle individual mantêm o fluxo por pedido.
 
 R10 amplia a bancada operacional e a busca global; prazos e retirada excluem concluídos e a navegação dos indicadores foi percorrida em navegador. R11 gera PDFs nativos paginados; a OS interna mantém a ficha técnica acessível a produção e oculta custos sem acesso financeiro. Indicadores e listas respeitam alcance por módulo; mantenha `remainingByProduct` compatível e use `remainingByCategory` para categorias, com `Avulsos` quando não há produto catalogado.
+
+R12–R17 ampliam o [fluxo produtivo](processes/production-workflow.md). Consulte o fluxo antes de alterar aprovação, saldos, filtros da Bancada ou permissões de produção. O ensaio completo do pedido multi-item em memória roda com `node scripts/e2e-r17-dartes.mjs` depois do build do frontend.
