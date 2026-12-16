@@ -28,8 +28,10 @@ async function session(client) {
 }
 
 async function openList(page, query) {
-  await page.getByRole('button', { name: /^Lista \(/ }).click();
   const list = page.getByRole('region', { name: 'Lista de pedidos' });
+  if (!await list.getByRole('textbox', { name: 'Buscar pedidos' }).count()) {
+    await page.getByRole('button', { name: /^Lista \(/ }).click();
+  }
   await list.getByRole('textbox', { name: 'Buscar pedidos' }).fill(query);
   await list.getByRole('button', { name: 'Aplicar filtros' }).click();
   return list.getByRole('row', { name: new RegExp(query) });
@@ -180,6 +182,24 @@ try {
   assert.equal(finance.outstandingCents, 13500);
   assert.equal(finance.directCosts[0].amount_cents, 1500);
   assert.equal(finance.exceptionHistory[0].reason, 'Pedido autorizado pela gestão');
+  const looseSale = await api('/api/orders', { method: 'POST', body: { customer_name: 'Avulso R21', items: [{ item_name: 'Avulso R21', quantity: 1, unit_price_cents: 10000 }] } });
+  const looseRow = await openList(page, 'Avulso R21');
+  await looseRow.getByRole('button', { name: 'Abrir', exact: true }).click();
+  const orderFinance = page.getByRole('heading', { name: 'Financeiro do pedido' }).locator('..');
+  await orderFinance.getByLabel('Custo unitário (R$)').fill('0');
+  await orderFinance.getByRole('button', { name: 'Registrar custo' }).click();
+  await orderFinance.getByLabel('Descrição do custo').fill('Custo direto R21');
+  await orderFinance.getByLabel('Valor do custo (R$)').fill('40');
+  await orderFinance.getByRole('button', { name: 'Lançar custo direto' }).click();
+  await expect(orderFinance.getByText('60%', { exact: true })).toBeVisible();
+  const looseTechnical = page.getByRole('region', { name: 'Ficha técnica do pedido' });
+  await expect(looseTechnical).toBeVisible();
+  await looseTechnical.getByRole('textbox', { name: 'Avulso R21' }).fill('Impressão frente e verso');
+  await looseTechnical.getByRole('button', { name: 'Salvar especificação' }).click();
+  const looseTechnicalData = await api(`/api/orders/${looseSale.order.id}/technical`);
+  const looseLineId = Object.keys(looseTechnicalData.specs)[0];
+  assert.equal(looseTechnicalData.specs[looseLineId], 'Impressão frente e verso');
+  await page.getByRole('button', { name: 'Fechar' }).last().click();
   const readPDF = async (kind) => {
     const response = await page.request.get(`/api/orders/${order.id}/documents/${kind}`);
     assert.equal(response.status(), 200);
@@ -197,8 +217,10 @@ try {
   const seller = roles.cargos.find((role) => role.nome === 'Vendedor').permissoes;
   const { financeiro: _financeiro, ...modules } = seller.modulos;
   const restricted = (await api('/api/rede/cargos', { method: 'POST', body: { nome: 'Produção R17', icone: 'package', cor: '#2563eb', permissoes: { ...seller, modulos: { ...modules, funil: ['ver'] }, verValores: false } } })).cargo;
+  const attendantRole = (await api('/api/rede/cargos', { method: 'POST', body: { nome: 'Atendimento R21', icone: 'handshake', cor: '#2563eb', permissoes: { ...seller, modulos: { ...modules, funil: ['ver'], propostas: ['ver'] }, verValores: false } } })).cargo;
   const unitId = (await api('/api/rede')).unidadeAtual.id;
   await api('/api/rede/pessoas', { method: 'POST', body: { nome: 'Produção R17', email: 'producao-r17@example.test', senha: 'SenhaForte123', acessos: [{ tipo: 'unidade', alvoId: unitId, cargoId: restricted.id }] } });
+  await api('/api/rede/pessoas', { method: 'POST', body: { nome: 'Atendimento R21', email: 'atendimento-r21@example.test', senha: 'SenhaForte123', acessos: [{ tipo: 'unidade', alvoId: unitId, cargoId: attendantRole.id }] } });
   const restrictedClient = t.novoCliente();
   const login = await restrictedClient.entrar('producao-r17@example.test', 'SenhaForte123');
   assert.equal(login.status, 200, login.text);
@@ -212,9 +234,24 @@ try {
   await restrictedRow.getByRole('button', { name: 'Abrir', exact: true }).click();
   await expect(restrictedPage.getByText('Conferir acabamento', { exact: true })).toBeVisible();
   await expect(restrictedPage.getByText('Financeiro do pedido', { exact: true })).toHaveCount(0);
+  await expect(restrictedPage.getByLabel('Descrição do custo')).toHaveCount(0);
+  const productionTechnical = restrictedPage.getByRole('region', { name: 'Ficha técnica do pedido' });
+  await expect(productionTechnical.getByRole('button', { name: 'Salvar especificação' })).toHaveCount(0);
+  assert.equal((await restrictedClient(`/api/orders/${looseSale.order.id}/lines/${looseLineId}/technical`, { method: 'PATCH', body: { specification: 'Tentativa de produção' } })).status, 403);
   assert.equal((await restrictedClient(`/api/orders/${order.id}/financial`)).status, 403);
+  const attendantClient = t.novoCliente();
+  const attendantLogin = await attendantClient.entrar('atendimento-r21@example.test', 'SenhaForte123');
+  assert.equal(attendantLogin.status, 200, attendantLogin.text);
+  const attendantPage = await session(attendantClient);
+  await expect(attendantPage.getByRole('button', { name: 'Orçamentos' })).toBeVisible();
+  await attendantPage.getByRole('button', { name: 'Orçamentos' }).click();
+  await expect(attendantPage).toHaveURL(/tab=proposals/);
+  await expect(attendantPage.getByRole('button', { name: 'Financeiro', exact: true })).toHaveCount(0);
+  assert.equal((await attendantClient(`/api/orders/${looseSale.order.id}/lines/${looseLineId}/technical`, { method: 'PATCH', body: { specification: 'Tentativa de atendimento' } })).status, 403);
+  assert.equal((await attendantClient(`/api/orders/${looseSale.order.id}/financial`)).status, 403);
+  assert.equal((await attendantClient(`/api/orders/${looseSale.order.id}/lines/${(await api(`/api/orders/${looseSale.order.id}/financial`)).lines[0].id}/unit-cost`, { method: 'PATCH', body: { unitCostCents: 0 } })).status, 403);
   assert.deepEqual(pageErrors, []);
-  console.log('R17 DARTES multi-item intake, artwork, production and delivery: PASS');
+  console.log('R21 DARTES multi-item workflow, production profile, proposals access and financial restrictions: PASS');
 } finally {
   await browser.close();
   t.stop();
