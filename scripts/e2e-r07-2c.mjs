@@ -74,6 +74,7 @@ try {
     await page.getByRole('button', { name: 'Salvar e abrir Folha A4', exact: true }).click();
     await page.getByRole('heading', { name: 'Orçamento E01', exact: true }).waitFor();
     await page.getByRole('tab', { name: 'Folha A4', selected: true }).waitFor();
+    await page.getByRole('button', { name: 'Preenchido', exact: true }).click();
     await page.locator('.guia-sheet-a4 [contenteditable="true"]').first().waitFor();
   });
 

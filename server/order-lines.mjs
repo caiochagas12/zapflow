@@ -79,13 +79,13 @@ export function backfillLegacyOrders() {
 }
 
 export function listOrderLines(orderId) {
-  return db.prepare('SELECT * FROM order_lines WHERE order_id = ? ORDER BY created_at, id').all(orderId);
+  return db.prepare('SELECT * FROM order_lines WHERE order_id = ? ORDER BY created_at, rowid').all(orderId);
 }
 
 export function ordersWithLines(orders) {
   const byOrder = new Map();
   if (orders.length) {
-    const rows = db.prepare(`SELECT * FROM order_lines WHERE order_id IN (${orders.map(() => '?').join(',')}) ORDER BY created_at, id`).all(...orders.map((o) => o.id));
+    const rows = db.prepare(`SELECT * FROM order_lines WHERE order_id IN (${orders.map(() => '?').join(',')}) ORDER BY created_at, rowid`).all(...orders.map((o) => o.id));
     for (const row of rows) (byOrder.get(row.order_id) || (byOrder.set(row.order_id, []), byOrder.get(row.order_id))).push(row);
   }
   return orders.map((order) => ({ ...order, items_count: Number(order.items_count || byOrder.get(order.id)?.length || 1), items: byOrder.get(order.id) || [] }));
