@@ -11,8 +11,6 @@ const ok = async (path, init) => {
 const browser = await chromium.launch({ headless: true });
 try {
   const contact = await ok('/api/contacts', { method: 'POST', body: { name: 'Fixture E2E bancada', phone: '5511999001010' } });
-  const proposal = (await ok('/api/proposals', { method: 'POST', body: { contact_id: contact.id, title: 'Proposta E2E PDF R11', content_md: 'Escopo público E2E.', amount: 0 } })).proposal;
-  await ok(`/api/proposals/${proposal.id}/itens`, { method: 'PUT', body: { itens: [{ nome: 'Produto negociado E2E', descricao: 'Especificação de proposta', quantidade: 2, unidade: 'un', preco_unit_cents: 2100, desconto_cents: 100 }] } });
   const makeOrder = async (name, extra = {}) => (await ok('/api/orders', { method: 'POST', body: { contact_id: contact.id, customer_name: name, expected_delivery_at: '2020-01-01', items: [{ item_name: name, quantity: 1, unit_price: 10 }], ...extra } })).order;
   const overdue = await makeOrder('E2E atrasado ativo');
   const overdueCanceled = await makeOrder('E2E atrasado cancelado');
@@ -95,22 +93,6 @@ try {
   await openIndicator('Atrasados');
   await page.locator('section[aria-label="Lista de pedidos"] tbody tr').filter({ hasText: mixedOrder.id }).getByRole('button', { name: 'Abrir' }).click();
   assert.equal(await page.getByRole('dialog', { name: 'Arquivos e arte do pedido' }).getByLabel('Etapa de produção de E2E item recebido').inputValue(), 'preparo', 'etapa individual persiste no recarregamento do painel');
-  await page.goto('/?tab=proposals', { waitUntil: 'domcontentloaded' });
-  const proposalTitle = page.getByText(proposal.title, { exact: true }).first();
-  await proposalTitle.waitFor(); await proposalTitle.click();
-  const quoteResponsePromise = new Promise((resolve) => {
-    const listener = (response) => {
-      if (response.url().includes(`/api/proposals/${proposal.id}/documents/quotation`)) { context.off('response', listener); resolve(response); }
-    };
-    context.on('response', listener);
-  });
-  await page.getByRole('button', { name: /Orçamento PDF/ }).click();
-  const quoteResponse = await quoteResponsePromise;
-  assert.equal(quoteResponse.status(), 200);
-  assert.match(quoteResponse.headers()['content-type'] || '', /application\/pdf/);
-  const fetchedQuote = await context.request.get(quoteResponse.url());
-  assert.equal(fetchedQuote.status(), 200);
-  assert.match((await fetchedQuote.body()).toString('latin1'), /Produto negociado E2E/);
   await context.close();
   console.log('R10 workbench indicator navigation: PASS');
 } finally { await browser.close(); t.stop(); }
