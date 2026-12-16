@@ -1,4 +1,5 @@
 import OrderFinancialPanel from './OrderFinancialPanel';
+import OrderTechnicalPanel from './OrderTechnicalPanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MaisItens } from './ui/AosPoucos';
 import { NewOrderForm } from './NewOrderForm';
@@ -1389,6 +1390,7 @@ export function KanbanModule({
           <aside className="drawer" role="dialog" aria-modal="true" aria-label="Arquivos e arte do pedido" onClick={(e) => e.stopPropagation()}>
             <div className="drawer-head"><div><strong>{assetOrder.customer_name}</strong><p>Arquivos, personalização e aprovação de arte</p></div><button type="button" className="btn-icon" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></div>
             {assetBusy && <p className="muted">Atualizando…</p>}
+            <OrderTechnicalPanel key={`technical-${assetOrder.id}`} order={assetOrder} responsibleLabel={listOperators.find((person) => person.id === assetOrder.responsible_id)?.nome} />
             <section className="kb-item-production">
               <h4>Produção</h4>
               {assetOrder.production?.mode !== 'item' && (

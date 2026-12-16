@@ -232,6 +232,15 @@ export interface OrderItem {
   total_amount: number;
   op_stage: string;
   notes: string;
+  deadline_at?: string | null;
+  event_date?: string | null;
+  expected_delivery_at?: string | null;
+  production_priority?: 'normal' | 'alta' | 'urgente';
+  responsible_id?: string | null;
+  responsible_name?: string | null;
+  logistics_state?: 'retirada' | 'entrega' | 'entregue' | 'preparacao';
+  delivery_address?: string | null;
+  delivery_instructions?: string | null;
   sort_order?: number;
   aggregate_version?: number;
   updated_at?: string;
