@@ -1,6 +1,6 @@
 # Validação do fluxo D’ARTES
 
-16/12/2026 · ZapFlow · revisão `ba3d4cb` · servidores locais com banco em memória
+16/12/2026 · ZapFlow · revisão `866473a` · servidores locais com banco em memória
 
 O pedido de duas canecas e duas camisetas foi criado, produzido e entregue pela interface. O recebimento parcial de R$ 25,00 permaneceu registrado e o saldo de R$ 135,00 continuou em aberto após a entrega do pedido de R$ 160,00.
 
@@ -25,3 +25,5 @@ O pedido de duas canecas e duas camisetas foi criado, produzido e entregue pela 
 | [System Map](../map/AGENTS.md) | 29 arquivos, 203 links e entradas verificados, zero quebrados. |
 
 O ensaio usou produtos, pessoas, preços e pagamentos sintéticos. A identidade visual impressa, o catálogo, a impressora e os perfis da equipe D’ARTES ficam para homologação operacional.
+
+As primeiras execuções isolaram o SQLite em memória, mas ainda usaram o diretório padrão para os arquivos. A conferência de SHA-256 identificou 33 cópias do PNG de teste em 11 diretórios sob `data/media/orders` na janela das execuções. Os arquivos existentes foram preservados. O helper passou a criar e limpar um diretório temporário próprio quando não recebe `ZAPFLOW_DATA_DIR`; as verificações finais usaram diretórios descartáveis explícitos ou o novo padrão. [Helper do servidor de teste](../scripts/lib/servidor-de-teste.mjs)
