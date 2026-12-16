@@ -41,3 +41,5 @@ produtivo zerado e bloqueios operacionais resolvidos.
 A Bancada conta itens com quantidade pendente nas etapas anteriores a Em produção. Os saldos por categoria e unidade incluem itens em andamento. A lista aplica busca por qualquer linha do pedido em conjunto com prazo, prioridade, responsável e pagamento. O calendário percorre todas as páginas do mês.
 
 O [financeiro do pedido](../../src/components/OrderFinancialPanel.tsx) mostra saldo, custos, margem e histórico a quem tem acesso financeiro e pode ver valores. A [regra financeira](../../server/order-financial-workflow.mjs) registra ator, motivo e data da exceção de sinal. A exceção permite produzir mantendo o saldo do recebível. As respostas de bootstrap, lista e resumo de produção ocultam o custo para perfis sem esse acesso.
+
+No Kanban, pedidos em modo item aparecem uma vez em cada etapa ocupada, com os respectivos produtos e quantidades. O valor integral fica na etapa consolidada. A movimentação por item é feita na ficha, sem arrastar o pedido inteiro. O [ensaio R17](../../scripts/e2e-r17-dartes.mjs) verifica a separação e o reagrupamento dos produtos.

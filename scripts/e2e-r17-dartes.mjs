@@ -95,6 +95,12 @@ try {
   await move(caneca, 'aprovacao');
   await move(camiseta, 'aprovacao');
   await move(caneca, 'fila_producao');
+  const card = (stageId) => page.locator(`.funil-op-grade [data-stage-id="${stageId}"] article[data-entity-id="${order.id}"]`);
+  await expect(card('fila_producao')).toContainText(caneca);
+  await expect(card('fila_producao')).not.toContainText(camiseta);
+  await expect(card('aprovacao')).toContainText(camiseta);
+  await expect(card('aprovacao')).toHaveAttribute('draggable', 'false');
+  await expect(page.locator(`.funil-op-grade article[data-entity-id="${order.id}"] .lead-valor`)).toHaveCount(1);
   await stage(camiseta).selectOption('fila_producao');
   await expect(stage(camiseta)).toBeEnabled();
   await expect(stage(camiseta)).toHaveValue('aprovacao');
@@ -119,6 +125,8 @@ try {
   await (await upload(2, 'Bia')).getByRole('button', { name: 'Aprovar' }).click();
   await expect(drawer.getByText(/Unidade 2.*Aprovada/)).toBeVisible();
   await move(camiseta, 'fila_producao');
+  await expect(card('aprovacao')).toHaveCount(0);
+  await expect(card('fila_producao')).toContainText(camiseta);
   page.once('dialog', (dialog) => dialog.accept('Falta de material'));
   await drawer.getByRole('button', { name: 'Registrar bloqueio' }).click();
   await expect(drawer.getByText('Falta de material', { exact: true })).toBeVisible();

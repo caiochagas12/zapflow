@@ -78,6 +78,12 @@ interface Props {
   openInbox: () => void;
 }
 
+function boardLines(order: OrderItem) {
+  if (order.op_stage !== 'cancelado' && order.production?.mode === 'item' && order.production.lines?.length) {
+    return order.production.lines;
+  }
+}
+
 export function KanbanModule({
   data,
   setData,
@@ -150,9 +156,9 @@ export function KanbanModule({
   const [limiteRaia, setLimiteRaia] = useState<Record<string, number>>({});
   const maisNaRaia = (id: string) => setLimiteRaia((m) => ({ ...m, [id]: (m[id] || PASSO_RAIA) + PASSO_RAIA }));
   const [dropTarget, setDropTarget] = useState<{ stageId: string; index: number | null } | null>(null);
-  const openOrderAssets = async (order: OrderItem) => {
+  const openOrderAssets = async (order: OrderItem, lineId?: string) => {
     if (assetOrder?.id !== order.id) {
-      setAssetLineId(order.items?.[0]?.id || '');
+      setAssetLineId(lineId || order.items?.[0]?.id || '');
       setAssetPersonalizationId('');
       setAssetUnit(1);
     }
@@ -356,9 +362,10 @@ export function KanbanModule({
     const known = new Set(base.map((s) => s.id));
     const extras: { id: string; label: string }[] = [];
     for (const o of data.orders) {
-      if (o.op_stage && o.op_stage !== 'cancelado' && !known.has(o.op_stage)) {
-        known.add(o.op_stage);
-        extras.push({ id: o.op_stage, label: `Outros (${o.op_stage})` });
+      for (const id of boardLines(o)?.map(line => line.production_stage) ?? [o.op_stage]) {
+        if (!id || id === 'cancelado' || known.has(id)) continue;
+        known.add(id);
+        extras.push({ id, label: `Outros (${id})` });
       }
     }
     if (showCanceledOrders) {
@@ -589,6 +596,7 @@ export function KanbanModule({
         return (
           o.customer_name.toLowerCase().includes(q) ||
           o.item_name.toLowerCase().includes(q) ||
+          o.items?.some(line => line.item_name.toLowerCase().includes(q)) ||
           (o.notes || '').toLowerCase().includes(q)
         );
       }),
@@ -1162,8 +1170,11 @@ export function KanbanModule({
         /* QUADRO OPERACIONAL (PEDIDOS) */
         <div className="funil-op-grade">
           {operationalStages.map((st, stageIdx) => {
-            const list = sortOrders(filteredOrders.filter((o) => o.op_stage === st.id));
-            const total = list.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
+            const list = sortOrders(filteredOrders.filter(o =>
+              boardLines(o)?.some(line => line.production_stage === st.id) ?? (o.op_stage === st.id)
+            ));
+            // O valor integral pertence apenas à etapa consolidada do pedido.
+            const total = list.reduce((sum, o) => sum + (o.op_stage === st.id ? Number(o.total_amount) || 0 : 0), 0);
             const share = totalBoardOperationalValue > 0 && st.id !== 'cancelado' ? Math.round((total / totalBoardOperationalValue) * 100) : 0;
             const prevOpStage = stageIdx > 0 && operationalStages[stageIdx - 1]?.id !== 'cancelado' ? operationalStages[stageIdx - 1] : null;
             const nextOpStage = operationalStages[stageIdx + 1]?.id !== 'cancelado' ? operationalStages[stageIdx + 1] : null;
@@ -1222,6 +1233,7 @@ export function KanbanModule({
                     <div className="raia-vazia">Solte um pedido aqui</div>
                   ) : (
                     list.slice(0, limiteRaia[`op:${st.id}`] || PASSO_RAIA).map((o, cardIdx) => {
+                      const lines = boardLines(o)?.filter(line => line.production_stage === st.id);
                       const fin = byOrderFin[o.id];
                       const finTag = finBadgeLabel(fin?.status);
                       const isDragging = draggingId === o.id;
@@ -1231,7 +1243,7 @@ export function KanbanModule({
                         <React.Fragment key={o.id}>
                           {showInsertBefore && <div className="kb-drop-line" />}
                           <article
-                            draggable={busyId !== o.id}
+                            draggable={!lines && busyId !== o.id}
                             data-entity-id={o.id}
                             onDragStart={(e) => {
                               dragRef.current = { board: 'operational', id: o.id };
@@ -1257,7 +1269,7 @@ export function KanbanModule({
                               setDropTarget(null);
                             }}
                             className={`lead-card ${isDragging ? 'is-dragging' : ''} ${busyId === o.id ? 'is-busy' : ''}`}
-                            onClick={() => openOrderAssets(o)}
+                            onClick={() => openOrderAssets(o, lines?.[0]?.id)}
                           >
                             <div className="lead-card-head">
                               <span className="lead-tile tone-slate" aria-hidden="true">
@@ -1265,18 +1277,20 @@ export function KanbanModule({
                               </span>
                               <div className="lead-ident">
                                 <strong title={o.customer_name}>{o.customer_name}</strong>
-                                <span>{o.quantity}× {o.item_name}</span>
+                                {lines ? lines.map(line => (
+                                  <span key={line.id}>{line.ordered_qty}× {line.item_name}</span>
+                                )) : <span>{o.quantity}× {o.item_name}</span>}
                               </div>
-                              <span className="lead-grip" aria-hidden="true">
+                              {!lines && <span className="lead-grip" aria-hidden="true">
                                 <GripVertical size={14} />
-                              </span>
+                              </span>}
                             </div>
 
                             {o.notes && <p className="lead-desc">{o.notes}</p>}
 
                             {o.production && (o.production.total_qty > 0 || o.production.blockers.length > 0) && (
                               <div className="kb-production-meta">
-                                <span>Produção: {o.production.finished_qty}/{o.production.total_qty}</span>
+                                <span>Pedido: {o.production.finished_qty}/{o.production.total_qty}</span>
                                 {o.production.blockers.length > 0 && <strong>{o.production.blockers.length} bloqueio(s)</strong>}
                               </div>
                             )}
@@ -1296,7 +1310,7 @@ export function KanbanModule({
                             )}
 
                             <div className="lead-foot">
-                              <span className="lead-valor">{fmtMoney(o.total_amount || 0)}</span>
+                              {o.op_stage === st.id && <span className="lead-valor">{fmtMoney(o.total_amount || 0)}</span>}
                               <div className="lead-acoes">
                                 <button className="lead-btn" type="button" title="Abrir orçamento para impressão" onClick={() => window.open(`/api/orders/${o.id}/documents/quotation`, '_blank', 'noopener,noreferrer')}>
                                   <FileText size={13} />
@@ -1307,7 +1321,7 @@ export function KanbanModule({
                                 <button className="lead-btn" type="button" title="Abrir ordem de serviço — interna" onClick={() => window.open(`/api/orders/${o.id}/documents/internal-service-order`, '_blank', 'noopener,noreferrer')}>
                                   <FileText size={13} />
                                 </button>
-                                {prevOpStage && st.id !== 'cancelado' && (
+                                {!lines && prevOpStage && st.id !== 'cancelado' && (
                                   <button
                                     className="lead-btn"
                                     type="button"
@@ -1317,7 +1331,7 @@ export function KanbanModule({
                                     <ChevronLeft size={14} />
                                   </button>
                                 )}
-                                {nextOpStage && st.id !== 'cancelado' && (
+                                {!lines && nextOpStage && st.id !== 'cancelado' && (
                                   <button
                                     className="lead-btn"
                                     type="button"
