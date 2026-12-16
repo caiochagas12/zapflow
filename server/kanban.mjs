@@ -10,7 +10,7 @@ import { logFinanceAudit, syncOrderToFinance } from './finance-v3.mjs';
 import { applyOrderStockLifecycle } from './catalog-v3.mjs';
 import { listOrderLines } from './order-lines.mjs';
 import { todasAsEtapas, funilDaEtapa, PRINCIPAL } from './funis.mjs';
-import { activeProductionStages, getProductionStages, validateProductionCompletion, validateProductionTransition } from './production-workflow.mjs';
+import { activeProductionStages, getProductionStages, recordProductionEvent, validateProductionCompletion, validateProductionTransition } from './production-workflow.mjs';
 import { assertProductionAuthorized } from './order-financial-workflow.mjs';
 import { assertArtworkAuthorized } from './order-assets.mjs';
 
@@ -292,7 +292,18 @@ export function moveKanbanCard({
     const err = new Error('O pedido foi alterado por outra pessoa. Atualize antes de mover.');
     err.statusCode = 409; err.code = 'ORDER_VERSION_CONFLICT'; err.currentVersion = Number(cur.aggregate_version || 1); throw err;
   }
-  validateProductionTransition({ orderId: entityId, fromStage, toStage, override, overrideReason, actor });
+  const orderStageChanged = fromStage !== toStage;
+  const itemLines = cur.production_mode === 'item' && orderStageChanged && fromStage !== 'cancelado' && toStage !== 'cancelado'
+    ? listOrderLines(entityId)
+    : [];
+  if (itemLines.length && new Set(itemLines.map((line) => line.production_stage || fromStage)).size > 1) {
+    const err = new Error('As etapas dos itens divergem. Mova cada item separadamente antes de mover o pedido.');
+    err.statusCode = 409;
+    throw err;
+  }
+  if (itemLines.length) {
+    for (const line of itemLines) validateProductionTransition({ orderId: entityId, fromStage: line.production_stage || fromStage, toStage, override, overrideReason, actor });
+  } else validateProductionTransition({ orderId: entityId, fromStage, toStage, override, overrideReason, actor });
   // Pedidos governados pelo R04 validam o sinal em qualquer entrada produtiva,
   // inclusive pelos IDs legados. Pedidos sem termos permanecem compatíveis.
   if (toStage !== 'recebido' && toStage !== 'cancelado') assertProductionAuthorized(entityId);
@@ -323,6 +334,11 @@ export function moveKanbanCard({
       now,
       entityId
     );
+    for (const line of itemLines) {
+      if (line.production_stage === toStage) continue;
+      db.prepare('UPDATE order_lines SET production_stage=?, updated_at=? WHERE id=? AND order_id=?').run(toStage, now, line.id, entityId);
+      recordProductionEvent({ orderId: entityId, lineId: line.id, fromStage: line.production_stage || fromStage, toStage, actor, reason: overrideReason });
+    }
     const updDest = db.prepare('UPDATE orders SET sort_order = ? WHERE id = ?');
     destRows.forEach((id, idx) => updDest.run(idx, id));
 

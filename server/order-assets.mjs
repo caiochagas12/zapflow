@@ -60,8 +60,8 @@ function safeExt(mime) { return ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'app
 function latestArtwork(orderId) {
   return db.prepare(`SELECT av.*, ol.order_id FROM artwork_versions av JOIN order_lines ol ON ol.id = av.order_line_id WHERE ol.order_id = ? ORDER BY av.created_at`).all(orderId);
 }
-export function assertArtworkAuthorized(orderId) {
-  const versions = latestArtwork(orderId);
+export function assertArtworkAuthorized(orderId, lineId = null) {
+  const versions = latestArtwork(orderId).filter((version) => !lineId || version.order_line_id === lineId);
   const latest = new Map();
   for (const v of versions) {
     const key = `${v.order_line_id}:${v.personalization_id || ''}`;

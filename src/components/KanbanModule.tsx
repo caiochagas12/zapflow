@@ -111,6 +111,7 @@ export function KanbanModule({
   const [assetOrder, setAssetOrder] = useState<OrderItem | null>(null);
   const [assetState, setAssetState] = useState<{ attachments: any[]; personalizations: any[]; artwork: any[] }>({ attachments: [], personalizations: [], artwork: [] });
   const [assetBusy, setAssetBusy] = useState(false);
+  const [productionBusyLine, setProductionBusyLine] = useState<string | null>(null);
   const [orderListOpen, setOrderListOpen] = useState(false);
   const [orderList, setOrderList] = useState<OrderItem[]>([]);
   const [orderListTotal, setOrderListTotal] = useState(0);
@@ -131,9 +132,39 @@ export function KanbanModule({
   const openOrderAssets = async (order: OrderItem) => {
     setAssetOrder(order); setAssetBusy(true);
     try {
-      const [a, p, art] = await Promise.all([fetch(`/api/orders/${order.id}/attachments`).then((r) => r.json()), fetch(`/api/orders/${order.id}/personalizations`).then((r) => r.json()), fetch(`/api/orders/${order.id}/artwork`).then((r) => r.json())]);
+      const [a, p, art, production] = await Promise.all([fetch(`/api/orders/${order.id}/attachments`).then((r) => r.json()), fetch(`/api/orders/${order.id}/personalizations`).then((r) => r.json()), fetch(`/api/orders/${order.id}/artwork`).then((r) => r.json()), fetch(`/api/production/orders/${order.id}`).then((r) => r.json())]);
       setAssetState({ attachments: a.attachments || [], personalizations: p.personalizations || [], artwork: art.artwork || [] });
+      if (production.ok) setAssetOrder({ ...order, production: production });
     } finally { setAssetBusy(false); }
+  };
+  const setItemProductionMode = async () => {
+    if (!assetOrder) return;
+    setAssetBusy(true);
+    try {
+      const response = await fetch(`/api/production/orders/${assetOrder.id}/mode`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'item', expectedVersion: assetOrder.production?.aggregate_version ?? assetOrder.aggregate_version }) });
+      const out = await response.json();
+      if (response.status === 409) { await reloadBootstrap(); await openOrderAssets(assetOrder); }
+      if (!response.ok || !out.ok) throw new Error(out.error || 'Não foi possível ativar etapas por item.');
+      const updated = { ...assetOrder, op_stage: out.order_stage, aggregate_version: out.aggregate_version, production: out };
+      setAssetOrder(updated);
+      setData((prev) => prev ? { ...prev, orders: prev.orders.map((order) => order.id === updated.id ? updated : order) } : prev);
+      emitZapFlowSync(['kanban', 'operations']);
+    } catch (e) { toast(e instanceof Error ? e.message : 'Falha ao ativar etapas por item.'); } finally { setAssetBusy(false); }
+  };
+  const moveProductionLine = async (lineId: string, toStage: string) => {
+    if (!assetOrder) return;
+    setProductionBusyLine(lineId);
+    try {
+      const response = await fetch(`/api/production/orders/${assetOrder.id}/lines/${lineId}/stage`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toStage, expectedVersion: assetOrder.production?.aggregate_version ?? assetOrder.aggregate_version }) });
+      const out = await response.json();
+      if (response.status === 409) { await reloadBootstrap(); await openOrderAssets(assetOrder); }
+      if (!response.ok || !out.ok) throw new Error(out.error || 'Não foi possível mover o item.');
+      const updated = { ...assetOrder, op_stage: out.order_stage, aggregate_version: out.aggregate_version, production: out };
+      setAssetOrder(updated);
+      setData((prev) => prev ? { ...prev, orders: prev.orders.map((order) => order.id === updated.id ? updated : order) } : prev);
+      emitZapFlowSync(['kanban', 'operations']);
+      if (historyOpen) await loadHistory();
+    } catch (e) { toast(e instanceof Error ? e.message : 'Falha ao mover o item.'); } finally { setProductionBusyLine(null); }
   };
   const loadOrderList = async () => {
     const qs = new URLSearchParams({ page: '1', pageSize: '50', q: orderListQuery });
@@ -1192,6 +1223,19 @@ export function KanbanModule({
           <aside className="drawer" role="dialog" aria-modal="true" aria-label="Arquivos e arte do pedido" onClick={(e) => e.stopPropagation()}>
             <div className="drawer-head"><div><strong>{assetOrder.customer_name}</strong><p>Arquivos, personalização e aprovação de arte</p></div><button type="button" className="btn-icon" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></div>
             {assetBusy && <p className="muted">Atualizando…</p>}
+            <section className="kb-item-production">
+              <h4>Produção</h4>
+              {assetOrder.production?.mode !== 'item' ? (
+                <button type="button" className="btn" disabled={assetBusy} onClick={setItemProductionMode}>Controlar etapas por item</button>
+              ) : (assetOrder.production.lines || []).map((line) => (
+                <div className="kb-item-production-row" key={line.id}>
+                  <div><strong>{line.item_name}</strong><small>{line.remaining_qty ?? line.ordered_qty} pendentes de {line.ordered_qty}</small></div>
+                  <select aria-label={`Etapa de produção de ${line.item_name}`} value={line.production_stage} disabled={assetBusy || assetOrder.op_stage === 'cancelado' || productionBusyLine === line.id} onChange={(e) => void moveProductionLine(line.id, e.target.value)}>
+                    {operationalStages.filter((stage) => stage.id !== 'cancelado' && stage.enabled !== false).map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}
+                  </select>
+                </div>
+              ))}
+            </section>
             <label className="btn btn-acao">Anexar arquivo<input hidden type="file" accept="image/png,image/jpeg,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadOrderAsset(f, 'attachment'); e.currentTarget.value = ''; }} /></label>
             <label className="btn">Enviar nova arte<input hidden type="file" accept="image/png,image/jpeg,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadOrderAsset(f, 'artwork'); e.currentTarget.value = ''; }} /></label>
             <h4>Anexos</h4>{assetState.attachments.map((a) => <p key={a.id}><a href={`/api/orders/${assetOrder.id}/attachments/${a.id}`} target="_blank" rel="noreferrer">{a.filename}</a> · {a.mime}</p>)}

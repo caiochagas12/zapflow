@@ -2,8 +2,8 @@
 type: process
 status: verified
 universe: live
-revision: 3b4d158577c87b52371826a3caa7e0142580fc57
-verified: 2026-12-15
+revision: working-tree-r09
+verified: 2026-12-16
 ---
 # Processo: produção
 
@@ -22,3 +22,5 @@ motivo e data. Uma exceção permite o avanço sem reduzir a dívida. Pedidos le
 sem política persistida mantêm o comportamento anterior.
 
 Fontes: [production-workflow](../../server/production-workflow.mjs) · [kanban](../../server/kanban.mjs) · [KanbanModule](../../src/components/KanbanModule.tsx)
+
+R09 habilita opcionalmente controle de etapa por item. `orders.production_mode` seleciona o modo e `order_lines.production_stage` persiste cada etapa; pedidos legados e novos sem esse modo continuam no Kanban por pedido. Movimentação por item valida versão agregada, transição, sinal, arte da linha e bloqueios, registra histórico com `lineId` e sincroniza a etapa do pedido quando todos os itens alinham. Pedido divergente não pode ser movido em bloco; reordenar na mesma coluna não altera etapas. O modo por pedido só pode ser retomado quando as linhas estão alinhadas. Conclusão verifica quantidades mesmo em pedido itemizado de uma linha; item com histórico produtivo não pode ser removido.

@@ -1,4 +1,6 @@
 import { db, getSetting, setSetting, uid, aoAbrirUnidade } from './db.mjs';
+import { assertProductionAuthorized } from './order-financial-workflow.mjs';
+import { assertArtworkAuthorized } from './order-assets.mjs';
 
 export const PRODUCTION_STAGES = [
   { id: 'recebido', label: 'Recebido', color: '#64748b', enabled: true },
@@ -26,6 +28,7 @@ export function initProductionWorkflowSchema() {
   for (const sql of [
     "ALTER TABLE orders ADD COLUMN production_priority TEXT NOT NULL DEFAULT 'normal'",
     'ALTER TABLE orders ADD COLUMN deadline_at TEXT',
+    "ALTER TABLE orders ADD COLUMN production_mode TEXT NOT NULL DEFAULT 'order'",
   ]) { try { db.exec(sql); } catch {} }
   db.exec(`
     CREATE TABLE IF NOT EXISTS production_blockers (
@@ -72,12 +75,15 @@ export function validateProductionTransition({ orderId = null, fromStage, toStag
   }
 }
 
-export function recordProductionEvent({ orderId, fromStage, toStage, actor = 'owner', reason = '' }) {
+export function recordProductionEvent({ orderId, lineId = null, fromStage, toStage, actor = 'owner', reason = '' }) {
   if (fromStage === toStage) return;
+  const order = db.prepare('SELECT customer_name, item_name FROM orders WHERE id=?').get(orderId);
+  const line = lineId ? db.prepare('SELECT item_name FROM order_lines WHERE id=? AND order_id=?').get(lineId, orderId) : null;
+  const entityName = `${order?.customer_name || 'Pedido'} · ${line?.item_name || order?.item_name || orderId}`;
   db.prepare(`INSERT INTO kanban_history
     (id, board, entity_id, entity_name, from_stage, to_stage, actor, note, meta_json, created_at)
-    SELECT ?, 'operational', id, customer_name || ' · ' || item_name, ?, ?, ?, ?, ?, ? FROM orders WHERE id = ?`)
-    .run(uid('kbhp'), fromStage || null, toStage, actor, reason || `Etapa produtiva: ${toStage}`, JSON.stringify({ production: true }), new Date().toISOString(), orderId);
+    VALUES (?, 'operational', ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(uid('kbhp'), orderId, entityName, fromStage || null, toStage, actor, reason || `Etapa produtiva: ${toStage}`, JSON.stringify({ production: true, lineId }), new Date().toISOString());
 }
 
 function lineSummary(orderId) {
@@ -90,11 +96,66 @@ function lineSummary(orderId) {
 }
 
 export function productionSummary(orderId) {
+  const order = db.prepare('SELECT op_stage, production_mode, aggregate_version FROM orders WHERE id=?').get(orderId);
   const lines = lineSummary(orderId);
   const blockers = db.prepare("SELECT * FROM production_blockers WHERE order_id = ? AND status = 'open' ORDER BY created_at").all(orderId);
   const total = lines.reduce((n, l) => n + Number(l.ordered_qty || 0), 0);
   const done = lines.reduce((n, l) => n + Number(l.completed_qty || 0) + Number(l.cancelled_qty || 0), 0);
-  return { lines, blockers, total_qty: total, finished_qty: done, remaining_qty: Math.max(0, total - done), complete: total > 0 && done >= total, overdue: false };
+  return { mode: order?.production_mode || 'order', order_stage: order?.op_stage || 'recebido', aggregate_version: Number(order?.aggregate_version || 1), lines: lines.map((line) => ({ ...line, production_stage: line.production_stage || order?.op_stage || 'recebido' })), blockers, total_qty: total, finished_qty: done, remaining_qty: Math.max(0, total - done), complete: total > 0 && done >= total, overdue: false };
+}
+
+export function setProductionMode({ orderId, mode, expectedVersion }) {
+  if (!['order', 'item'].includes(mode)) throw Object.assign(new Error('Modo de produção inválido.'), { statusCode: 400 });
+  const order = db.prepare('SELECT op_stage, aggregate_version, production_mode FROM orders WHERE id=?').get(orderId);
+  if (!order) throw Object.assign(new Error('Pedido não encontrado.'), { statusCode: 404 });
+  if (expectedVersion === undefined || Number(expectedVersion) !== Number(order.aggregate_version || 1)) throw Object.assign(new Error('O pedido foi alterado por outra pessoa. Atualize antes de salvar.'), { statusCode: 409, code: 'ORDER_VERSION_CONFLICT' });
+  if (order.production_mode === mode) return productionSummary(orderId);
+  if (mode === 'order' && db.prepare('SELECT 1 FROM order_lines WHERE order_id=? AND production_stage IS NOT NULL AND production_stage!=? LIMIT 1').get(orderId, order.op_stage || 'recebido')) {
+    throw Object.assign(new Error('Conclua ou alinhe as etapas dos itens antes de voltar ao controle por pedido.'), { statusCode: 409 });
+  }
+  db.exec('BEGIN');
+  try {
+    const updated = db.prepare('UPDATE orders SET production_mode=?, aggregate_version=aggregate_version+1, updated_at=? WHERE id=? AND aggregate_version=?')
+      .run(mode, new Date().toISOString(), orderId, Number(expectedVersion));
+    if (!updated.changes) throw Object.assign(new Error('O pedido foi alterado por outra pessoa. Atualize antes de salvar.'), { statusCode: 409, code: 'ORDER_VERSION_CONFLICT' });
+    db.prepare('UPDATE order_lines SET production_stage=? WHERE order_id=?').run(mode === 'item' ? order.op_stage || 'recebido' : null, orderId);
+    db.exec('COMMIT');
+  } catch (err) { try { db.exec('ROLLBACK'); } catch {} throw err; }
+  return productionSummary(orderId);
+}
+
+export function moveProductionLine({ orderId, lineId, toStage, expectedVersion, override = false, overrideReason = '', actor = 'owner' }) {
+  const order = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+  if (!order) throw Object.assign(new Error('Pedido não encontrado.'), { statusCode: 404 });
+  if (order.op_stage === 'cancelado') throw Object.assign(new Error('Reabra o pedido antes de mover itens de produção.'), { statusCode: 409 });
+  if (expectedVersion === undefined || Number(expectedVersion) !== Number(order.aggregate_version || 1)) throw Object.assign(new Error('O pedido foi alterado por outra pessoa. Atualize antes de mover.'), { statusCode: 409, code: 'ORDER_VERSION_CONFLICT', currentVersion: Number(order.aggregate_version || 1) });
+  if (order.production_mode !== 'item') throw Object.assign(new Error('Ative as etapas por item antes de mover uma linha.'), { statusCode: 409 });
+  const line = lineSummary(orderId).find((entry) => entry.id === lineId);
+  if (!line) throw Object.assign(new Error('Item produtivo não encontrado neste pedido.'), { statusCode: 404 });
+  const fromStage = line.production_stage || order.op_stage || 'recebido';
+  validateProductionTransition({ orderId, fromStage, toStage, override, overrideReason, actor });
+  assertProductionAuthorized(orderId);
+  assertArtworkAuthorized(orderId, lineId);
+  const blockers = db.prepare("SELECT 1 FROM production_blockers WHERE order_id=? AND status='open' LIMIT 1").get(orderId);
+  if (blockers) throw Object.assign(new Error('Resolva os bloqueios antes de avançar os itens.'), { statusCode: 409 });
+  if (['entrega', 'concluido'].includes(toStage) && line.remaining_qty > 0) throw Object.assign(new Error('O item ainda possui quantidades pendentes.'), { statusCode: 409 });
+  db.exec('BEGIN');
+  try {
+    const updated = db.prepare('UPDATE orders SET aggregate_version=aggregate_version+1, updated_at=? WHERE id=? AND aggregate_version=?')
+      .run(new Date().toISOString(), orderId, Number(expectedVersion));
+    if (!updated.changes) throw Object.assign(new Error('O pedido foi alterado por outra pessoa. Atualize antes de mover.'), { statusCode: 409, code: 'ORDER_VERSION_CONFLICT' });
+    const changed = db.prepare('UPDATE order_lines SET production_stage=?, updated_at=? WHERE id=? AND order_id=? AND COALESCE(production_stage, ?)=?')
+      .run(toStage, new Date().toISOString(), lineId, orderId, order.op_stage || 'recebido', fromStage);
+    if (!changed.changes) throw Object.assign(new Error('A etapa do item mudou. Atualize antes de mover.'), { statusCode: 409, code: 'ORDER_VERSION_CONFLICT' });
+    recordProductionEvent({ orderId, lineId, fromStage, toStage, actor, reason: overrideReason });
+    const aligned = db.prepare('SELECT COUNT(*) AS count, COUNT(DISTINCT production_stage) AS stages, MIN(production_stage) AS stage FROM order_lines WHERE order_id=?').get(orderId);
+    if (aligned.count && aligned.stages === 1 && aligned.stage !== order.op_stage) {
+      db.prepare('UPDATE orders SET op_stage=? WHERE id=?').run(aligned.stage, orderId);
+      recordProductionEvent({ orderId, fromStage: order.op_stage, toStage: aligned.stage, actor, reason: 'Todos os itens alinhados na mesma etapa.' });
+    }
+    db.exec('COMMIT');
+  } catch (err) { try { db.exec('ROLLBACK'); } catch {} throw err; }
+  return productionSummary(orderId);
 }
 
 export function validateProductionCompletion(orderId, toStage) {
@@ -102,7 +163,7 @@ export function validateProductionCompletion(orderId, toStage) {
   const summary = productionSummary(orderId);
   // Compatibilidade: pedidos legados de uma linha sem qualquer registro produtivo
   // continuam aceitando o fluxo antigo; pedidos multi-item ou já acompanhados usam as travas.
-  const tracked = summary.lines.length > 1 || summary.lines.some((line) => Number(line.completed_qty || 0) > 0 || Number(line.cancelled_qty || 0) > 0 || line.checklist.length > 0);
+  const tracked = summary.mode === 'item' || summary.lines.length > 1 || summary.lines.some((line) => Number(line.completed_qty || 0) > 0 || Number(line.cancelled_qty || 0) > 0 || line.checklist.length > 0);
   if (!tracked) return;
   if (summary.blockers.length) throw Object.assign(new Error('Resolva os bloqueios antes de concluir o pedido.'), { statusCode: 409 });
   if (!summary.complete) throw Object.assign(new Error('O pedido ainda possui quantidades pendentes.'), { statusCode: 409 });
@@ -117,7 +178,10 @@ export function instantiateProductionChecklists(orderId, lines) {
   }
 }
 
-export function updateProductionProgress({ orderId, lineId, completedQty, cancelledQty }) {
+export function updateProductionProgress({ orderId, lineId, completedQty, cancelledQty, expectedVersion }) {
+  const order = db.prepare('SELECT aggregate_version FROM orders WHERE id=?').get(orderId);
+  if (!order) throw Object.assign(new Error('Pedido não encontrado.'), { statusCode: 404 });
+  if (expectedVersion !== undefined && Number(expectedVersion) !== Number(order.aggregate_version || 1)) throw Object.assign(new Error('O pedido foi alterado por outra pessoa. Atualize antes de salvar.'), { statusCode: 409, code: 'ORDER_VERSION_CONFLICT', currentVersion: Number(order.aggregate_version || 1) });
   const line = db.prepare('SELECT * FROM order_lines WHERE id = ? AND order_id = ?').get(lineId, orderId);
   if (!line) throw Object.assign(new Error('Item produtivo não encontrado.'), { statusCode: 404 });
   const completed = Number(completedQty ?? line.completed_qty ?? 0);
@@ -125,16 +189,32 @@ export function updateProductionProgress({ orderId, lineId, completedQty, cancel
   if (!Number.isFinite(completed) || !Number.isFinite(cancelled) || completed < 0 || cancelled < 0 || completed + cancelled > Number(line.ordered_qty)) {
     throw Object.assign(new Error('Quantidades concluída e cancelada excedem o solicitado.'), { statusCode: 400 });
   }
-  db.prepare('UPDATE order_lines SET completed_qty = ?, cancelled_qty = ?, updated_at = ? WHERE id = ?').run(completed, cancelled, new Date().toISOString(), lineId);
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE order_lines SET completed_qty = ?, cancelled_qty = ?, updated_at = ? WHERE id = ?').run(completed, cancelled, new Date().toISOString(), lineId);
+    const updated = db.prepare('UPDATE orders SET aggregate_version=aggregate_version+1, updated_at=? WHERE id=? AND aggregate_version=?').run(new Date().toISOString(), orderId, Number(order.aggregate_version || 1));
+    if (!updated.changes) throw Object.assign(new Error('O pedido foi alterado por outra pessoa. Atualize antes de salvar.'), { statusCode: 409, code: 'ORDER_VERSION_CONFLICT', currentVersion: Number(order.aggregate_version || 1) });
+    db.exec('COMMIT');
+  } catch (err) { try { db.exec('ROLLBACK'); } catch {} throw err; }
   return productionSummary(orderId);
 }
 
 export function registerProductionRoutes(app) {
   app.get('/api/production/stages', (_req, res) => res.json({ ok: true, stages: getProductionStages(), active: activeProductionStages() }));
   app.get('/api/production/orders/:id', (req, res) => res.json({ ok: true, orderId: req.params.id, ...productionSummary(req.params.id) }));
+  app.patch('/api/production/orders/:id/mode', (req, res) => {
+    try { res.json({ ok: true, ...setProductionMode({ orderId: req.params.id, mode: String(req.body?.mode || ''), expectedVersion: req.body?.expectedVersion }) }); }
+    catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message, code: err.code, currentVersion: err.currentVersion }); }
+  });
+  app.patch('/api/production/orders/:id/lines/:lineId/stage', (req, res) => {
+    try {
+      const actor = String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner'));
+      res.json({ ok: true, ...moveProductionLine({ orderId: req.params.id, lineId: req.params.lineId, toStage: String(req.body?.toStage || ''), expectedVersion: req.body?.expectedVersion, override: Boolean(req.body?.override), overrideReason: String(req.body?.overrideReason || ''), actor }) });
+    } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message, code: err.code, currentVersion: err.currentVersion }); }
+  });
   app.post('/api/production/orders/:id/progress', (req, res) => {
-    try { res.json({ ok: true, ...updateProductionProgress({ orderId: req.params.id, lineId: req.body?.lineId, completedQty: req.body?.completedQty, cancelledQty: req.body?.cancelledQty }) }); }
-    catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); }
+    try { res.json({ ok: true, ...updateProductionProgress({ orderId: req.params.id, lineId: req.body?.lineId, completedQty: req.body?.completedQty, cancelledQty: req.body?.cancelledQty, expectedVersion: req.body?.expectedVersion }) }); }
+    catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message, code: err.code, currentVersion: err.currentVersion }); }
   });
   app.post('/api/production/orders/:id/blockers', (req, res) => {
     const reason = String(req.body?.reason || '').trim();

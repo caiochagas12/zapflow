@@ -15,3 +15,5 @@ em 2026-12-15. `verified` significa conferido por símbolos e chamadores nessa
 revisão. `working-tree-r08` identifica evidência de implementação local além da
 base. `candidate` é integração explicitamente ausente na revisão-base; código
 implementado e conectado deve ser classificado como `verified`.
+
+R09 adiciona controle de etapa por item, persistido em `order_lines`, com histórico e versão agregada. Processo e efeitos documentam essa alteração local; pedidos sem controle individual mantêm o fluxo por pedido.

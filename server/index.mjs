@@ -1968,7 +1968,8 @@ app.patch('/api/orders/:id', (req, res) => {
           const [table, column] = field.split(':');
           return db.prepare(`SELECT 1 FROM ${table} WHERE ${column} = ? LIMIT 1`).get(line.id);
         });
-        if (linked || line.completed_qty || line.cancelled_qty || line.unit_cost_cents !== null) throw Object.assign(new Error('Não é possível remover item com vínculos, progresso ou custo histórico.'), { statusCode: 409 });
+        const hasProductionHistory = db.prepare("SELECT 1 FROM kanban_history WHERE entity_id=? AND json_extract(meta_json, '$.lineId')=? LIMIT 1").get(cur.id, line.id);
+        if (linked || hasProductionHistory || line.completed_qty || line.cancelled_qty || line.unit_cost_cents !== null) throw Object.assign(new Error('Não é possível remover item com vínculos, histórico produtivo, progresso ou custo histórico.'), { statusCode: 409 });
       }
     }
     catch (err) { return res.status(err.statusCode || 400).json({ ok: false, error: err.message }); }

@@ -8,6 +8,7 @@ export function initOrderLinesSchema() {
     'ALTER TABLE orders ADD COLUMN items_count INTEGER NOT NULL DEFAULT 1',
     'ALTER TABLE orders ADD COLUMN aggregate_version INTEGER NOT NULL DEFAULT 1',
     'ALTER TABLE order_item_snapshots ADD COLUMN line_id TEXT',
+    'ALTER TABLE order_lines ADD COLUMN production_stage TEXT',
   ]) {
     try { db.exec(sql); } catch {}
   }
@@ -25,6 +26,7 @@ export function initOrderLinesSchema() {
       unit_price_cents INTEGER NOT NULL DEFAULT 0 CHECK (unit_price_cents >= 0),
       line_total_cents INTEGER NOT NULL DEFAULT 0 CHECK (line_total_cents >= 0),
       unit_cost_cents INTEGER CHECK (unit_cost_cents IS NULL OR unit_cost_cents >= 0),
+      production_stage TEXT,
       cost_status TEXT NOT NULL DEFAULT 'unknown' CHECK (cost_status IN ('unknown','estimated','confirmed')),
       composition_json TEXT NOT NULL DEFAULT '[]',
       stock_state TEXT NOT NULL DEFAULT 'none',
@@ -137,6 +139,8 @@ export function syncLegacyOrderAggregate(orderId) {
       MONEY(totalCents), first.unit_cost_cents === null ? 0 : MONEY(first.unit_cost_cents),
       lines.reduce((sum, line) => sum + (line.unit_cost_cents === null ? 0 : Number(line.unit_cost_cents || 0) * Number(line.ordered_qty || 0)), 0) / 100,
       lines.length, new Date().toISOString(), orderId);
+  db.prepare("UPDATE order_lines SET production_stage=(SELECT op_stage FROM orders WHERE id=?) WHERE order_id=? AND production_stage IS NULL AND (SELECT production_mode FROM orders WHERE id=?)='item'")
+    .run(orderId, orderId, orderId);
   return db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
 }
 
