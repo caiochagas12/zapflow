@@ -24,7 +24,7 @@ export async function startTestServer({ guardarTerminal = false, env = {}, perfi
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const tempRoot = path.resolve(tmpdir());
-  const explicitDataDir = env.ZAPFLOW_DATA_DIR || process.env.ZAPFLOW_DATA_DIR;
+  const explicitDataDir = env.ZAPFLOW_DATA_DIR;
   const temporaryDataDir = explicitDataDir ? null : mkdtempSync(path.join(tempRoot, 'zapflow-http-test-'));
   const cleanup = () => {
     if (temporaryDataDir && path.dirname(path.resolve(temporaryDataDir)) === tempRoot) {
