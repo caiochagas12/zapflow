@@ -119,13 +119,15 @@ try {
     const drawer = page.getByRole('dialog', { name: 'Arquivos e arte do pedido' });
     await drawer.locator('input[type="file"]').nth(0).setInputFiles({ name: 'fixture.png', mimeType: 'image/png', buffer: fixturePng });
     await drawer.getByText('fixture.png', { exact: true }).waitFor();
-    page.once('dialog', (dialog) => dialog.accept('Nome E2E'));
-    await drawer.getByText('Adicionar unidade 1', { exact: true }).click();
-    await drawer.getByText(/Unidade 1:/).waitFor();
+    await drawer.getByLabel('Unidade', { exact: true }).fill('1');
+    await drawer.getByLabel('Texto', { exact: true }).fill('Nome E2E');
+    await drawer.getByRole('button', { name: 'Adicionar personalização' }).click();
+    await drawer.getByText('Unidade 1: {"texto":"Nome E2E"}', { exact: true }).waitFor();
   });
 
   await run('E07', async () => {
     const drawer = page.getByRole('dialog', { name: 'Arquivos e arte do pedido' });
+    await drawer.getByLabel('Destino da arte').selectOption({ label: 'Unidade 1 · Nome E2E' });
     await drawer.locator('input[type="file"]').nth(1).setInputFiles({ name: 'artwork.png', mimeType: 'image/png', buffer: fixturePng });
     await drawer.getByText(/v\d+ · pending/).waitFor();
     await drawer.getByRole('button', { name: 'Aprovar', exact: true }).click();
