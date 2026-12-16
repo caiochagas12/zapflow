@@ -52,9 +52,10 @@ export function workspaceSummary(req = null) {
   const linesByOrder = new Map(active.map((o) => [o.id, listOrderLines(o.id)]));
   const productionByOrder = new Map(active.map((o) => [o.id, productionSummary(o.id)]));
   const lineQty = (o) => (linesByOrder.get(o.id) || []).reduce((sum, l) => sum + Math.max(0, Number(l.remaining_qty ?? Number(l.ordered_qty || 0) - Number(l.completed_qty || 0) - Number(l.cancelled_qty || 0))), 0);
-  const due = active.filter((o) => String(o.expected_delivery_at || o.deadline_at || '').slice(0, 10) === today);
-  const overdue = active.filter((o) => { const d = String(o.expected_delivery_at || o.deadline_at || '').slice(0, 10); return d && d < today; });
-  const awaitingPickup = active.filter((o) => o.logistics_state === 'retirada' && readyForPickup(o, productionByOrder.get(o.id)));
+  const due = active.filter((o) => o.op_stage !== 'concluido' && String(o.expected_delivery_at || o.deadline_at || '').slice(0, 10) === today);
+  const overdue = active.filter((o) => { const d = String(o.expected_delivery_at || o.deadline_at || '').slice(0, 10); return o.op_stage !== 'concluido' && d && d < today; });
+  const upcoming = active.filter((o) => { const d = String(o.expected_delivery_at || o.deadline_at || '').slice(0, 10); return o.op_stage !== 'concluido' && d > today; }).slice(0, 20);
+  const awaitingPickup = active.filter((o) => o.op_stage !== 'concluido' && o.logistics_state === 'retirada' && readyForPickup(o, productionByOrder.get(o.id)));
   const awaitingQuality = active.filter((o) => o.production_mode === 'item' ? (productionByOrder.get(o.id)?.lines || []).some((line) => line.production_stage === 'conferencia') : o.op_stage === 'conferencia');
   const blocked = active.filter((o) => (productionByOrder.get(o.id)?.blockers || []).length);
   const byProduct = new Map();
@@ -98,7 +99,7 @@ export function workspaceSummary(req = null) {
   }
   const awaitingPacking = active.filter((o) => o.production_mode === 'item' ? (productionByOrder.get(o.id)?.lines || []).some((line) => ['conferencia', 'embalagem', 'separacao'].includes(line.production_stage)) : ['conferencia', 'embalagem', 'separacao'].includes(o.op_stage));
   const compact = (o) => ({ id: o.id, customer_name: o.customer_name, item_name: o.item_name, op_stage: o.op_stage, logistics_state: o.logistics_state, expected_delivery_at: o.expected_delivery_at, deadline_at: o.deadline_at, remaining_qty: lineQty(o) });
-  return { today, overdue: overdue.map(compact), dueToday: due.map(compact), upcoming: active.filter((o) => { const d = String(o.expected_delivery_at || o.deadline_at || '').slice(0, 10); return d > today; }).slice(0, 20).map(compact), blocked: blocked.map(compact), awaitingQuality: awaitingQuality.map(compact), awaitingPacking: awaitingPacking.map(compact), awaitingPickup: awaitingPickup.map(compact), artworkToCreate, artworkPending, awaitingProduction, remainingByProduct: [...byProduct].map(([product, remaining]) => ({ product, remaining })), remainingByCategory: [...byCategory.values()].filter((item) => item.remaining > 0) };
+  return { today, overdue: overdue.map(compact), dueToday: due.map(compact), upcoming: upcoming.map(compact), blocked: blocked.map(compact), awaitingQuality: awaitingQuality.map(compact), awaitingPacking: awaitingPacking.map(compact), awaitingPickup: awaitingPickup.map(compact), artworkToCreate, artworkPending, awaitingProduction, remainingByProduct: [...byProduct].map(([product, remaining]) => ({ product, remaining })), remainingByCategory: [...byCategory.values()].filter((item) => item.remaining > 0) };
 }
 
 export function registerOperationsWorkspaceRoutes(app) {
@@ -127,6 +128,7 @@ export function registerOperationsWorkspaceRoutes(app) {
     if (req.query.artwork === 'create') { clauses.push("o.op_stage NOT IN ('cancelado','concluido') AND EXISTS (SELECT 1 FROM order_personalizations p JOIN order_lines pl ON pl.id=p.order_line_id WHERE pl.order_id=o.id AND NOT EXISTS (SELECT 1 FROM artwork_versions av WHERE av.order_line_id=p.order_line_id AND av.personalization_id=p.id))"); }
     if (req.query.production === 'waiting') { clauses.push("o.op_stage NOT IN ('cancelado','concluido') AND EXISTS (SELECT 1 FROM order_lines wl WHERE wl.order_id=o.id AND COALESCE(wl.production_stage,o.op_stage) NOT IN ('concluido','cancelado') AND (wl.ordered_qty-wl.completed_qty-wl.cancelled_qty)>0)"); }
     if (req.query.stageSet) { const stages = String(req.query.stageSet).split(',').map((s) => s.trim()).filter((s) => /^[a-z0-9_-]+$/i.test(s)); if (stages.length) { clauses.push(`o.op_stage!='cancelado' AND ((o.production_mode='item' AND EXISTS (SELECT 1 FROM order_lines sl WHERE sl.order_id=o.id AND COALESCE(sl.production_stage,o.op_stage) IN (${stages.map(() => '?').join(',')}))) OR (COALESCE(o.production_mode,'order')!='item' AND o.op_stage IN (${stages.map(() => '?').join(',')})))`); params.push(...stages, ...stages); } }
+    if (['overdue', 'today', 'upcoming'].includes(String(req.query.deadline || ''))) clauses.push("o.op_stage!='concluido'");
     if (req.query.deadline === 'overdue') { clauses.push("substr(COALESCE(o.expected_delivery_at, o.deadline_at),1,10) < ?"); params.push(localDate()); }
     if (req.query.deadline === 'today') { clauses.push("substr(COALESCE(o.expected_delivery_at, o.deadline_at),1,10) = ?"); params.push(localDate()); }
     if (req.query.deadline === 'upcoming') { clauses.push("substr(COALESCE(o.expected_delivery_at, o.deadline_at),1,10) > ?"); params.push(localDate()); }
@@ -134,6 +136,7 @@ export function registerOperationsWorkspaceRoutes(app) {
     if (req.query.payment === 'open') { clauses.push("EXISTS (SELECT 1 FROM fin_entries f WHERE f.order_id = o.id AND f.status IN ('pending','partial','overdue'))"); }
     if (req.query.from) { clauses.push("COALESCE(o.expected_delivery_at, o.deadline_at) >= ?"); params.push(String(req.query.from).slice(0, 10)); }
     if (req.query.to) { clauses.push("COALESCE(o.expected_delivery_at, o.deadline_at) <= ?"); params.push(String(req.query.to).slice(0, 10)); }
+    if (req.query.logistics === 'retirada') clauses.push("o.op_stage!='concluido'");
     const summaryCache = new Map(); const summaryFor = (o) => { if (!summaryCache.has(o.id)) summaryCache.set(o.id, productionSummary(o.id)); return summaryCache.get(o.id); };
     clauses.push("o.op_stage!='cancelado'");
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''; const allRows = db.prepare(`SELECT o.* FROM orders o ${where} ORDER BY COALESCE(o.expected_delivery_at, o.deadline_at, o.created_at) ${String(req.query.sort || '').toLowerCase() === 'desc' ? 'DESC' : 'ASC'}`).all(...params).filter((o) => orderVisible(req, o) && (String(req.query.logistics || '') !== 'retirada' || readyForPickup(o, summaryFor(o)))); const total = allRows.length; const rows = allRows.slice((page - 1) * pageSize, page * pageSize).map((o) => ({ ...o, items: listOrderLines(o.id), production: summaryFor(o), financial: orderFinancialSummary(o.id) }));
