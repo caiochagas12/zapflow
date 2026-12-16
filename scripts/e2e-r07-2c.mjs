@@ -191,10 +191,16 @@ try {
 
   await run('E11', async () => {
     await openOrderList(page);
-    const search = page.getByPlaceholder('Cliente, telefone ou número');
+    const list = page.getByRole('region', { name: 'Lista de pedidos' });
+    const search = list.getByRole('textbox', { name: 'Buscar pedidos' });
     await search.fill(contact.name);
+    const filtered = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/operations/orders' && url.searchParams.get('q') === contact.name;
+    });
     await search.press('Enter');
-    await page.getByText(contact.name, { exact: true }).first().waitFor();
+    assert.ok((await filtered).ok());
+    await list.getByText(contact.name, { exact: true }).first().waitFor();
   });
 
   await run('E12', async () => {
@@ -229,7 +235,9 @@ try {
     await mobile.close();
   });
 
-  console.log(JSON.stringify({ ok: Object.values(results).every((x) => x === 'PASS'), baseURL, results, orderId }));
+  const ok = Object.values(results).every((x) => x === 'PASS');
+  console.log(JSON.stringify({ ok, baseURL, results, orderId }));
+  if (!ok) process.exitCode = 1;
 } finally {
   await browser.close();
 }
