@@ -597,6 +597,7 @@ export function ProposalsModule({
                 <button type="button" className="btn" disabled={busy} onClick={() => changeStatus('rejected')}>Recusado</button>
               </>
             )}
+            {dt === 'proposta' && <button type="button" className="btn" onClick={() => window.open(`/api/proposals/${opened.id}/documents/quotation`, '_blank', 'noopener,noreferrer')} title="Conferir itens e valores do orçamento antes de criar o pedido"><Printer size={14} /> Orçamento PDF</button>}
             {opened.status === 'accepted' && (
               <button type="button" className="btn btn-acao" disabled={busy || Boolean(opened.order_id)} onClick={convertToOrder}>
                 {opened.order_id ? 'Pedido criado' : 'Criar pedido'}

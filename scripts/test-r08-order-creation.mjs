@@ -29,7 +29,7 @@ try {
   assert.equal(quotation.status, 200);
   assert.match(quotation.text, /Desconto: R\$ 20\.00/);
   assert.match(quotation.text, /Frete: R\$ 10\.00/);
-  assert.match(quotation.text, /Total: R\$ 290\.00/);
+  assert.match(quotation.text, /Total ao cliente: R\$ 290,00/);
   console.log('R08-02 PASS');
 
   const paid = await create({ ...base('R08-03', 290), initial_received_cents: 14500, payment_method: 'pix' });

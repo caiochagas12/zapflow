@@ -279,6 +279,7 @@ const REGISTROS = [
     return !m?.contact_id || doCliente(req, 'agenda', m);
   }],
   [['POST'], /^\/api\/proposals$/i, (req) => clienteDoCorpo(req, 'propostas', req.body?.contact_id)],
+  [['GET'], /^\/api\/proposals\/([^/]+)\/documents\/quotation$/i, (req, id) => doCliente(req, 'propostas', um('SELECT contact_id FROM proposals WHERE id = ?', id))],
   [['PATCH'], /^\/api\/commercial\/proposals\/([^/]+)\/stage$/i, (req, id) => doCliente(req, 'propostas', um('SELECT contact_id FROM proposals WHERE id = ?', id))],
   [['GET'], /^\/api\/commercial\/proposals\/([^/]+)\/history$/i, (req, id) => doCliente(req, 'propostas', um('SELECT contact_id FROM proposals WHERE id = ?', id))],
   [['POST'], /^\/api\/pos-venda$/i, (req) => clienteDoCorpo(req, 'clientes', req.body?.cliente_id)],

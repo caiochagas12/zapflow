@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, db, getSetting, uid, aoAbrirUnidade, unidadeAtualId } from './db.mjs';
 import { listOrderLines } from './order-lines.mjs';
+import { pode } from './permissoes.mjs';
 
 const ASSET_DIR = path.join(DATA_DIR, 'media', 'orders');
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -71,37 +72,156 @@ export function assertArtworkAuthorized(orderId, lineId = null) {
   if (pending.length) fail('Aprovação de arte pendente para iniciar a produção.', 409);
 }
 
-function htmlEscape(value) { return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
-function orderDocument(orderId, kind) {
-  const order = orderFor(orderId); if (!order) fail('Pedido não encontrado.', 404);
-  const lines = listOrderLines(orderId);
-  const brand = { ...DEFAULT_BRAND, ...(getSetting('brand_config', {}) || {}) };
-  const customer = htmlEscape(order.customer_name || 'Cliente');
-  const internal = kind === 'internal';
-  const title = kind === 'quotation' ? 'Orçamento comercial' : internal ? 'Ordem de serviço — Interna' : 'Ordem de serviço — Cliente';
-  const rows = lines.map((l) => `<tr><td>${htmlEscape(l.item_name)}</td><td>${Number(l.ordered_qty)}</td><td>${internal ? `R$ ${(Number(l.unit_cost_cents || 0) / 100).toFixed(2)}` : `R$ ${(Number(l.unit_price_cents || 0) / 100).toFixed(2)}`}</td><td>R$ ${(Number(l.line_total_cents || 0) / 100).toFixed(2)}</td></tr>`).join('');
-  const total = (Number(order.total_amount || 0)).toFixed(2);
-  const privateBlock = internal ? `<p>Observações internas: ${htmlEscape(order.notes || '')}</p><p>Status de arte: ${latestArtwork(orderId).map((v) => htmlEscape(v.status)).join(', ') || 'não aplicável'}</p>` : '';
-  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${htmlEscape(title)}</title><style>:root{--primary:${htmlEscape(brand.primary)};--secondary:${htmlEscape(brand.secondary)};--bg:${htmlEscape(brand.background)}}body{font-family:Arial,sans-serif;background:var(--bg);color:#172033;padding:32px}h1{color:var(--primary);border-bottom:4px solid var(--secondary)}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left}</style></head><body><h1>${htmlEscape(brand.name)} · ${htmlEscape(title)}</h1><p>Cliente: ${customer}</p><p>Pedido: ${htmlEscape(order.id)}</p><table><thead><tr><th>Item</th><th>Qtd.</th><th>Valor unitário</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table><p><strong>Total: R$ ${total}</strong></p>${privateBlock}</body></html>`;
+const WINANSI_EXTRA = { '\u20AC': '\x80', '\u201A': '\x82', '\u0192': '\x83', '\u201E': '\x84', '\u2026': '\x85', '\u2020': '\x86', '\u2021': '\x87', '\u02C6': '\x88', '\u2030': '\x89', '\u0160': '\x8A', '\u2039': '\x8B', '\u0152': '\x8C', '\u017D': '\x8E', '\u2018': '\x91', '\u2019': '\x92', '\u201C': '\x93', '\u201D': '\x94', '\u2022': '\x95', '\u2013': '\x96', '\u2014': '\x97', '\u2122': '\x99', '\u0161': '\x9A', '\u203A': '\x9B', '\u0153': '\x9C', '\u017E': '\x9E', '\u0178': '\x9F' };
+function pdfEscape(value) {
+  return String(value ?? '').replace(/[^\x20-\x7e\xA0-\xFF]/g, (c) => WINANSI_EXTRA[c] || c.normalize('NFD').replace(/[\u0300-\u036f]/g, '') || '?')
+    .replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
 }
-
-const WINANSI = { á: '\xE1', à: '\xE0', â: '\xE2', ã: '\xE3', ä: '\xE4', é: '\xE9', ê: '\xEA', ë: '\xEB', í: '\xED', î: '\xEE', ï: '\xEF', ó: '\xF3', ô: '\xF4', õ: '\xF5', ö: '\xF6', ú: '\xFA', û: '\xFB', ü: '\xFC', ç: '\xE7', Á: '\xC1', À: '\xC0', Â: '\xC2', Ã: '\xC3', É: '\xC9', Ê: '\xCA', Í: '\xCD', Ó: '\xD3', Ô: '\xD4', Õ: '\xD5', Ú: '\xDA', Ç: '\xC7', '—': '\x97', '’': '\x92' };
-function pdfEscape(value) { return String(value).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)').replace(/[^\x20-\x7e\xA0-\xFF]/g, (c) => WINANSI[c] || '?'); }
-function orderPdf(orderId, kind) {
-  const order = orderFor(orderId); if (!order) fail('Pedido não encontrado.', 404);
-  const lines = listOrderLines(orderId); const internal = kind === 'internal'; const brand = { ...DEFAULT_BRAND, ...(getSetting('brand_config', {}) || {}) };
-  const title = kind === 'quotation' ? 'Orçamento comercial' : internal ? 'Ordem de serviço - Interna' : 'Ordem de serviço - Cliente';
-  const adjustmentLines = Number(order.discount_cents || 0) || Number(order.freight_cents || 0) ? [`Subtotal: R$ ${(Number(order.subtotal_cents || 0) / 100).toFixed(2)}`, `Desconto: R$ ${(Number(order.discount_cents || 0) / 100).toFixed(2)}`, `Frete: R$ ${(Number(order.freight_cents || 0) / 100).toFixed(2)}`] : [];
-  const text = [`${brand.name || 'ZapFlow'} - ZapFlow`, title, `Cliente: ${order.customer_name || 'Cliente'}`, `Pedido: ${order.id}`, '', ...lines.map((l) => `${l.item_name} | qtd ${l.ordered_qty} | R$ ${((internal ? Number(l.unit_cost_cents || 0) : Number(l.unit_price_cents || 0)) / 100).toFixed(2)} | total R$ ${(Number(l.line_total_cents || 0) / 100).toFixed(2)}`), '', ...adjustmentLines, `Total: R$ ${Number(order.total_amount || 0).toFixed(2)}`];
-  if (internal) text.push(`Observacoes internas: ${order.notes || ''}`);
-  const commands = ['BT', '/F1 11 Tf', '50 790 Td', ...text.flatMap((line, i) => [`(${pdfEscape(line)}) Tj`, i < text.length - 1 ? '0 -18 Td' : '']), 'ET'].join('\n');
-  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', `<< /Length ${Buffer.byteLength(commands, 'latin1')} >>\nstream\n${commands}\nendstream`];
-  objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
-  let pdf = '%PDF-1.4\n'; const offsets = [0]; objects.forEach((obj, i) => { offsets.push(Buffer.byteLength(pdf, 'latin1')); pdf += `${i + 1} 0 obj\n${obj}\nendobj\n`; }); const xref = Buffer.byteLength(pdf, 'latin1');
-  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.slice(1).map((o) => `${String(o).padStart(10, '0')} 00000 n `).join('\n')}\ntrailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+function pdfColor(value, fallback) {
+  const match = /^#?([0-9a-f]{6})$/i.exec(String(value || ''));
+  const hex = match?.[1] || fallback;
+  return [0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
+}
+function money(cents) { return `R$ ${(Number(cents || 0) / 100).toFixed(2)}`; }
+function wrappedLines(value, limit = 88) {
+  const text = String(value ?? '').replace(/[\r\t]/g, ' ').replace(/\n+/g, ' ').trim();
+  if (!text) return [''];
+  const words = text.split(/\s+/); const lines = []; let line = '';
+  for (const word of words) {
+    if (word.length > limit) {
+      if (line) { lines.push(line); line = ''; }
+      for (let i = 0; i < word.length; i += limit) lines.push(word.slice(i, i + limit));
+      continue;
+    }
+    if (line && `${line} ${word}`.length > limit) { lines.push(line); line = word; }
+    else line = line ? `${line} ${word}` : word;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+function flattenSpecs(value, prefix = '') {
+  if (value === null || value === undefined || value === '') return [];
+  if (Array.isArray(value)) return value.flatMap((item, index) => flattenSpecs(item, prefix ? `${prefix} ${index + 1}` : `Item ${index + 1}`));
+  if (typeof value === 'object') return Object.entries(value).flatMap(([key, item]) => flattenSpecs(item, prefix ? `${prefix} · ${key}` : key));
+  return [`${prefix ? `${prefix}: ` : ''}${String(value)}`];
+}
+function currentPersonalizations(orderId) {
+  return db.prepare('SELECT p.*, l.item_name FROM order_personalizations p JOIN order_lines l ON l.id=p.order_line_id WHERE l.order_id=? ORDER BY l.created_at, p.unit_index').all(orderId).map((row) => {
+    let specs = {}; try { specs = JSON.parse(row.specs_json || '{}'); } catch {}
+    return { ...row, specs };
+  });
+}
+function buildNativePdf({ title, customer = 'Cliente', reference, brand, paragraphs, footerNote = '' }) {
+  const [pr, pg, pb] = pdfColor(brand.primary, '122F90');
+  const [sr, sg, sb] = pdfColor(brand.secondary, 'FD6748');
+  const [br, bg, bb] = pdfColor(brand.background, 'FDF8EB');
+  const pages = []; let commands = []; let y = 0;
+  const beginPage = () => {
+    commands = [`q ${br.toFixed(3)} ${bg.toFixed(3)} ${bb.toFixed(3)} rg 0 0 595 842 re f Q`, `BT /F1 16 Tf ${pr.toFixed(3)} ${pg.toFixed(3)} ${pb.toFixed(3)} rg 48 794 Td (${pdfEscape(brand.name || "D'ARTES")}) Tj ET`, `BT /F1 10 Tf ${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)} rg 48 775 Td (${pdfEscape(title)}) Tj ET`, `BT /F1 9 Tf 0.12 0.16 0.22 rg 48 756 Td (${pdfEscape(`Cliente: ${customer}`)}) Tj ET`, `BT /F1 9 Tf 0.12 0.16 0.22 rg 48 741 Td (${pdfEscape(reference)}) Tj ET`, `q ${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)} RG 2 w 48 726 m 547 726 l S Q`];
+    y = 704;
+  };
+  const finishPage = () => { pages.push(commands); };
+  beginPage();
+  for (const paragraph of paragraphs) {
+    const { text, size = 10, leading = 15, gap = 5 } = typeof paragraph === 'string' ? { text: paragraph } : paragraph;
+    for (const line of wrappedLines(text)) {
+      if (y < 62) { finishPage(); beginPage(); }
+      commands.push(`BT /F1 ${size} Tf 0.12 0.16 0.22 rg 48 ${y} Td (${pdfEscape(line)}) Tj ET`);
+      y -= leading;
+    }
+    y -= gap;
+  }
+  if (footerNote) {
+    for (const line of wrappedLines(footerNote, 95)) {
+      if (y < 62) { finishPage(); beginPage(); }
+      commands.push(`BT /F1 8 Tf 0.35 0.38 0.42 rg 48 ${y} Td (${pdfEscape(line)}) Tj ET`); y -= 11;
+    }
+  }
+  finishPage();
+  const pageCount = pages.length; const pageRefs = pages.map((_p, i) => 3 + i); const contentStart = 3 + pageCount; const fontRef = contentStart + pageCount;
+  pages.forEach((page, index) => page.push(`BT /F1 8 Tf 0.35 0.38 0.42 rg 48 30 Td (${pdfEscape(`${brand.name || "D'ARTES"} · Página ${index + 1} de ${pageCount}`)}) Tj ET`));
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${pageRefs.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageCount} >>`];
+  for (let i = 0; i < pageCount; i += 1) objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${fontRef} 0 R >> >> /Contents ${contentStart + i} 0 R >>`);
+  for (const page of pages) {
+    const stream = page.join('\n');
+    objects.push(`<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream`);
+  }
+  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  let pdf = '%PDF-1.4\n'; const offsets = [0];
+  objects.forEach((object, index) => { offsets.push(Buffer.byteLength(pdf, 'latin1')); pdf += `${index + 1} 0 obj\n${object}\nendobj\n`; });
+  const xref = Buffer.byteLength(pdf, 'latin1');
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.slice(1).map((offset) => `${String(offset).padStart(10, '0')} 00000 n `).join('\n')}\ntrailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(pdf, 'latin1');
 }
-
+function proposalPdf(proposalId, { includeValues = true } = {}) {
+  const proposal = db.prepare('SELECT p.*, c.name AS customer_name FROM proposals p JOIN contacts c ON c.id=p.contact_id WHERE p.id=?').get(proposalId);
+  if (!proposal) fail('Orçamento não encontrado.', 404);
+  const brand = { ...DEFAULT_BRAND, ...(getSetting('brand_config', {}) || {}) };
+  const content = String(proposal.content_md || '').replace(/^#{1,6}\s+/gm, '').replace(/\*\*(.*?)\*\*/g, '$1').replace(/\*(.*?)\*/g, '$1').replace(/`([^`]+)`/g, '$1');
+  const items = db.prepare('SELECT * FROM proposta_itens WHERE proposal_id=? ORDER BY ordem, rowid').all(proposalId);
+  const paragraphs = [{ text: proposal.title, size: 13, leading: 18, gap: 9 }, `Código: ${proposal.id}`, `Data: ${new Date(proposal.created_at).toLocaleDateString('pt-BR')}`];
+  for (const [index, item] of items.entries()) {
+    paragraphs.push({ text: `${index + 1}. ${item.nome}`, size: 10, leading: 15, gap: 2 });
+    if (item.descricao) paragraphs.push({ text: `Descrição: ${item.descricao}`, size: 9, leading: 13, gap: 2 });
+    paragraphs.push(`Quantidade: ${Number(item.quantidade || 0)} ${item.unidade || 'un'}`);
+    if (includeValues) paragraphs.push(`Valor unitário: ${money(item.preco_unit_cents)} · Desconto: ${money(item.desconto_cents)} · Total: ${money(item.total_cents)}`);
+    paragraphs.push('');
+  }
+  if (!items.length && proposal.product_id) {
+    const product = db.prepare('SELECT name FROM products WHERE id=?').get(proposal.product_id);
+    if (product) paragraphs.push({ text: `Produto: ${product.name}`, size: 10, leading: 15 });
+  }
+  if (includeValues) paragraphs.push(`Valor do orçamento: ${Number(proposal.amount || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`);
+  paragraphs.push('', ...content.split(/\n\s*\n/).flatMap((paragraph) => [{ text: paragraph.replace(/\n/g, ' '), leading: 15, gap: 7 }]));
+  return buildNativePdf({ title: 'Orçamento comercial', customer: proposal.customer_name || 'Cliente', reference: `Proposta: ${proposal.id}`, brand, paragraphs });
+}
+function orderPdf(orderId, kind, { includeValues = true, includeCosts = true } = {}) {
+  const order = orderFor(orderId); if (!order) fail('Pedido não encontrado.', 404);
+  const lines = listOrderLines(orderId); const internal = kind === 'internal'; const brand = { ...DEFAULT_BRAND, ...(getSetting('brand_config', {}) || {}) };
+  const title = kind === 'quotation' ? 'Orçamento comercial' : internal ? 'Ordem de serviço interna' : 'Ordem de serviço do cliente';
+  const paragraphs = []; const personalizations = internal ? currentPersonalizations(orderId) : [];
+  for (const [index, line] of lines.entries()) {
+    paragraphs.push({ text: `${index + 1}. ${line.item_name || 'Item'}`, size: 11, leading: 16, gap: 3 });
+    paragraphs.push(`Quantidade: ${Number(line.ordered_qty || 0)} ${line.unit || 'un'}`);
+    if (internal) {
+      if (includeCosts) {
+        const unitCost = line.unit_cost_cents === null ? null : Number(line.unit_cost_cents);
+        paragraphs.push(unitCost === null ? 'Custo unitário: não informado' : `Custo unitário: ${money(unitCost)} · Custo total: ${money(unitCost * Number(line.ordered_qty || 0))}`);
+      }
+      let composition = []; try { composition = flattenSpecs(JSON.parse(line.composition_json || '[]')); } catch {}
+      for (const spec of composition) paragraphs.push({ text: `Especificação técnica · ${spec}`, leading: 13, gap: 1 });
+      for (const personalization of personalizations.filter((p) => p.order_line_id === line.id)) {
+        paragraphs.push({ text: `Personalização da unidade ${personalization.unit_index}:`, size: 9, leading: 13, gap: 1 });
+        for (const spec of flattenSpecs(personalization.specs)) paragraphs.push({ text: `  ${spec}`, leading: 13, gap: 1 });
+      }
+    } else if (includeValues) {
+      paragraphs.push(`Valor unitário: ${money(line.unit_price_cents)} · Total do item: ${money(line.line_total_cents)}`);
+    }
+    paragraphs.push('');
+  }
+  if (internal) {
+    if (includeCosts) {
+      const costLines = lines.filter((line) => line.unit_cost_cents !== null);
+      const totalCost = costLines.reduce((sum, line) => sum + Number(line.unit_cost_cents) * Number(line.ordered_qty || 0), 0);
+      paragraphs.push(`Custo total conhecido: ${money(totalCost)}`);
+      const missing = lines.length - costLines.length;
+      if (missing) paragraphs.push(`Itens sem custo registrado: ${missing}`);
+    }
+    if (order.notes) paragraphs.push({ text: `Notas internas: ${order.notes}`, size: 9, leading: 13, gap: 4 });
+    const states = latestArtwork(orderId).reduce((latest, version) => {
+      const key = `${version.order_line_id}:${version.personalization_id || ''}`;
+      if (!latest.has(key) || Number(version.version_no) > Number(latest.get(key).version_no)) latest.set(key, version);
+      return latest;
+    }, new Map());
+    if (states.size) paragraphs.push(`Status da arte atual: ${[...states.values()].map((version) => `${version.item_name || version.order_line_id}: ${version.status}`).join(' · ')}`);
+  } else if (includeValues) {
+    if (Number(order.discount_cents || 0) || Number(order.freight_cents || 0)) paragraphs.push(`Subtotal: ${money(order.subtotal_cents)}`, `Desconto: ${money(order.discount_cents)}`, `Frete: ${money(order.freight_cents)}`);
+    paragraphs.push({ text: `Total ao cliente: ${Number(order.total_amount || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`, size: 12, leading: 18, gap: 10 });
+  }
+  const deliveryInfo = [order.expected_delivery_at ? `Previsão de entrega: ${String(order.expected_delivery_at).slice(0, 10)}` : '', order.delivery_address ? `Endereço de entrega: ${order.delivery_address}` : '', order.delivery_instructions ? `Instruções de entrega: ${order.delivery_instructions}` : ''].filter(Boolean);
+  if (!internal && deliveryInfo.length) paragraphs.push(...deliveryInfo);
+  return buildNativePdf({ title, customer: order.customer_name || 'Cliente', reference: `Pedido: ${order.id}`, brand, paragraphs });
+}
 export function registerOrderAssetRoutes(app) {
   app.post('/api/orders/:id/attachments', (req, res) => {
     try {
@@ -134,5 +254,19 @@ export function registerOrderAssetRoutes(app) {
   app.get('/api/orders/:id/artwork', (req, res) => { if (!orderFor(req.params.id)) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); res.json({ ok: true, artwork: latestArtwork(req.params.id) }); });
   app.post('/api/orders/:id/lines/:lineId/artwork-versions', (req, res) => { try { const line = lineFor(req.params.id, req.params.lineId); if (!line) fail('Linha do pedido não encontrada.', 404); const personalizationId = req.body?.personalizationId ? String(req.body.personalizationId) : null; if (personalizationId && !db.prepare('SELECT id FROM order_personalizations WHERE id = ? AND order_line_id = ?').get(personalizationId, line.id)) fail('Personalização inválida.', 404); const latest = db.prepare('SELECT MAX(version_no) AS n FROM artwork_versions WHERE order_line_id = ? AND personalization_id IS ?').get(line.id, personalizationId)?.n || 0; const id = uid('art'); const now = new Date().toISOString(); db.prepare('INSERT INTO artwork_versions (id, order_line_id, personalization_id, version_no, attachment_id, status, created_by, created_at, observations) VALUES (?, ?, ?, ?, ?, \'pending\', ?, ?, ?)').run(id, line.id, personalizationId, Number(latest) + 1, req.body?.attachmentId || null, actor(req), now, String(req.body?.observations || '')); res.status(201).json({ ok: true, artwork: db.prepare('SELECT * FROM artwork_versions WHERE id = ?').get(id) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.post('/api/orders/:id/artwork/:versionId/review', (req, res) => { try { const v = db.prepare('SELECT av.* FROM artwork_versions av JOIN order_lines l ON l.id = av.order_line_id WHERE av.id = ? AND l.order_id = ?').get(req.params.versionId, req.params.id); if (!v) fail('Versão de arte não encontrada.', 404); const action = String(req.body?.action || ''); const status = { approved: 'approved', rejected: 'rejected', revision_requested: 'revision_requested' }[action]; if (!status) fail('Ação de aprovação inválida.'); const now = new Date().toISOString(); db.exec('BEGIN'); try { db.prepare('UPDATE artwork_versions SET status = ? WHERE id = ?').run(status, v.id); db.prepare('INSERT INTO artwork_events (id, artwork_version_id, action, actor, observations, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(uid('artev'), v.id, action, actor(req), String(req.body?.observations || ''), now); db.exec('COMMIT'); } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; } res.json({ ok: true, artwork: db.prepare('SELECT * FROM artwork_versions WHERE id = ?').get(v.id) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
-  for (const [suffix, kind] of [['quotation', 'quotation'], ['service-order', 'customer'], ['internal-service-order', 'internal']]) app.get(`/api/orders/:id/documents/${suffix}`, (req, res) => { try { const pdf = orderPdf(req.params.id, kind); res.type('application/pdf').set('Content-Disposition', `attachment; filename="${suffix}-${req.params.id}.pdf"`).send(pdf); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
+  app.get('/api/proposals/:id/documents/quotation', (req, res) => {
+    try {
+      const pdf = proposalPdf(req.params.id, { includeValues: req.authType !== 'session' || req.permissoes?.verValores !== false });
+      res.type('application/pdf').set('Content-Disposition', `attachment; filename="quotation-${req.params.id}.pdf"`).send(pdf);
+    } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); }
+  });
+  for (const [suffix, kind] of [['quotation', 'quotation'], ['service-order', 'customer'], ['internal-service-order', 'internal']]) {
+    app.get(`/api/orders/:id/documents/${suffix}`, (req, res) => {
+      try {
+        const canSeeCosts = req.authType !== 'session' || (pode(req.permissoes, 'financeiro', 'ver') && req.permissoes?.verValores !== false);
+        const pdf = orderPdf(req.params.id, kind, { includeValues: req.authType !== 'session' || req.permissoes?.verValores !== false, includeCosts: canSeeCosts });
+        res.type('application/pdf').set('Content-Disposition', `attachment; filename="${suffix}-${req.params.id}.pdf"`).send(pdf);
+      } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); }
+    });
+  }
 }
