@@ -1,7 +1,9 @@
 // Sobe o servidor de verdade numa porta livre, com banco em memória, e devolve
 // um `api()` já autenticado como admin. Para testar rotas HTTP.
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
 import net from 'node:net';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,10 +23,19 @@ function freePort() {
 export async function startTestServer({ guardarTerminal = false, env = {}, perfilDaEmpresa } = {}) {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
+  const tempRoot = path.resolve(tmpdir());
+  const explicitDataDir = env.ZAPFLOW_DATA_DIR || process.env.ZAPFLOW_DATA_DIR;
+  const temporaryDataDir = explicitDataDir ? null : mkdtempSync(path.join(tempRoot, 'zapflow-http-test-'));
+  const cleanup = () => {
+    if (temporaryDataDir && path.dirname(path.resolve(temporaryDataDir)) === tempRoot) {
+      rmSync(temporaryDataDir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  };
   const child = spawn(process.execPath, [path.join(ROOT, 'server', 'index.mjs')], {
-    env: { ...process.env, NODE_ENV: 'test', ZAPFLOW_TEST_MEMORY: '1', PORT: String(port), HOST: '127.0.0.1', ...env },
+    env: { ...process.env, NODE_ENV: 'test', ZAPFLOW_TEST_MEMORY: '1', PORT: String(port), HOST: '127.0.0.1', ...env, ZAPFLOW_DATA_DIR: explicitDataDir || temporaryDataDir },
     stdio: ['ignore', 'ignore', guardarTerminal ? 'pipe' : 'inherit'],
   });
+  child.once('close', cleanup);
   const stop = () => child.kill();
   // Com guardarTerminal, o que o servidor escreve no stderr fica em `terminal()` (e continua aparecendo).
   let saida = '';
