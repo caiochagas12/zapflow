@@ -111,6 +111,7 @@ export function ProposalsModule({
   const [statusFilter, setStatusFilter] = useState('all');
   const [commercialView, setCommercialView] = useState<'lista' | 'kanban'>('lista');
   const [search, setSearch] = useState('');
+  useEffect(() => { const q = sessionStorage.getItem('zf-proposal-search-query'); if (q) { setSearch(q); sessionStorage.removeItem('zf-proposal-search-query'); } }, []);
   const [openedId, setOpenedId] = useState<string | null>(null);
   const [aceiteAberto, setAceiteAberto] = useState(false);
   const [previewMode, setPreviewMode] = useState<'a4' | 'document' | 'whatsapp'>('a4');

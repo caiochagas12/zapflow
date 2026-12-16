@@ -11125,6 +11125,14 @@ html[data-theme='dark'] .zf-composer {
 .kb-item-production-row > div { display:grid; gap:2px; }
 .kb-item-production-row small { color:var(--tinta-2); }
 .kb-item-production-row select { max-width:180px; }
+.mz-busca-global form { display:flex; gap:8px; align-items:center; }
+.mz-busca-global form label { display:flex; align-items:center; gap:8px; flex:1; min-width:0; }
+.mz-busca-global form input { width:100%; min-width:0; border:0; background:transparent; color:inherit; }
+.mz-busca-resultados { display:grid; gap:4px; margin-top:10px; }
+.mz-busca-resultados button { display:grid; gap:2px; text-align:left; padding:8px 10px; border:0; border-radius:8px; background:transparent; color:inherit; cursor:pointer; }
+.mz-busca-resultados button:hover { background:var(--superficie-2, rgba(127,127,127,.12)); }
+.mz-busca-resultados small { color:var(--tinta-2); }
+.mz-categorias-restantes { margin-top:8px; }
 
 .proposal-table {
   display: flex;

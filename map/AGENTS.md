@@ -17,3 +17,5 @@ base. `candidate` é integração explicitamente ausente na revisão-base; códi
 implementado e conectado deve ser classificado como `verified`.
 
 R09 adiciona controle de etapa por item, persistido em `order_lines`, com histórico e versão agregada. Processo e efeitos documentam essa alteração local; pedidos sem controle individual mantêm o fluxo por pedido.
+
+R10 amplia a bancada operacional e a busca global no checkout local. Indicadores e listas respeitam alcance por módulo; mantenha `remainingByProduct` compatível e use `remainingByCategory` para categorias, com `Avulsos` quando não há produto catalogado.

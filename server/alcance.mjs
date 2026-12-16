@@ -77,6 +77,10 @@ function clienteNoModulo(req, modulo, c) {
   return false;
 }
 
+export function clienteNoAlcanceDoModulo(req, modulo, contato) {
+  return clienteNoModulo(req, modulo, contato);
+}
+
 /**
  * O cliente aparece na lista e na ficha? Quem manda é o alcance de Clientes (e o de Conversas,
  * para a conversa de quem ela atende). Os outros módulos filtram só os próprios registros:

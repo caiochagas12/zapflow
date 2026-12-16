@@ -169,8 +169,14 @@ export function KanbanModule({
   const loadOrderList = async () => {
     const qs = new URLSearchParams({ page: '1', pageSize: '50', q: orderListQuery });
     if (orderListFilter === 'overdue' || orderListFilter === 'today') qs.set('deadline', orderListFilter);
+    if (orderListFilter === 'upcoming') qs.set('deadline', 'upcoming');
     if (orderListFilter === 'blocked') qs.set('blocked', 'true');
     if (orderListFilter.startsWith('logistics:')) qs.set('logistics', orderListFilter.slice(10));
+    if (orderListFilter.startsWith('artwork:')) qs.set(orderListFilter.slice(8).split(':')[0], orderListFilter.slice(8).split(':').slice(1).join(':'));
+    if (orderListFilter.startsWith('approval:')) qs.set('approval', orderListFilter.slice(9));
+    if (orderListFilter.startsWith('production:')) qs.set('production', orderListFilter.slice(11));
+    if (orderListFilter.startsWith('stageSet:')) qs.set('stageSet', orderListFilter.slice(9));
+    if (orderListFilter.startsWith('product:')) qs.set('product', orderListFilter.slice(8));
     const out = await fetch(`/api/operations/orders?${qs}`).then((r) => r.json());
     setOrderList(out.orders || []); setOrderListTotal(Number(out.total || 0));
   };

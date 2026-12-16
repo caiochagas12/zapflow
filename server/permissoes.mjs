@@ -515,6 +515,7 @@ const REGRAS = [
   [/^\/api\/orders\/[^/]+\/(attachments|personalizations|lines|artwork|documents)(\/|$)/, 'funil'],
   [/^\/api\/orders\/[^/]+\/logistics$/, 'funil'],
   [/^\/api\/operations\/(workspace|orders)(\/|$)/, 'funil'],
+  [/^\/api\/operations\/search$/, 'base'],
   [/^\/api\/orders\/[^/]+\/duplicate$/, 'funil'],
   [/^\/api\/(kanban|orders|funis|production)(\/|$)/, 'funil'],
   [/^\/api\/(proposals|doc-templates|documents)(\/|$)/, 'propostas'],

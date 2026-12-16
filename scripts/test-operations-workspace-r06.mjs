@@ -12,7 +12,7 @@ try {
   const ws = await t.api('/api/operations/workspace'); assert.equal(ws.status, 200); assert.ok(ws.json.remainingByProduct.some((x) => x.product === 'Produto R06'));
   const log = await t.api(`/api/orders/${id}/logistics`, { method: 'PATCH', body: { state: 'retirada', expectedDeliveryAt: '2099-01-02', recipient: 'Cliente R06' } }); assert.equal(log.status, 200, JSON.stringify(log)); assert.equal(log.json.order.logistics_state, 'retirada');
   const calendar = await t.api('/api/operations/orders?from=2099-01-01&to=2099-01-31'); assert.equal(calendar.status, 200); assert.ok(calendar.json.orders.some((x) => x.id === id), 'calendar range includes scheduled order');
-  const pickup = await t.api('/api/operations/orders?logistics=retirada'); assert.equal(pickup.status, 200); assert.ok(pickup.json.orders.some((x) => x.id === id), 'pickup indicator filter includes order');
+  const pickup = await t.api('/api/operations/orders?logistics=retirada'); assert.equal(pickup.status, 200); assert.ok(!pickup.json.orders.some((x) => x.id === id), 'pickup filter excludes order without completed production and quality check');
   const dup = await t.api(`/api/orders/${id}/duplicate`, { method: 'POST', body: {} }); assert.equal(dup.status, 201, JSON.stringify(dup)); assert.notEqual(dup.json.order.id, id);
   await t.api(`/api/production/orders/${id}/progress`, { method: 'POST', body: { lineId: created.json.order.items[0].id, completedQty: 3, cancelledQty: 0 } });
   const delivered = await t.api(`/api/orders/${id}/logistics`, { method: 'PATCH', body: { state: 'entregue', actualDeliveryAt: '2099-01-03', recipient: 'Cliente R06' } }); assert.equal(delivered.status, 200, JSON.stringify(delivered));

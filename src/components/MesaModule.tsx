@@ -21,6 +21,7 @@ import {
   Pin,
   ReceiptText,
   RefreshCw,
+  Search,
   Timer,
   TrendingUp,
   Users,
@@ -126,8 +127,10 @@ type Foco = { id: string; icone: React.ReactNode; titulo: string; sub: string; t
 
 export function MesaModule({ ir, onToast }: { ir: IrDaMesa; onToast?: (m: string) => void }) {
   const [m, setM] = useState<Mesa | null>(null);
-  const [workspace, setWorkspace] = useState<{ overdue: any[]; dueToday: any[]; blocked: any[]; awaitingPickup: any[]; remainingByProduct: any[] } | null>(null);
+  const [workspace, setWorkspace] = useState<{ overdue: any[]; dueToday: any[]; upcoming: any[]; blocked: any[]; awaitingQuality: any[]; awaitingPacking: any[]; awaitingPickup: any[]; artworkToCreate: any[]; artworkPending: any[]; awaitingProduction: any[]; remainingByProduct: any[]; remainingByCategory: any[] } | null>(null);
   const [erro, setErro] = useState('');
+  const [globalQuery, setGlobalQuery] = useState('');
+  const [globalResults, setGlobalResults] = useState<{ orders: any[]; proposals: any[]; customers: any[] } | null>(null);
   useSegurarBoasVindas(!m && !erro);
   const [carregando, setCarregando] = useState(false);
   const carregar = useCallback(async () => {
@@ -167,12 +170,19 @@ export function MesaModule({ ir, onToast }: { ir: IrDaMesa; onToast?: (m: string
       void carregar();
     } catch {}
   };
-  const abrirPedidos = (filtro = '') => {
+  const abrirPedidos = (filtro = '', query = '') => {
     if (typeof window !== 'undefined') {
       sessionStorage.setItem('zf-order-list-filter', filtro);
-      sessionStorage.removeItem('zf-order-list-query');
+      if (query) sessionStorage.setItem('zf-order-list-query', query);
+      else sessionStorage.removeItem('zf-order-list-query');
     }
     ir.aba('kanban');
+  };
+  const buscarGlobal = async () => {
+    const q = globalQuery.trim();
+    if (q.length < 2) { setGlobalResults(null); return; }
+    try { const result = await fetch(`/api/operations/search?q=${encodeURIComponent(q)}`).then((r) => r.json()); if (result.ok) setGlobalResults(result); }
+    catch { setGlobalResults({ orders: [], proposals: [], customers: [] }); }
   };
   const agoraH = new Date().getHours();
 
@@ -705,7 +715,19 @@ export function MesaModule({ ir, onToast }: { ir: IrDaMesa; onToast?: (m: string
         </div>
       </section>
       {erro && <p className="proposal-error" role="alert">{erro}</p>}
-      {workspace && <section className="ci-cartao mz-operacao-resumo"><Cabeca icone={<ClipboardList size={15} />} titulo="Minha bancada" ir={() => abrirPedidos()} rotuloIr="Abrir pedidos" /><div className="ci-legenda"><button type="button" onClick={() => abrirPedidos('overdue')}>Atrasados <b>{workspace.overdue.length}</b></button><button type="button" onClick={() => abrirPedidos('today')}>Para hoje <b>{workspace.dueToday.length}</b></button><button type="button" onClick={() => abrirPedidos('blocked')}>Bloqueados <b>{workspace.blocked.length}</b></button><button type="button" onClick={() => abrirPedidos('logistics:retirada')}>Aguardando retirada <b>{workspace.awaitingPickup.length}</b></button></div></section>}
+      {workspace && <section className="ci-cartao mz-operacao-resumo"><Cabeca icone={<ClipboardList size={15} />} titulo="Minha bancada" ir={() => abrirPedidos()} rotuloIr="Abrir pedidos" /><div className="ci-legenda"><button type="button" onClick={() => abrirPedidos('overdue')}>Atrasados <b>{workspace.overdue.length}</b></button><button type="button" onClick={() => abrirPedidos('today')}>Entregas de hoje <b>{workspace.dueToday.length}</b></button><button type="button" onClick={() => abrirPedidos('upcoming')}>Próximos <b>{workspace.upcoming.length}</b></button><button type="button" onClick={() => abrirPedidos('artwork:create')}>Arte a criar <b>{workspace.artworkToCreate.length}</b></button><button type="button" onClick={() => abrirPedidos('approval:pending')}>Aprovação pendente <b>{workspace.artworkPending.length}</b></button><button type="button" onClick={() => abrirPedidos('production:waiting')}>Aguardando produção <b>{workspace.awaitingProduction.length}</b></button><button type="button" onClick={() => abrirPedidos('stageSet:conferencia,embalagem,separacao')}>Conferência e embalagem <b>{workspace.awaitingPacking.length}</b></button><button type="button" onClick={() => abrirPedidos('logistics:retirada')}>Aguardando retirada <b>{workspace.awaitingPickup.length}</b></button><button type="button" onClick={() => abrirPedidos('blocked')}>Bloqueados <b>{workspace.blocked.length}</b></button></div><div className="ci-legenda mz-categorias-restantes">{workspace.remainingByCategory.map((item) => <button key={`${item.category}:${item.unit}`} type="button" onClick={() => abrirPedidos(`product:${item.category}`)}>{item.category} <b>{item.remaining} {item.unit} restantes</b></button>)}</div></section>}
+      <section className="ci-cartao mz-busca-global" aria-label="Busca global">
+        <form onSubmit={(event) => { event.preventDefault(); void buscarGlobal(); }}>
+          <label><Search size={15} /><input value={globalQuery} onChange={(event) => setGlobalQuery(event.target.value)} placeholder="Buscar pedido, orçamento ou cliente" aria-label="Buscar pedido, orçamento ou cliente" /></label>
+          <button className="btn" type="submit">Buscar</button>
+        </form>
+        {globalResults && <div className="mz-busca-resultados">
+          {globalResults.orders.map((item) => <button type="button" key={`o:${item.id}`} onClick={() => abrirPedidos('', item.id)}><strong>Pedido · {item.title}</strong><small>{item.id} · {item.subtitle} · {item.status}</small></button>)}
+          {globalResults.proposals.map((item) => <button type="button" key={`p:${item.id}`} onClick={() => { sessionStorage.setItem('zf-proposal-search-query', item.title); ir.aba('proposals'); }}><strong>Orçamento · {item.title}</strong><small>{item.customer_name} · {item.amount == null ? 'Valor restrito' : Number(item.amount).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} · {item.status}</small></button>)}
+          {globalResults.customers.map((item) => <button type="button" key={`c:${item.id}`} onClick={() => ir.cliente(item.id)}><strong>Cliente · {item.name}</strong><small>{item.phone || item.email || ''}</small></button>)}
+          {!globalResults.orders.length && !globalResults.proposals.length && !globalResults.customers.length && <p className="muted">Nenhum resultado.</p>}
+        </div>}
+      </section>
 
       {(cartoes.length > 0 || listas.length > 0) && (
         <div className={`mz-grade ${lado.length ? '' : 'sem-lado'}`}>
