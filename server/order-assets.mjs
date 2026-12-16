@@ -231,12 +231,16 @@ function orderPdf(orderId, kind, { includeValues = true, includeCosts = true } =
     paragraphs.push('');
   }
   if (internal) {
+    const operational = [order.deadline_at ? `Prazo combinado: ${String(order.deadline_at).slice(0, 10)}` : '', order.expected_delivery_at ? `Previsão de entrega: ${String(order.expected_delivery_at).slice(0, 10)}` : '', order.event_date ? `Data do evento: ${String(order.event_date).slice(0, 10)}` : '', order.delivery_address ? `Entrega em: ${order.delivery_address}` : '', order.delivery_instructions ? `Instruções de entrega: ${order.delivery_instructions}` : ''].filter(Boolean);
+    if (operational.length) paragraphs.unshift(...operational);
     if (includeCosts) {
       const costLines = lines.filter((line) => line.unit_cost_cents !== null);
-      const totalCost = costLines.reduce((sum, line) => sum + Number(line.unit_cost_cents) * Number(line.ordered_qty || 0), 0);
+      const directCosts = db.prepare('SELECT amount_cents, status FROM order_direct_costs WHERE order_id=?').all(orderId);
+      const totalCost = costLines.reduce((sum, line) => sum + Number(line.unit_cost_cents) * Number(line.ordered_qty || 0), 0) + directCosts.filter((cost) => cost.status === 'confirmed').reduce((sum, cost) => sum + Number(cost.amount_cents || 0), 0);
       paragraphs.push(`Custo total conhecido: ${money(totalCost)}`);
       const missing = lines.length - costLines.length;
-      if (missing) paragraphs.push(`Itens sem custo registrado: ${missing}`);
+      const pendingDirect = directCosts.filter((cost) => cost.status !== 'confirmed').length;
+      if (missing || pendingDirect) paragraphs.push(`Custos pendentes: ${missing} item(ns) sem custo e ${pendingDirect} custo(s) direto(s) pendente(s)`);
     }
     if (order.notes) paragraphs.push({ text: `Notas internas: ${order.notes}`, size: 9, leading: 13, gap: 4 });
     const states = latestArtwork(orderId).reduce((latest, version) => {

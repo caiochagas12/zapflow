@@ -28,7 +28,7 @@ try {
   assert.doesNotMatch(proposalPdf, /Custo unit.rio|Notas internas/);
 
   const order = (await ok('/api/orders', { method: 'POST', body: {
-    customer_name: 'Cliente PDF R11', notes: 'NOTA_INTERNA_R11',
+    customer_name: 'Cliente PDF R11', notes: 'NOTA_INTERNA_R11', deadline_at: '2027-01-10', expected_delivery_at: '2027-01-12', event_date: '2027-01-15', delivery_address: 'ENDERECO_INTERNO_R11', delivery_instructions: 'INSTRUCAO_ENTREGA_R11',
     items: [
       { item_name: 'Item interno R11', quantity: 2, unit_price: 91.23, unit_cost_cents: 1234, specification: 'Papel técnico R11; acabamento fosco', personalization: { cor: 'azul especial R11' } },
       ...Array.from({ length: 95 }, (_, i) => ({ item_name: `Linha longa R11 ${String(i).padStart(3, '0')}`, quantity: 1, unit_price: 1.01 })),
@@ -37,6 +37,7 @@ try {
   const line = order.items.find((item) => item.item_name === 'Item interno R11');
   const personalization = await ok(`/api/orders/${order.id}/lines/${line.id}/personalizations`, { method: 'POST', body: { unitIndex: 1, specs: { cor: 'azul especial R11', nome: 'MARCA_PERSONALIZACAO_R11' } } });
   assert.ok(personalization.personalization);
+  await ok(`/api/orders/${order.id}/direct-costs`, { method: 'POST', body: { title: 'Frete fornecedor R11', amountCents: 500 } });
   const customerPdf = await pdf(`/api/orders/${order.id}/documents/service-order`);
   const orderQuotePdf = await pdf(`/api/orders/${order.id}/documents/quotation`);
   const internalPdf = await pdf(`/api/orders/${order.id}/documents/internal-service-order`);
@@ -50,9 +51,14 @@ try {
   assert.doesNotMatch(customerPdf, /R\$ 12\.34|NOTA_INTERNA_R11|azul especial R11/);
   assert.doesNotMatch(orderQuotePdf, /R\$ 12\.34|NOTA_INTERNA_R11/);
   assert.match(internalPdf, /Custo unit.rio: R\$ 12\.34/);
+  assert.match(internalPdf, /Custo total conhecido: R\$ 29\.68/);
   assert.match(internalPdf, /Especifica..o t.cnica.*Papel t.cnico R11/);
   assert.match(internalPdf, /MARCA_PERSONALIZACAO_R11/);
   assert.match(internalPdf, /NOTA_INTERNA_R11/);
+  assert.match(internalPdf, /Prazo combinado: 2027-01-10/);
+  assert.match(internalPdf, /Previs.o de entrega: 2027-01-12/);
+  assert.match(internalPdf, /Data do evento: 2027-01-15/);
+  assert.match(internalPdf, /ENDERECO_INTERNO_R11|INSTRUCAO_ENTREGA_R11/);
   assert.doesNotMatch(internalPdf, /R\$ 91\.23|Total ao cliente/);
 
   const role = (await ok('/api/rede/cargos')).cargos.find((cargo) => cargo.nome === 'Vendedor');
