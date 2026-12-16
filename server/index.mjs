@@ -1979,7 +1979,7 @@ app.patch('/api/orders/:id', (req, res) => {
 
   try {
     db.exec('BEGIN');
-    if (op_stage !== undefined && op_stage !== cur.op_stage) moveResult = moveKanbanCard({ board: 'operational', entityId: cur.id, toStage: String(op_stage), toIndex: toIndex !== undefined ? toIndex : null, actor: 'owner', override: Boolean(override), overrideReason: String(overrideReason || ''), skipTransaction: true });
+    if (op_stage !== undefined && op_stage !== cur.op_stage) moveResult = moveKanbanCard({ board: 'operational', entityId: cur.id, toStage: String(op_stage), toIndex: toIndex !== undefined ? toIndex : null, actor: String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner')), override: Boolean(override), overrideReason: String(overrideReason || ''), skipTransaction: true });
     if (Array.isArray(items)) {
       const now = new Date().toISOString();
       const update = db.prepare(`UPDATE order_lines SET product_id=?,variant_id=?,item_name=?,ordered_qty=?,unit=?,unit_price_cents=?,line_total_cents=?,updated_at=? WHERE id=? AND order_id=?`);

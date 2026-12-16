@@ -71,7 +71,7 @@ export function validateProductionTransition({ orderId = null, fromStage, toStag
   const lines = orderId ? lineSummary(orderId) : [];
   const legacyUntracked = lines.length <= 1 && lines.every((line) => Number(line.completed_qty || 0) === 0 && Number(line.cancelled_qty || 0) === 0 && line.checklist.length === 0);
   if (Math.abs(to - from) > 1 && !legacyUntracked && !(override && String(overrideReason).trim() && ['owner', 'gestor', 'admin'].includes(String(actor).toLowerCase()))) {
-    throw Object.assign(new Error('Pular etapas exige autorização e motivo registrado.'), { statusCode: 409 });
+    throw Object.assign(new Error('Pular etapas exige autorização e motivo registrado.'), { statusCode: 409, code: !override && ['owner', 'gestor', 'admin'].includes(String(actor).toLowerCase()) ? 'PRODUCTION_OVERRIDE_REQUIRED' : undefined });
   }
 }
 
@@ -164,8 +164,8 @@ export function validateProductionCompletion(orderId, toStage) {
   // Compatibilidade: pedidos legados de uma linha sem qualquer registro produtivo
   // continuam aceitando o fluxo antigo; pedidos multi-item ou já acompanhados usam as travas.
   const tracked = summary.mode === 'item' || summary.lines.length > 1 || summary.lines.some((line) => Number(line.completed_qty || 0) > 0 || Number(line.cancelled_qty || 0) > 0 || line.checklist.length > 0);
-  if (!tracked) return;
   if (summary.blockers.length) throw Object.assign(new Error('Resolva os bloqueios antes de concluir o pedido.'), { statusCode: 409 });
+  if (!tracked) return;
   if (!summary.complete) throw Object.assign(new Error('O pedido ainda possui quantidades pendentes.'), { statusCode: 409 });
 }
 
@@ -217,11 +217,22 @@ export function registerProductionRoutes(app) {
     catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message, code: err.code, currentVersion: err.currentVersion }); }
   });
   app.post('/api/production/orders/:id/blockers', (req, res) => {
+    if (!db.prepare('SELECT 1 FROM orders WHERE id = ?').get(req.params.id)) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' });
     const reason = String(req.body?.reason || '').trim();
     if (!reason) return res.status(400).json({ ok: false, error: 'Motivo do bloqueio é obrigatório.' });
     const row = { id: uid('pblk'), order_id: req.params.id, reason, status: 'open', actor: String(req.body?.actor || 'owner'), created_at: new Date().toISOString() };
     db.prepare('INSERT INTO production_blockers (id, order_id, reason, status, actor, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(row.id, row.order_id, row.reason, row.status, row.actor, row.created_at);
     res.status(201).json({ ok: true, blocker: row });
+  });
+  app.patch('/api/production/orders/:id/checklists/:checklistId', (req, res) => {
+    const checklist = db.prepare('SELECT * FROM production_checklists WHERE id = ? AND order_id = ?').get(req.params.checklistId, req.params.id);
+    if (!checklist) return res.status(404).json({ ok: false, error: 'Checklist não encontrado.' });
+    const items = JSON.parse(checklist.items_json);
+    const { index, done } = req.body || {};
+    if (!Number.isInteger(index) || !items[index] || typeof done !== 'boolean') return res.status(400).json({ ok: false, error: 'Tarefa inválida.' });
+    items[index].done = done;
+    db.prepare('UPDATE production_checklists SET items_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(items), new Date().toISOString(), checklist.id);
+    res.json({ ok: true, ...productionSummary(req.params.id) });
   });
   app.patch('/api/production/blockers/:id', (req, res) => {
     const row = db.prepare('SELECT * FROM production_blockers WHERE id = ?').get(req.params.id);

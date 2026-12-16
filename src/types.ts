@@ -237,7 +237,7 @@ export interface OrderItem {
   updated_at?: string;
   created_at: string;
   items?: Array<{ id: string; item_name: string; ordered_qty: number; completed_qty?: number; cancelled_qty?: number; remaining_qty?: number; production_stage?: string | null }>;
-  production?: { mode?: 'order' | 'item'; order_stage?: string; aggregate_version?: number; lines?: Array<{ id: string; item_name: string; ordered_qty: number; completed_qty?: number; cancelled_qty?: number; remaining_qty?: number; production_stage: string; checklist?: any[] }>; total_qty: number; finished_qty: number; remaining_qty: number; complete: boolean; blockers: Array<{ id: string; reason: string }> };
+  production?: { mode?: 'order' | 'item'; order_stage?: string; aggregate_version?: number; lines?: Array<{ id: string; item_name: string; ordered_qty: number; completed_qty?: number; cancelled_qty?: number; remaining_qty?: number; production_stage: string; checklist?: Array<{ id: string; template_name: string; items: Array<{ text: string; done: boolean }> }> }>; total_qty: number; finished_qty: number; remaining_qty: number; complete: boolean; blockers: Array<{ id: string; reason: string }> };
   financial?: { terms?: { kind: string; depositRequiredCents: number }; receivedCents: number; outstandingCents: number; depositOutstandingCents: number; grossProfitCents?: number | null; grossMarginPct?: number | null; costsComplete?: boolean };
 }
 

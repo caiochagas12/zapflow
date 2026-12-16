@@ -151,12 +151,37 @@ export function KanbanModule({
       emitZapFlowSync(['kanban', 'operations']);
     } catch (e) { toast(e instanceof Error ? e.message : 'Falha ao ativar etapas por item.'); } finally { setAssetBusy(false); }
   };
+  const productionMutation = async (path: string, method: string, body: object) => {
+    if (!assetOrder) return;
+    setAssetBusy(true);
+    try {
+      const response = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const out = await response.json();
+      if (!response.ok || !out.ok) throw new Error(out.error || 'Falha ao atualizar o pedido.');
+      await openOrderAssets(assetOrder);
+      await reloadBootstrap();
+      emitZapFlowSync(['kanban', 'operations']);
+    } catch (err) { toast(err instanceof Error ? err.message : 'Falha ao atualizar o pedido.'); }
+    finally { setAssetBusy(false); }
+  };
+  const sendStageMove = async (path: string, method: string, body: object) => {
+    const send = (payload: object) => fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    let response = await send(body);
+    let out = await response.json();
+    if (out.code === 'PRODUCTION_OVERRIDE_REQUIRED') {
+      const overrideReason = window.prompt('Justificativa para pular etapas')?.trim();
+      if (overrideReason) {
+        response = await send({ ...body, override: true, overrideReason });
+        out = await response.json();
+      }
+    }
+    return { response, out };
+  };
   const moveProductionLine = async (lineId: string, toStage: string) => {
     if (!assetOrder) return;
     setProductionBusyLine(lineId);
     try {
-      const response = await fetch(`/api/production/orders/${assetOrder.id}/lines/${lineId}/stage`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toStage, expectedVersion: assetOrder.production?.aggregate_version ?? assetOrder.aggregate_version }) });
-      const out = await response.json();
+      const { response, out } = await sendStageMove(`/api/production/orders/${assetOrder.id}/lines/${lineId}/stage`, 'PATCH', { toStage, expectedVersion: assetOrder.production?.aggregate_version ?? assetOrder.aggregate_version });
       if (response.status === 409) { await reloadBootstrap(); await openOrderAssets(assetOrder); }
       if (!response.ok || !out.ok) throw new Error(out.error || 'Não foi possível mover o item.');
       const updated = { ...assetOrder, op_stage: out.order_stage, aggregate_version: out.aggregate_version, production: out };
@@ -379,12 +404,7 @@ export function KanbanModule({
     }
 
     try {
-      const res = await fetch('/api/kanban/move', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ board, entityId, toStage, toIndex, expectedVersion: board === 'operational' ? (snapshotOrders.find((o) => o.id === entityId) as any)?.aggregate_version : undefined }),
-      });
-      const out = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+      const { response: res, out } = await sendStageMove('/api/kanban/move', 'POST', { board, entityId, toStage, toIndex, expectedVersion: board === 'operational' ? snapshotOrders.find((o) => o.id === entityId)?.aggregate_version : undefined });
       if (!res.ok || !out.ok) {
         throw new Error(out.error || 'Não foi possível movimentar o registro.');
       }
@@ -660,7 +680,7 @@ export function KanbanModule({
         <section className="folha" aria-label="Lista de pedidos">
           <div className="folha-titulo"><span>Lista de pedidos</span><span className="muted">{orderListTotal} resultado(s)</span></div>
           <div className="kb-toolbar"><label className="kb-search"><Search size={14} /><input placeholder="Cliente, telefone ou número" value={orderListQuery} onChange={(e) => { setOrderListQuery(e.target.value); setOrderListFilter(''); }} onKeyDown={(e) => { if (e.key === 'Enter') void loadOrderList(); }} /></label></div>
-          <div className="table-wrap"><table><thead><tr><th>Pedido</th><th>Cliente</th><th>Etapa</th><th>Logística</th><th>Prazo</th><th>Ações</th></tr></thead><tbody>{orderList.map((row) => <tr key={row.id}><td>{row.id}</td><td>{row.customer_name}</td><td>{row.op_stage}</td><td><select value={(row as any).logistics_state || 'preparacao'} onChange={async (e) => { await fetch(`/api/orders/${row.id}/logistics`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: e.target.value }) }); void loadOrderList(); }}><option value="preparacao">Aguardando preparação</option><option value="retirada">Aguardando retirada</option><option value="entrega">Aguardando entrega</option><option value="entregue">Entregue</option></select></td><td>{String((row as any).expected_delivery_at || (row as any).deadline_at || '').slice(0, 10) || '—'}</td><td><button type="button" className="btn" onClick={() => openOrderAssets(row)}>Abrir</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${row.id}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); await reloadBootstrap(); void loadOrderList(); }}>Duplicar</button></td></tr>)}</tbody></table></div>
+          <div className="table-wrap"><table><thead><tr><th>Pedido</th><th>Cliente</th><th>Etapa</th><th>Logística</th><th>Prazo</th><th>Ações</th></tr></thead><tbody>{orderList.map((row) => <tr key={row.id}><td>{row.id}</td><td>{row.customer_name}</td><td>{row.op_stage}</td><td><select value={(row as any).logistics_state || 'preparacao'} onChange={async (e) => { try { const response = await fetch(`/api/orders/${row.id}/logistics`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: e.target.value }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error); await loadOrderList(); } catch (err) { toast(err instanceof Error ? err.message : 'Falha ao atualizar a log?stica.'); } }}><option value="preparacao">Aguardando preparação</option><option value="retirada">Aguardando retirada</option><option value="entrega">Aguardando entrega</option><option value="entregue">Entregue</option></select></td><td>{String((row as any).expected_delivery_at || (row as any).deadline_at || '').slice(0, 10) || '—'}</td><td><button type="button" className="btn" onClick={() => openOrderAssets(row)}>Abrir</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${row.id}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); await reloadBootstrap(); void loadOrderList(); }}>Duplicar</button></td></tr>)}</tbody></table></div>
         </section>
       )}
 
@@ -1231,15 +1251,42 @@ export function KanbanModule({
             {assetBusy && <p className="muted">Atualizando…</p>}
             <section className="kb-item-production">
               <h4>Produção</h4>
-              {assetOrder.production?.mode !== 'item' ? (
+              {assetOrder.production?.mode !== 'item' && (
                 <button type="button" className="btn" disabled={assetBusy} onClick={setItemProductionMode}>Controlar etapas por item</button>
-              ) : (assetOrder.production.lines || []).map((line) => (
-                <div className="kb-item-production-row" key={line.id}>
+              )}
+              {assetOrder.production?.lines?.map((line) => (
+                <div key={line.id}>
                   <div><strong>{line.item_name}</strong><small>{line.remaining_qty ?? line.ordered_qty} pendentes de {line.ordered_qty}</small></div>
-                  <select aria-label={`Etapa de produção de ${line.item_name}`} value={line.production_stage} disabled={assetBusy || assetOrder.op_stage === 'cancelado' || productionBusyLine === line.id} onChange={(e) => void moveProductionLine(line.id, e.target.value)}>
+                  {assetOrder.production?.mode === 'item' && <select aria-label={`Etapa de produção de ${line.item_name}`} value={line.production_stage} disabled={assetBusy || assetOrder.op_stage === 'cancelado' || productionBusyLine === line.id} onChange={(e) => void moveProductionLine(line.id, e.target.value)}>
                     {operationalStages.filter((stage) => stage.id !== 'cancelado' && stage.enabled !== false).map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}
-                  </select>
+                  </select>}
+                  <form key={`${line.completed_qty}-${line.cancelled_qty}`} onSubmit={(e) => {
+                    e.preventDefault();
+                    const values = new FormData(e.currentTarget);
+                    void productionMutation(`/api/production/orders/${assetOrder.id}/progress`, 'POST', {
+                      lineId: line.id, completedQty: Number(values.get('completed')), cancelledQty: Number(values.get('cancelled')), expectedVersion: assetOrder.production?.aggregate_version,
+                    });
+                  }}>
+                    <label>Produzidos <input name="completed" type="number" min={0} max={line.ordered_qty} step="any" defaultValue={line.completed_qty ?? 0} required /></label>
+                    <label>Cancelados <input name="cancelled" type="number" min={0} max={line.ordered_qty} step="any" defaultValue={line.cancelled_qty ?? 0} required /></label>
+                    <button className="btn" disabled={assetBusy || assetOrder.op_stage === 'cancelado'}>Salvar quantidades</button>
+                  </form>
+                  {line.checklist?.map((checklist) => (
+                    <fieldset key={checklist.id}>
+                      <legend>{checklist.template_name}</legend>
+                      {checklist.items.map((task, index) => (
+                        <label key={index}><input type="checkbox" checked={task.done} disabled={assetBusy} onChange={(e) => void productionMutation(`/api/production/orders/${assetOrder.id}/checklists/${checklist.id}`, 'PATCH', { index, done: e.target.checked })} />{task.text}</label>
+                      ))}
+                    </fieldset>
+                  ))}
                 </div>
+              ))}
+              <button type="button" className="btn" disabled={assetBusy} onClick={() => {
+                const reason = window.prompt('Motivo do bloqueio')?.trim();
+                if (reason) void productionMutation(`/api/production/orders/${assetOrder.id}/blockers`, 'POST', { reason });
+              }}>Registrar bloqueio</button>
+              {assetOrder.production?.blockers.map((blocker) => (
+                <div key={blocker.id}><span>{blocker.reason}</span> <button type="button" className="btn" disabled={assetBusy} onClick={() => void productionMutation(`/api/production/blockers/${blocker.id}`, 'PATCH', {})}>Resolver bloqueio</button></div>
               ))}
             </section>
             <label className="btn btn-acao">Anexar arquivo<input hidden type="file" accept="image/png,image/jpeg,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadOrderAsset(f, 'attachment'); e.currentTarget.value = ''; }} /></label>
