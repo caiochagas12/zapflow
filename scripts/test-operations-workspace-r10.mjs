@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { startTestServer } from './lib/servidor-de-teste.mjs';
 const t = await startTestServer();
 const ok = async (path, init, client = t.api) => {
@@ -30,7 +30,7 @@ try {
   await ok(`/api/contacts/${ownContact.id}/vendedor`, { method: 'POST', body: { vendedor_id: (await ok('/api/auth/status', undefined, vera)).user.id, motivo: 'teste isolado R10' } });
   await ok(`/api/contacts/${otherContact.id}/vendedor`, { method: 'POST', body: { vendedor_id: (await ok('/api/auth/status', undefined, davi)).user.id, motivo: 'teste isolado R10' } });
   const order = async (contactId, item, items = [{ item_name: item, quantity: 1, unit_price: 12 }], client = t.api) => (await ok('/api/orders', { method: 'POST', body: { contact_id: contactId, customer_name: item, items }, }, client)).order;
-  const ownOrder = await order(ownContact.id, 'R10 produto próprio', [{ item_name: 'R10 produto próprio', quantity: 3, unit_price: 12 }]);
+  const ownOrder = await order(ownContact.id, 'R10 produto próprio', [{ item_name: 'R10 produto próprio', quantity: 3, unit_price: 12 }, { item_name: 'Camiseta segundo item R15', quantity: 1, unit_price: 15 }]);
   const otherOrder = await order(otherContact.id, 'R10 produto de outra pessoa');
   const ownProposal = await ok('/api/proposals', { method: 'POST', body: { contact_id: ownContact.id, title: 'R10 orçamento próprio', content_md: 'texto', amount: 120 } });
   const otherProposal = await ok('/api/proposals', { method: 'POST', body: { contact_id: otherContact.id, title: 'R10 orçamento alheio', content_md: 'texto', amount: 240 } });
@@ -42,6 +42,21 @@ try {
   assert.ok(list.orders.some((row) => row.id === ownOrder.id));
   assert.ok(!list.orders.some((row) => row.id === otherOrder.id), 'listagem respeita alcance funil');
   const search = await ok('/api/operations/search?q=R10', undefined, vera);
+  assert.ok((await ok('/api/operations/search?q=Camiseta%20segundo', undefined, vera)).orders.some((row) => row.id === ownOrder.id));
+  assert.ok((await ok('/api/operations/orders?q=Camiseta%20segundo', undefined, vera)).orders.some((row) => row.id === ownOrder.id));
+  const responsible = (await ok('/api/auth/status', undefined, vera)).user.id;
+  for (let index = 0; index < 102; index++) {
+    await ok('/api/orders', { method: 'POST', body: {
+      contact_id: ownContact.id, responsible_id: responsible, production_priority: 'urgente', deadline_at: '2099-01-31',
+      items: [{ item_name: 'Volume R15', quantity: 1, unit_price: 12 }],
+    } });
+  }
+  const volume = `q=Volume%20R15&responsible=${responsible}&priority=urgente&payment=open&deadline=upcoming&from=2099-01-01&to=2099-01-31`;
+  const pageTwo = await ok(`/api/operations/orders?${volume}&pageSize=50&page=2`, undefined, vera);
+  const calendarTail = await ok(`/api/operations/orders?${volume}&pageSize=100&page=2`, undefined, vera);
+  assert.equal(pageTwo.total, 102);
+  assert.equal(pageTwo.orders.length, 50);
+  assert.equal(calendarTail.orders.length, 2);
   assert.ok(search.orders.some((row) => row.id === ownOrder.id));
   assert.ok(!search.orders.some((row) => row.id === otherOrder.id));
   assert.ok(search.proposals.some((row) => row.id === ownProposal.proposal.id));

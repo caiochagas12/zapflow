@@ -120,6 +120,15 @@ export function KanbanModule({
   const [orderListOpen, setOrderListOpen] = useState(false);
   const [orderList, setOrderList] = useState<OrderItem[]>([]);
   const [orderListTotal, setOrderListTotal] = useState(0);
+  const [orderListPage, setOrderListPage] = useState(1);
+  const [orderListPages, setOrderListPages] = useState(0);
+  const [listDeadline, setListDeadline] = useState('');
+  const [listPriority, setListPriority] = useState('');
+  const [listResponsible, setListResponsible] = useState('');
+  const [listPayment, setListPayment] = useState('');
+  const [listOperators, setListOperators] = useState<{ id: string; nome: string }[]>([]);
+  const orderListRequest = useRef(0);
+  const calendarRequest = useRef(0);
   const [orderListQuery, setOrderListQuery] = useState(() => (typeof window !== 'undefined' ? sessionStorage.getItem('zf-order-list-query') || '' : ''));
   const [orderListFilter, setOrderListFilter] = useState(() => (typeof window !== 'undefined' ? sessionStorage.getItem('zf-order-list-filter') || '' : ''));
   const [deliveryCalendarOpen, setDeliveryCalendarOpen] = useState(false);
@@ -201,8 +210,9 @@ export function KanbanModule({
       if (historyOpen) await loadHistory();
     } catch (e) { toast(e instanceof Error ? e.message : 'Falha ao mover o item.'); } finally { setProductionBusyLine(null); }
   };
-  const loadOrderList = async () => {
-    const qs = new URLSearchParams({ page: '1', pageSize: '50', q: orderListQuery });
+  const loadOrderList = async (page = orderListPage) => {
+    const requestId = ++orderListRequest.current;
+    const qs = new URLSearchParams({ page: String(page), pageSize: '50', q: orderListQuery });
     if (orderListFilter === 'overdue' || orderListFilter === 'today') qs.set('deadline', orderListFilter);
     if (orderListFilter === 'upcoming') qs.set('deadline', 'upcoming');
     if (orderListFilter === 'blocked') qs.set('blocked', 'true');
@@ -212,20 +222,58 @@ export function KanbanModule({
     if (orderListFilter.startsWith('production:')) qs.set('production', orderListFilter.slice(11));
     if (orderListFilter.startsWith('stageSet:')) qs.set('stageSet', orderListFilter.slice(9));
     if (orderListFilter.startsWith('product:')) qs.set('product', orderListFilter.slice(8));
-    const out = await fetch(`/api/operations/orders?${qs}`).then((r) => r.json());
-    setOrderList(out.orders || []); setOrderListTotal(Number(out.total || 0));
+    if (listDeadline) qs.set('deadline', listDeadline);
+    if (listPriority) qs.set('priority', listPriority);
+    if (listResponsible) qs.set('responsible', listResponsible);
+    if (listPayment) qs.set('payment', listPayment);
+    try {
+      const response = await fetch(`/api/operations/orders?${qs}`);
+      const out = await response.json();
+      if (!response.ok) throw new Error(out.error);
+      if (requestId !== orderListRequest.current) return;
+      setOrderList(out.orders);
+      setOrderListTotal(out.total);
+      setOrderListPage(out.page);
+      setOrderListPages(out.pages);
+    } catch (error) {
+      if (requestId === orderListRequest.current) toast(error instanceof Error ? error.message : 'Falha ao carregar pedidos.');
+    }
   };
   useEffect(() => {
     if (typeof window !== 'undefined' && (sessionStorage.getItem('zf-order-list-query') || sessionStorage.getItem('zf-order-list-filter'))) {
-      setOrderListOpen(true); void loadOrderList(); sessionStorage.removeItem('zf-order-list-query'); sessionStorage.removeItem('zf-order-list-filter');
+      setOrderListOpen(true); sessionStorage.removeItem('zf-order-list-query'); sessionStorage.removeItem('zf-order-list-filter');
     }
   }, []);
+  useEffect(() => {
+    if (!orderListOpen) return;
+    void loadOrderList(1);
+  }, [orderListOpen, orderListFilter]);
+  useEffect(() => {
+    if (!orderListOpen) return;
+    fetch('/api/rede/pessoas?escopo=unidade').then((response) => response.ok ? response.json() : null)
+      .then((result) => { if (Array.isArray(result?.pessoas)) setListOperators(result.pessoas); }).catch(() => {});
+  }, [orderListOpen]);
   const loadDeliveryCalendar = async (month = deliveryMonth) => {
+    const requestId = ++calendarRequest.current;
     const from = new Date(month.getFullYear(), month.getMonth(), 1).toISOString().slice(0, 10);
     const to = new Date(month.getFullYear(), month.getMonth() + 1, 0).toISOString().slice(0, 10);
     const qs = new URLSearchParams({ page: '1', pageSize: '100', from, to, sort: 'asc' });
-    const out = await fetch(`/api/operations/orders?${qs}`).then((r) => r.json());
-    setDeliveryOrders(out.orders || []);
+    try {
+      const orders: OrderItem[] = [];
+      let pages = 1;
+      for (let page = 1; page <= pages; page++) {
+        qs.set('page', String(page));
+        const response = await fetch(`/api/operations/orders?${qs}`);
+        const out = await response.json();
+        if (requestId !== calendarRequest.current) return;
+        if (!response.ok) throw new Error(out.error);
+        orders.push(...out.orders);
+        pages = out.pages;
+      }
+      setDeliveryOrders(orders);
+    } catch (error) {
+      if (requestId === calendarRequest.current) toast(error instanceof Error ? error.message : 'Falha ao carregar o calendário.');
+    }
   };
   const deliveryCalendarCells = useMemo(() => {
     const year = deliveryMonth.getFullYear(); const month = deliveryMonth.getMonth(); const first = new Date(year, month, 1);
@@ -659,7 +707,7 @@ export function KanbanModule({
           <button
             className="btn"
             type="button"
-            onClick={() => { setOrderListOpen((v) => !v); void loadOrderList(); }}
+            onClick={() => setOrderListOpen((v) => !v)}
           >
             Lista ({orderListTotal || validOrders.length})
           </button>
@@ -692,17 +740,30 @@ export function KanbanModule({
       {orderListOpen && (
         <section className="folha" aria-label="Lista de pedidos">
           <div className="folha-titulo"><span>Lista de pedidos</span><span className="muted">{orderListTotal} resultado(s)</span></div>
-          <div className="kb-toolbar"><label className="kb-search"><Search size={14} /><input placeholder="Cliente, telefone ou número" value={orderListQuery} onChange={(e) => { setOrderListQuery(e.target.value); setOrderListFilter(''); }} onKeyDown={(e) => { if (e.key === 'Enter') void loadOrderList(); }} /></label></div>
+          <form className="kb-toolbar" onSubmit={(event) => { event.preventDefault(); void loadOrderList(1); }}>
+            <label className="kb-search"><Search size={14} /><input aria-label="Buscar pedidos" placeholder="Cliente, telefone, produto ou número" value={orderListQuery} onChange={(e) => setOrderListQuery(e.target.value)} /></label>
+            <label>Prazo <select value={listDeadline} onChange={(event) => setListDeadline(event.target.value)}><option value="">Todos</option><option value="overdue">Atrasados</option><option value="today">Hoje</option><option value="upcoming">Próximos</option></select></label>
+            <label>Prioridade <select value={listPriority} onChange={(event) => setListPriority(event.target.value)}><option value="">Todas</option><option value="normal">Normal</option><option value="alta">Alta</option><option value="urgente">Urgente</option></select></label>
+            <label>Responsável <select value={listResponsible} onChange={(event) => setListResponsible(event.target.value)}><option value="">Todos</option>{listOperators.map((person) => <option key={person.id} value={person.id}>{person.nome}</option>)}</select></label>
+            <label>Pagamento <select value={listPayment} onChange={(event) => setListPayment(event.target.value)}><option value="">Todos</option><option value="open">Saldo em aberto</option></select></label>
+            <button type="submit" className="btn">Aplicar filtros</button>
+            {orderListFilter && <button type="button" className="btn" onClick={() => setOrderListFilter('')}>Remover filtro da bancada</button>}
+          </form>
           <div className="table-wrap"><table><thead><tr><th>Pedido</th><th>Cliente</th><th>Etapa</th><th>Logística</th><th>Prazo</th><th>Ações</th></tr></thead><tbody>{orderList.map((row) => <tr key={row.id}><td>{row.id}</td><td>{row.customer_name}</td><td>{row.op_stage}</td><td><select value={(row as any).logistics_state || 'preparacao'} onChange={async (e) => { try { const response = await fetch(`/api/orders/${row.id}/logistics`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: e.target.value }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error); await loadOrderList(); } catch (err) { toast(err instanceof Error ? err.message : 'Falha ao atualizar a log?stica.'); } }}><option value="preparacao">Aguardando preparação</option><option value="retirada">Aguardando retirada</option><option value="entrega">Aguardando entrega</option><option value="entregue">Entregue</option></select></td><td>{String((row as any).expected_delivery_at || (row as any).deadline_at || '').slice(0, 10) || '—'}</td><td><button type="button" className="btn" onClick={() => openOrderAssets(row)}>Abrir</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${row.id}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); await reloadBootstrap(); void loadOrderList(); }}>Duplicar</button></td></tr>)}</tbody></table></div>
+          {orderListPages > 1 && <nav className="kb-toolbar" aria-label="Páginas de pedidos">
+            <button type="button" className="btn" disabled={orderListPage <= 1} onClick={() => void loadOrderList(orderListPage - 1)}>Anterior</button>
+            <span>Página {orderListPage} de {orderListPages}</span>
+            <button type="button" className="btn" disabled={orderListPage >= orderListPages} onClick={() => void loadOrderList(orderListPage + 1)}>Próxima</button>
+          </nav>}
         </section>
       )}
 
       {deliveryCalendarOpen && (
         <section className="folha" aria-label="Calendário de entregas">
           <div className="folha-titulo">
-            <button type="button" className="btn btn-quieto" onClick={() => { const d = new Date(deliveryMonth); d.setMonth(d.getMonth() - 1); setDeliveryMonth(d); void loadDeliveryCalendar(d); }}>‹</button>
+            <button type="button" className="btn btn-quieto" aria-label="Mês anterior" onClick={() => { const d = new Date(deliveryMonth.getFullYear(), deliveryMonth.getMonth() - 1, 1); setDeliveryMonth(d); void loadDeliveryCalendar(d); }}>‹</button>
             <span>Entregas e prazos · {deliveryMonth.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}</span>
-            <button type="button" className="btn btn-quieto" onClick={() => { const d = new Date(deliveryMonth); d.setMonth(d.getMonth() + 1); setDeliveryMonth(d); void loadDeliveryCalendar(d); }}>›</button>
+            <button type="button" className="btn btn-quieto" aria-label="Mês seguinte" onClick={() => { const d = new Date(deliveryMonth.getFullYear(), deliveryMonth.getMonth() + 1, 1); setDeliveryMonth(d); void loadDeliveryCalendar(d); }}>›</button>
           </div>
           <div className="table-wrap">
             <div className="kb-calendar-grid" role="grid">
