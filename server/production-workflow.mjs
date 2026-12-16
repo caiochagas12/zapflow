@@ -1,6 +1,6 @@
 import { db, getSetting, setSetting, uid, aoAbrirUnidade } from './db.mjs';
 import { assertProductionAuthorized, maskProductionCosts } from './order-financial-workflow.mjs';
-import { assertArtworkAuthorized } from './order-assets.mjs';
+import { assertProductionAssetsReady } from './order-assets.mjs';
 
 export const PRODUCTION_STAGES = [
   { id: 'recebido', label: 'Recebido', color: '#64748b', enabled: true },
@@ -135,7 +135,7 @@ export function moveProductionLine({ orderId, lineId, toStage, expectedVersion, 
   const fromStage = line.production_stage || order.op_stage || 'recebido';
   validateProductionTransition({ orderId, fromStage, toStage, override, overrideReason, actor });
   assertProductionAuthorized(orderId);
-  assertArtworkAuthorized(orderId, toStage, lineId);
+  assertProductionAssetsReady(orderId, toStage, lineId);
   const blockers = db.prepare("SELECT 1 FROM production_blockers WHERE order_id=? AND status='open' LIMIT 1").get(orderId);
   if (blockers) throw Object.assign(new Error('Resolva os bloqueios antes de avançar os itens.'), { statusCode: 409 });
   if (['entrega', 'concluido'].includes(toStage) && line.remaining_qty > 0) throw Object.assign(new Error('O item ainda possui quantidades pendentes.'), { statusCode: 409 });
@@ -185,7 +185,7 @@ export function updateProductionProgress({ orderId, lineId, completedQty, cancel
   const line = db.prepare('SELECT * FROM order_lines WHERE id = ? AND order_id = ?').get(lineId, orderId);
   if (!line) throw Object.assign(new Error('Item produtivo não encontrado.'), { statusCode: 404 });
   const completed = Number(completedQty ?? line.completed_qty ?? 0);
-  if (completed > Number(line.completed_qty || 0)) assertArtworkAuthorized(orderId, 'em_producao', lineId);
+  if (completed > Number(line.completed_qty || 0)) assertProductionAssetsReady(orderId, 'em_producao', lineId);
   const cancelled = Number(cancelledQty ?? line.cancelled_qty ?? 0);
   if (!Number.isFinite(completed) || !Number.isFinite(cancelled) || completed < 0 || cancelled < 0 || completed + cancelled > Number(line.ordered_qty)) {
     throw Object.assign(new Error('Quantidades concluída e cancelada excedem o solicitado.'), { statusCode: 400 });

@@ -43,6 +43,20 @@ function actor(req) { return String(req.authUser?.email || req.authUser?.name ||
 function orderFor(id) { return db.prepare('SELECT * FROM orders WHERE id = ?').get(id); }
 function lineFor(orderId, lineId) { return db.prepare('SELECT * FROM order_lines WHERE id = ? AND order_id = ?').get(lineId, orderId); }
 function fail(message, statusCode = 400) { throw Object.assign(new Error(message), { statusCode }); }
+const requiresNames = `CASE WHEN json_valid(composition_json) THEN json_extract(composition_json, '$.personalizationRequired') END`;
+
+function hasPersonalizationName(specs) {
+  return [specs?.texto, specs?.name, specs?.nome].some((value) => typeof value === 'string' && value.trim().length > 0);
+}
+
+function assertPersonalizationNames(orderId, lineId) {
+  const lines = db.prepare(`SELECT id, item_name, ordered_qty FROM order_lines WHERE order_id=? AND (? IS NULL OR id=?) AND ${requiresNames}`).all(orderId, lineId, lineId);
+  const units = db.prepare('SELECT unit_index, specs_json FROM order_personalizations WHERE order_line_id=? AND unit_index BETWEEN 1 AND ?');
+  for (const line of lines) {
+    const named = units.all(line.id, line.ordered_qty).filter((unit) => Number.isInteger(unit.unit_index) && hasPersonalizationName(JSON.parse(unit.specs_json))).length;
+    if (named < line.ordered_qty) fail(`Informe um nome por unidade de ${line.item_name} (${named} de ${line.ordered_qty} preenchidos).`, 409);
+  }
+}
 function decodeDataUrl(value) {
   const m = String(value || '').match(/^data:([^;]+);base64,([A-Za-z0-9+/=\s]+)$/);
   if (!m) fail('Arquivo deve ser um data URL base64 válido.');
@@ -81,11 +95,12 @@ export const artworkTasks = `
     ORDER BY newest.version_no DESC LIMIT 1
   )`;
 
-export function assertArtworkAuthorized(orderId, toStage, lineId = null) {
+export function assertProductionAssetsReady(orderId, toStage, lineId = null) {
   if (['recebido', 'preparo', 'aprovacao', 'cancelado'].includes(toStage)) return;
   const pending = db.prepare(`SELECT 1 FROM (${artworkTasks}) WHERE orderId=? AND (? IS NULL OR lineId=?)
     AND status!='approved' AND (required OR status!='create') LIMIT 1`).get(orderId, lineId, lineId);
   if (pending) fail('Aprovação de arte pendente para iniciar a produção.', 409);
+  assertPersonalizationNames(orderId, lineId);
 }
 
 const WINANSI_EXTRA = { '\u20AC': '\x80', '\u201A': '\x82', '\u0192': '\x83', '\u201E': '\x84', '\u2026': '\x85', '\u2020': '\x86', '\u2021': '\x87', '\u02C6': '\x88', '\u2030': '\x89', '\u0160': '\x8A', '\u2039': '\x8B', '\u0152': '\x8C', '\u017D': '\x8E', '\u2018': '\x91', '\u2019': '\x92', '\u201C': '\x93', '\u201D': '\x94', '\u2022': '\x95', '\u2013': '\x96', '\u2014': '\x97', '\u2122': '\x99', '\u0161': '\x9A', '\u203A': '\x9B', '\u0153': '\x9C', '\u017E': '\x9E', '\u0178': '\x9F' };
@@ -265,7 +280,31 @@ export function registerOrderAssetRoutes(app) {
     }
     res.type(a.mime); res.setHeader('Content-Disposition', `attachment; filename="${a.filename.replace(/"/g, '')}"`); res.send(bytes);
   });
-  app.post('/api/orders/:id/lines/:lineId/personalizations', (req, res) => { try { const line = lineFor(req.params.id, req.params.lineId); if (!line) fail('Linha do pedido não encontrada.', 404); const unitIndex = Number(req.body?.unitIndex); if (!Number.isInteger(unitIndex) || unitIndex < 1 || unitIndex > Number(line.ordered_qty)) fail('Unidade personalizada fora da quantidade do item.'); const id = uid('pers'); const now = new Date().toISOString(); db.prepare('INSERT INTO order_personalizations (id, order_line_id, unit_index, specs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, line.id, unitIndex, JSON.stringify(req.body?.specs || {}), now, now); res.status(201).json({ ok: true, personalization: { id, order_line_id: line.id, unit_index: unitIndex, specs: req.body?.specs || {}, created_at: now } }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
+  app.post('/api/orders/:id/lines/:lineId/personalizations', (req, res) => {
+    try {
+      const line = lineFor(req.params.id, req.params.lineId);
+      if (!line) fail('Linha do pedido não encontrada.', 404);
+      const unitIndex = Number(req.body?.unitIndex);
+      if (!Number.isInteger(unitIndex) || unitIndex < 1 || unitIndex > Number(line.ordered_qty)) fail('Unidade personalizada fora da quantidade do item.');
+      const specs = req.body?.specs || {};
+      const named = hasPersonalizationName(specs);
+      const required = db.prepare(`SELECT ${requiresNames} AS required FROM order_lines WHERE id=?`).get(line.id).required;
+      if (required && !named) fail('Informe o nome da unidade personalizada.');
+
+      const existing = db.prepare('SELECT * FROM order_personalizations WHERE order_line_id=? AND unit_index=?').get(line.id, unitIndex);
+      const now = new Date().toISOString();
+      if (existing) {
+        const previousSpecs = JSON.parse(existing.specs_json);
+        if (hasPersonalizationName(previousSpecs) || !named) fail('Já existe uma personalização para esta unidade.', 409);
+        const corrected = { ...previousSpecs, ...specs };
+        db.prepare('UPDATE order_personalizations SET specs_json=?, updated_at=? WHERE id=?').run(JSON.stringify(corrected), now, existing.id);
+        return res.json({ ok: true, personalization: { ...existing, specs_json: JSON.stringify(corrected), specs: corrected, updated_at: now } });
+      }
+      const id = uid('pers');
+      db.prepare('INSERT INTO order_personalizations (id, order_line_id, unit_index, specs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, line.id, unitIndex, JSON.stringify(specs), now, now);
+      res.status(201).json({ ok: true, personalization: { id, order_line_id: line.id, unit_index: unitIndex, specs, created_at: now } });
+    } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); }
+  });
   app.get('/api/orders/:id/personalizations', (req, res) => { if (!orderFor(req.params.id)) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); const rows = db.prepare('SELECT p.* FROM order_personalizations p JOIN order_lines l ON l.id = p.order_line_id WHERE l.order_id = ? ORDER BY l.id, p.unit_index').all(req.params.id).map((p) => ({ ...p, specs: JSON.parse(p.specs_json || '{}') })); res.json({ ok: true, personalizations: rows }); });
   app.get('/api/orders/:id/artwork', (req, res) => { if (!orderFor(req.params.id)) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); res.json({ ok: true, artwork: latestArtwork(req.params.id) }); });
   app.post('/api/orders/:id/lines/:lineId/artwork-versions', (req, res) => { try { const line = lineFor(req.params.id, req.params.lineId); if (!line) fail('Linha do pedido não encontrada.', 404); const personalizationId = req.body?.personalizationId ? String(req.body.personalizationId) : null; if (personalizationId && !db.prepare('SELECT id FROM order_personalizations WHERE id = ? AND order_line_id = ?').get(personalizationId, line.id)) fail('Personalização inválida.', 404); const attachmentId = req.body?.attachmentId || null; if (attachmentId && !db.prepare('SELECT 1 FROM order_attachments WHERE id=? AND order_id=? AND (order_line_id IS NULL OR order_line_id=?)').get(attachmentId, req.params.id, line.id)) fail('Anexo inválido para este item.', 404); const latest = db.prepare('SELECT MAX(version_no) AS n FROM artwork_versions WHERE order_line_id = ? AND personalization_id IS ?').get(line.id, personalizationId)?.n || 0; const id = uid('art'); const now = new Date().toISOString(); db.prepare('INSERT INTO artwork_versions (id, order_line_id, personalization_id, version_no, attachment_id, status, created_by, created_at, observations) VALUES (?, ?, ?, ?, ?, \'pending\', ?, ?, ?)').run(id, line.id, personalizationId, Number(latest) + 1, attachmentId, actor(req), now, String(req.body?.observations || '')); res.status(201).json({ ok: true, artwork: db.prepare('SELECT * FROM artwork_versions WHERE id = ?').get(id) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });

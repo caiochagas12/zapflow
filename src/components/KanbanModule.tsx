@@ -1414,7 +1414,7 @@ export function KanbanModule({
             </select></label>
             <label>Destino da arte <select value={assetPersonalizationId} onChange={(event) => setAssetPersonalizationId(event.target.value)}>
               <option value="">Item inteiro</option>
-              {assetState.personalizations.filter((p) => p.order_line_id === assetLineId).map((p) => <option key={p.id} value={p.id}>Unidade {p.unit_index} · {p.specs.texto}</option>)}
+              {assetState.personalizations.filter((p) => p.order_line_id === assetLineId).map((p) => <option key={p.id} value={p.id}>Unidade {p.unit_index} · {p.specs.texto?.trim?.() || p.specs.name?.trim?.() || p.specs.nome?.trim?.()}</option>)}
             </select></label>
             <label className="btn btn-acao">Anexar arquivo<input hidden type="file" accept="image/png,image/jpeg,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadOrderAsset(f, 'attachment'); e.currentTarget.value = ''; }} /></label>
             <label className="btn">Enviar nova arte<input hidden type="file" accept="image/png,image/jpeg,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadOrderAsset(f, 'artwork'); e.currentTarget.value = ''; }} /></label>
@@ -1423,7 +1423,8 @@ export function KanbanModule({
             {assetLine && <form onSubmit={async (event) => {
               event.preventDefault();
               const form = event.currentTarget;
-              const texto = new FormData(form).get('texto');
+              const texto = String(new FormData(form).get('texto') ?? '').trim();
+              if (!texto) { toast('Informe o nome da unidade personalizada.'); return; }
               try {
                 const saved = await fetch(`/api/orders/${assetOrder.id}/lines/${assetLine.id}/personalizations`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unitIndex: assetUnit, specs: { texto } }) }).then((r) => r.json());
                 if (!saved.ok) throw new Error(saved.error);

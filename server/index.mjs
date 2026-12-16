@@ -94,7 +94,7 @@ import { computeFinancialOverview, registerEntryPayment, syncLegacyExpenseToFina
 import { registerCatalogV3Routes } from './catalog-routes-v3.mjs';
 import { applyOrderStockLifecycle, createCatalogProduct } from './catalog-v3.mjs';
 import { insertOrderLines, listOrderLines, normalizeOrderItems, ordersWithLines, syncLegacyOrderAggregate } from './order-lines.mjs';
-import { instantiateProductionChecklists, productionSummary, registerProductionRoutes } from './production-workflow.mjs';
+import { instantiateProductionChecklists, productionSummary, registerProductionRoutes, validateProductionCompletion } from './production-workflow.mjs';
 import { assertProductionAuthorized, initializeOrderPaymentTerms, refreshOrderPaymentTerms, orderWithFinancialAccess, registerOrderFinancialRoutes } from './order-financial-workflow.mjs';
 import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
@@ -103,7 +103,7 @@ import { createAgentUpdateHandler } from './agent-update.mjs';
 import { registerCommercialWorkflowRoutes, COMMERCIAL_STAGES } from './commercial-workflow.mjs';
 import { getAgentRouting, saveAgentRouting } from './agent-routing.mjs';
 import { getGoogleCalendarStatus, listMeetingsDetailed, registerGoogleCalendarRoutes } from './google-calendar.mjs';
-import { registerOrderAssetRoutes } from './order-assets.mjs';
+import { assertProductionAssetsReady, registerOrderAssetRoutes } from './order-assets.mjs';
 import { registerOperationsWorkspaceRoutes } from './operations-workspace.mjs';
 // Por último: os índices precisam de todas as tabelas já criadas pelos módulos acima.
 import './indices.mjs';
@@ -2042,6 +2042,10 @@ app.patch('/api/orders/:id', (req, res) => {
     } catch (err) { throw err; }
   }
 
+    if (moveResult && (quantity !== undefined || reconciled)) {
+      assertProductionAssetsReady(cur.id, String(op_stage));
+      validateProductionCompletion(cur.id, String(op_stage));
+    }
     if (expectedVersion !== undefined) db.prepare('UPDATE orders SET aggregate_version = aggregate_version + 1, updated_at = ? WHERE id = ?').run(new Date().toISOString(), cur.id);
     db.exec('COMMIT');
   } catch (err) {
