@@ -5,6 +5,7 @@ import { dismissOnboarding } from './lib/e2e-onboarding.mjs';
 
 const t = await startTestServer();
 const browser = await chromium.launch();
+const pageErrors = [];
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 async function api(path, options, client = t.api) {
   const result = await client(path, options);
@@ -19,6 +20,7 @@ async function session(client) {
     return { name: pair.slice(0, index), value: pair.slice(index + 1), url: t.base };
   }));
   const page = await context.newPage();
+  page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.goto('/?tab=kanban', { waitUntil: 'domcontentloaded' });
   await dismissOnboarding(page);
   if (!page.url().includes('tab=kanban')) await page.goto('/?tab=kanban', { waitUntil: 'domcontentloaded' });
@@ -203,6 +205,7 @@ try {
   await expect(restrictedPage.getByText('Conferir acabamento', { exact: true })).toBeVisible();
   await expect(restrictedPage.getByText('Financeiro do pedido', { exact: true })).toHaveCount(0);
   assert.equal((await restrictedClient(`/api/orders/${order.id}/financial`)).status, 403);
+  assert.deepEqual(pageErrors, []);
   console.log('R17 DARTES multi-item intake, artwork, production and delivery: PASS');
 } finally {
   await browser.close();

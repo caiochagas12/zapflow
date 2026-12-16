@@ -24,7 +24,10 @@ function instalar() {
   const Mascarado = function (this: unknown, locales?: string | string[], opcoes?: Intl.NumberFormatOptions) {
     const f = new OriginalNumberFormat(locales, opcoes);
     if (!(ocultar && opcoes?.style === 'currency')) return f;
-    return Object.assign(Object.create(f), { format: () => MASCARA_DE_VALOR, formatToParts: () => [{ type: 'literal', value: MASCARA_DE_VALOR }] });
+    return Object.defineProperties(f, {
+      format: { value: () => MASCARA_DE_VALOR },
+      formatToParts: { value: () => [{ type: 'literal', value: MASCARA_DE_VALOR }] },
+    });
   } as unknown as typeof Intl.NumberFormat;
   Mascarado.supportedLocalesOf = OriginalNumberFormat.supportedLocalesOf;
   Intl.NumberFormat = Mascarado;
