@@ -11,11 +11,16 @@
 - Ensaio de migração/recuperação → `npm run migration:r07.3` em volume descartável, sem usar `data/` operacional.
 
 Base de revisão: R08 `3b4d158577c87b52371826a3caa7e0142580fc57`, verificada
-em 2026-12-15. `verified` significa conferido por símbolos e chamadores nessa
-revisão. `working-tree-r08` identifica evidência de implementação local além da
-base. `candidate` é integração explicitamente ausente na revisão-base; código
-implementado e conectado deve ser classificado como `verified`.
+em 2026-12-15. As revisões seguintes deste mapa são commits locais confirmados:
+R08.1B `ac88393a6a19aeb5530b0f1eed51c76720ac65ea`, R09
+`d06f0b7c74f2d48626cbc4dc925d84b317360dd1`, R10 `765b047f9998fae313d665a2c3ef629c9272d221`
+com correção de filtros `07c1e085150e5e971ac0c0d5ac22dea321007748`, e R11
+`15ee695c097ae7c8d4e1df23b8f75e599e88ffbc`. `verified` significa conferido por
+símbolos e chamadores na revisão indicada; cartões R08 mantêm a data de
+verificação 2026-12-15 e os cartões atualizados apontam SHA e data reais. `candidate`
+descreve ausência na revisão-base; código implementado e conectado na revisão
+posterior passa a `verified`.
 
-R09 adiciona controle de etapa por item, persistido em `order_lines`, com histórico e versão agregada. Processo e efeitos documentam essa alteração local; pedidos sem controle individual mantêm o fluxo por pedido.
+R09 adiciona controle de etapa por item, persistido em `order_lines`, com histórico e versão agregada. Pedidos sem controle individual mantêm o fluxo por pedido.
 
-R10 amplia a bancada operacional e a busca global no checkout local. Indicadores e listas respeitam alcance por módulo; mantenha `remainingByProduct` compatível e use `remainingByCategory` para categorias, com `Avulsos` quando não há produto catalogado.
+R10 amplia a bancada operacional e a busca global; prazos e retirada excluem concluídos e a navegação dos indicadores foi percorrida em navegador. R11 gera PDFs nativos paginados; a OS interna mantém a ficha técnica acessível a produção e oculta custos sem acesso financeiro. Indicadores e listas respeitam alcance por módulo; mantenha `remainingByProduct` compatível e use `remainingByCategory` para categorias, com `Avulsos` quando não há produto catalogado.

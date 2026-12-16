@@ -2,11 +2,11 @@
 type: process
 status: verified
 universe: live
-revision: 3b4d158577c87b52371826a3caa7e0142580fc57
-verified: 2026-12-15
+revision: 15ee695c097ae7c8d4e1df23b8f75e599e88ffbc
+verified: 2026-12-16
 ---
 # Processo: ativos e documentos do pedido
 
-O atendimento interno pode anexar arquivos, registrar personalizações por unidade e criar versões de arte. Rotas de download são limitadas ao pedido e à unidade do usuário. Os três documentos determinísticos são impressos como HTML pronto para PDF; os documentos de cliente usam uma lista de campos sem custos, margens ou notas internas. [order-assets](../../server/order-assets.mjs) · [permissoes](../../server/permissoes.mjs)
+O atendimento pode anexar arquivos, registrar personalizações por unidade e criar versões de arte. Rotas respeitam o pedido, a unidade e o alcance do usuário. A OS interna também atende produção sem permissão financeira: preserva especificações, personalizações e notas internas, mas mostra custos apenas com `financeiro:ver` e `verValores`. Fontes: [assets e rotas](../../server/order-assets.mjs#L225), [regra de permissão](../../server/permissoes.mjs#L515), [alcance da proposta](../../server/alcance.mjs#L282).
 
-Documentos são gerados como PDF no servidor por `orderPdf`, com três variantes: orçamento, ordem de serviço do cliente e ordem interna. A resposta usa `application/pdf`; não depende da caixa de impressão do navegador. [Gerador e rotas](../../server/order-assets.mjs)
+R11 gera PDFs nativos paginados com identidade D'ARTES, quebra de texto e rodapé. A OS do cliente e o orçamento do pedido mostram valores de venda sem custos nem notas internas. Antes da conversão, `GET /api/proposals/:id/documents/quotation` lê os itens negociados de `proposta_itens`; respeita o alcance de propostas e oculta valores sem `verValores`. O download está ligado ao detalhe da proposta e mantém o fluxo de conversão separado. [Gerador de páginas](../../server/order-assets.mjs#L114), [orçamento de proposta](../../server/order-assets.mjs#L156), [OS e orçamento de pedido](../../server/order-assets.mjs#L178), [rotas PDF](../../server/order-assets.mjs#L257), [teste focado](../../scripts/test-order-documents-r11.mjs), [teste de navegador](../../scripts/e2e-r11-proposal-pdf.mjs).

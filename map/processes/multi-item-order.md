@@ -2,8 +2,8 @@
 type: process
 status: verified
 universe: live
-revision: 3b4d158577c87b52371826a3caa7e0142580fc57
-verified: 2026-12-15
+revision: ac88393a6a19aeb5530b0f1eed51c76720ac65ea
+verified: 2026-12-16
 ---
 # Criação, atualização e recuperação de pedido multi-item
 

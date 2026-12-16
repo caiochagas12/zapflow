@@ -2,7 +2,7 @@
 type: object
 status: verified
 universe: live
-revision: working-tree-r10
+revision: 07c1e085150e5e971ac0c0d5ac22dea321007748
 verified: 2026-12-16
 ---
 # Espaço operacional

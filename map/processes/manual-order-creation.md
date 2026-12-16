@@ -2,8 +2,8 @@
 type: process
 status: verified
 universe: live
-revision: working-tree-r08
-verified: 2026-12-15
+revision: ac88393a6a19aeb5530b0f1eed51c76720ac65ea
+verified: 2026-12-16
 ---
 # Criação manual de pedido operacional
 
