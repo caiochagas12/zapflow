@@ -184,7 +184,7 @@ import {
   WeekPillBars,
 } from './components/BentoWidgets';
 
-type NavTab = 'mesa' | 'equipe' | 'dashboard' | 'gestao' | 'contratos' | 'inbox' | 'kanban' | 'proposals' | 'customers' | 'processos' | 'tracking' | 'cash' | 'workflow' | 'agents' | 'operations' | 'catalog' | 'meetings' | 'connections' | 'pedagio' | 'rede' | 'chat';
+type NavTab = 'mesa' | 'equipe' | 'dashboard' | 'gestao' | 'contratos' | 'inbox' | 'kanban' | 'pedidos' | 'calendario' | 'proposals' | 'customers' | 'processos' | 'tracking' | 'cash' | 'workflow' | 'agents' | 'operations' | 'catalog' | 'meetings' | 'connections' | 'pedagio' | 'rede' | 'chat';
 type AgentsSubTab = 'consulta' | 'mapa' | 'biblioteca' | 'conectadas' | 'agentes' | 'skills';
 type ConnSubTab = 'wa' | 'voice' | 'ai' | 'mcp';
 type CashSubTab = 'visao' | 'pix' | 'custos' | 'estoque' | 'previa';
@@ -196,6 +196,8 @@ const NAV_TABS: NavTab[] = [
   'gestao',
   'inbox',
   'kanban',
+  'pedidos',
+  'calendario',
   'proposals',
   'contratos',
   'customers',
@@ -256,8 +258,10 @@ const SCREEN_META: Record<NavTab, { overline: string; title: string; subtitle: s
   equipe: { overline: 'Equipe', title: 'Calendário e mural', subtitle: '' },
   dashboard: { overline: 'Visão Geral', title: 'Painel da unidade', subtitle: '' },
   inbox: { overline: 'Atendimento', title: 'Conversas', subtitle: '' },
-  kanban: { overline: 'Pipeline', title: 'Funil', subtitle: '' },
-  proposals: { overline: 'Comercial', title: 'Propostas', subtitle: '' },
+  kanban: { overline: 'Operação', title: 'Produção', subtitle: '' },
+  pedidos: { overline: 'Operação', title: 'Pedidos', subtitle: '' },
+  calendario: { overline: 'Entregas', title: 'Calendário', subtitle: '' },
+  proposals: { overline: 'Comercial', title: 'Orçamentos', subtitle: '' },
   customers: { overline: 'Carteira', title: 'Clientes', subtitle: '' },
   processos: { overline: 'Operação', title: 'Processos', subtitle: '' },
   gestao: { overline: 'Gestão', title: 'Central de gestão', subtitle: '' },
@@ -413,7 +417,7 @@ export default function App() {
   const [pixCity, setPixCity] = useState('SAO PAULO');
 
   // Bloco 2: Funil Operacional, Estoque, Fornecedores & Caixa
-  const [funnelMode, setFunnelMode] = useState<'comercial' | 'operacional'>('comercial');
+  const [funnelMode, setFunnelMode] = useState<'comercial' | 'operacional'>('operacional');
   const [showNewOrder, setShowNewOrder] = useState(false);
   const [ordCustomer, setOrdCustomer] = useState('');
   const [ordProdId, setOrdProdId] = useState('');
@@ -757,6 +761,8 @@ export default function App() {
     gestao: ['painel'],
     inbox: ['conversas'],
     kanban: ['funil'],
+    pedidos: ['funil'],
+    calendario: ['funil'],
     proposals: ['propostas'],
     contratos: ['contratos'],
     customers: ['clientes'],
@@ -1724,7 +1730,9 @@ export default function App() {
     const query = skillSearch.trim().toLowerCase();
     return matchesCategory && (!query || `${skill.name} ${skill.description} ${skill.category}`.toLowerCase().includes(query));
   });
-  const meta = tab === 'agents' && (agentsSubTab === 'agentes' || agentsSubTab === 'skills')
+  const mesaTitle = podeAba('kanban') ? 'Minha Bancada' : 'Minha mesa';
+  const meta = tab === 'mesa' ? { ...SCREEN_META.mesa, title: mesaTitle }
+    : tab === 'agents' && (agentsSubTab === 'agentes' || agentsSubTab === 'skills')
     ? { ...SCREEN_META[tab], title: 'Agentes' }
     : SCREEN_META[tab];
   const mcpSnippet = JSON.stringify(
@@ -1798,13 +1806,48 @@ export default function App() {
             <button
               className={`nav-item ${tab === 'mesa' ? 'active' : ''}`}
               type="button"
-              title="Minha mesa: o meu dia"
+              title={mesaTitle}
               onClick={() => setTab('mesa')}
             >
               <span className="nav-item-left">
                 <Sun size={17} />
-                {!sidebarMini && 'Minha mesa'}
+                {!sidebarMini && mesaTitle}
               </span>
+            </button>
+            {([
+              ['proposals', 'Orçamentos', FileText],
+              ['kanban', 'Produção', Layers],
+              ['pedidos', 'Pedidos', ListChecks],
+              ['calendario', 'Calendário', CalendarRange],
+            ] as const).map(([id, label, Icon]) => podeAba(id) && (
+              <button key={id} className={`nav-item ${tab === id ? 'active' : ''}`}
+                type="button" title={label} aria-label={label} onClick={() => setTab(id)}>
+                <span className="nav-item-left">
+                  <Icon size={17} />
+                  {!sidebarMini && label}
+                </span>
+                {!sidebarMini && id === 'pedidos' && <span className="nav-count">{data.orders.filter(o => o.op_stage !== 'cancelado').length}</span>}
+              </button>
+            ))}
+            <button
+              hidden={!podeAba('cash')}
+              className={`nav-item ${tab === 'cash' ? 'active' : ''}`}
+              type="button"
+              title="Financeiro"
+              onClick={() => setTab('cash')}
+            >
+              <span className="nav-item-left">
+                <Wallet size={17} />
+                {!sidebarMini && 'Financeiro'}
+              </span>
+              {!sidebarMini && (data.unifiedMetrics?.sidebar.financeAlerts ?? data.dailyClose.lowStock.length) > 0 && (
+                <span className="nav-badge-red" title="Títulos vencidos e alertas de estoque">
+                  {data.unifiedMetrics?.sidebar.financeAlerts ?? data.dailyClose.lowStock.length}
+                </span>
+              )}
+              {sidebarMini && (data.unifiedMetrics?.sidebar.financeAlerts ?? data.dailyClose.lowStock.length) > 0 && (
+                <span className="nav-badge-dot">{data.unifiedMetrics?.sidebar.financeAlerts ?? data.dailyClose.lowStock.length}</span>
+              )}
             </button>
             <button
               hidden={!podeAba('inbox')}
@@ -1857,36 +1900,6 @@ export default function App() {
               )}
             </button>
             <button
-              hidden={!podeAba('kanban')}
-              className={`nav-item ${tab === 'kanban' ? 'active' : ''}`}
-              type="button"
-              title="Funil & Pedidos"
-              onClick={() => setTab('kanban')}
-            >
-              <span className="nav-item-left">
-                <Layers size={17} />
-                {!sidebarMini && 'Funil & Pedidos'}
-              </span>
-              {!sidebarMini && (
-                <span className="nav-count" title="Negociações e pedidos ativos">
-                  {data.unifiedMetrics?.sidebar.kanbanActive ?? (data.contacts.length + data.orders.length)}
-                </span>
-              )}
-            </button>
-            <button
-              hidden={!podeAba('proposals')}
-              className={`nav-item ${tab === 'proposals' ? 'active' : ''}`}
-              type="button"
-              title="Propostas"
-              onClick={() => setTab('proposals')}
-            >
-              <span className="nav-item-left">
-                <FileText size={17} />
-                {!sidebarMini && 'Propostas'}
-              </span>
-              {!sidebarMini && <span className="nav-count">{data.unifiedMetrics?.sidebar.proposals ?? data.proposals.length}</span>}
-            </button>
-            <button
               hidden={!podeAba('contratos')}
               className={`nav-item ${tab === 'contratos' ? 'active' : ''}`}
               type="button"
@@ -1934,26 +1947,6 @@ export default function App() {
                 <Radar size={17} />
                 {!sidebarMini && 'Rastreamento'}
               </span>
-            </button>
-            <button
-              hidden={!podeAba('cash')}
-              className={`nav-item ${tab === 'cash' ? 'active' : ''}`}
-              type="button"
-              title="Financeiro"
-              onClick={() => setTab('cash')}
-            >
-              <span className="nav-item-left">
-                <Wallet size={17} />
-                {!sidebarMini && 'Financeiro'}
-              </span>
-              {!sidebarMini && (data.unifiedMetrics?.sidebar.financeAlerts ?? data.dailyClose.lowStock.length) > 0 && (
-                <span className="nav-badge-red" title="Títulos vencidos e alertas de estoque">
-                  {data.unifiedMetrics?.sidebar.financeAlerts ?? data.dailyClose.lowStock.length}
-                </span>
-              )}
-              {sidebarMini && (data.unifiedMetrics?.sidebar.financeAlerts ?? data.dailyClose.lowStock.length) > 0 && (
-                <span className="nav-badge-dot">{data.unifiedMetrics?.sidebar.financeAlerts ?? data.dailyClose.lowStock.length}</span>
-              )}
             </button>
             <button
               hidden={!podeAba('catalog')}
@@ -3171,8 +3164,10 @@ export default function App() {
         )}
 
         {/* TELA 2: FUNIL & PEDIDOS — Kanban transacional com drag/reorder, histórico e sync real */}
-        {tab === 'kanban' && (
+        {(tab === 'kanban' || tab === 'pedidos' || tab === 'calendario') && (
           <KanbanModule
+            key={tab}
+            view={tab}
             data={data}
             setData={setData}
             funnelMode={funnelMode}

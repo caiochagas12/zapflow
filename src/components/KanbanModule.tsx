@@ -59,6 +59,7 @@ const fmtDateTime = (iso?: string | null) => {
 interface Props {
   data: BootstrapData;
   setData: React.Dispatch<React.SetStateAction<BootstrapData | null>>;
+  view: 'kanban' | 'pedidos' | 'calendario';
   funnelMode: 'comercial' | 'operacional';
   setFunnelMode: (m: 'comercial' | 'operacional') => void;
   showNewOrder: boolean;
@@ -85,6 +86,7 @@ function boardLines(order: OrderItem) {
 }
 
 export function KanbanModule({
+  view,
   data,
   setData,
   funnelMode,
@@ -130,7 +132,7 @@ export function KanbanModule({
   const assetLine = assetOrder?.items?.find((line) => line.id === assetLineId);
   const [assetBusy, setAssetBusy] = useState(false);
   const [productionBusyLine, setProductionBusyLine] = useState<string | null>(null);
-  const [orderListOpen, setOrderListOpen] = useState(false);
+  const [orderListOpen, setOrderListOpen] = useState(view === 'pedidos');
   const [orderList, setOrderList] = useState<OrderItem[]>([]);
   const [orderListTotal, setOrderListTotal] = useState(0);
   const [orderListPage, setOrderListPage] = useState(1);
@@ -144,7 +146,7 @@ export function KanbanModule({
   const calendarRequest = useRef(0);
   const [orderListQuery, setOrderListQuery] = useState(() => (typeof window !== 'undefined' ? sessionStorage.getItem('zf-order-list-query') || '' : ''));
   const [orderListFilter, setOrderListFilter] = useState(() => (typeof window !== 'undefined' ? sessionStorage.getItem('zf-order-list-filter') || '' : ''));
-  const [deliveryCalendarOpen, setDeliveryCalendarOpen] = useState(false);
+  const [deliveryCalendarOpen, setDeliveryCalendarOpen] = useState(view === 'calendario');
   const [deliveryMonth, setDeliveryMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [deliveryOrders, setDeliveryOrders] = useState<OrderItem[]>([]);
 
@@ -293,6 +295,9 @@ export function KanbanModule({
       if (requestId === calendarRequest.current) toast(error instanceof Error ? error.message : 'Falha ao carregar o calendário.');
     }
   };
+  useEffect(() => {
+    if (deliveryCalendarOpen) void loadDeliveryCalendar(deliveryMonth);
+  }, [deliveryCalendarOpen, deliveryMonth]);
   const deliveryCalendarCells = useMemo(() => {
     const year = deliveryMonth.getFullYear(); const month = deliveryMonth.getMonth(); const first = new Date(year, month, 1);
     const cells: { iso: string; day: number; inMonth: boolean }[] = [];
@@ -607,6 +612,7 @@ export function KanbanModule({
 
   return (
     <div className="miolo" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {view === 'kanban' && <>
       {/* KPIs 100% reais sincronizados com a fonte unificada e Financeiro 3.0 */}
       <div className="bento-grid-4">
         <article className="bento-card bento-dark-accent">
@@ -734,7 +740,7 @@ export function KanbanModule({
           <button
             className={`btn ${deliveryCalendarOpen ? 'btn-acao' : ''}`}
             type="button"
-            onClick={() => { setDeliveryCalendarOpen((v) => !v); void loadDeliveryCalendar(); }}
+            onClick={() => setDeliveryCalendarOpen(v => !v)}
           >
             <CalendarDays size={14} /> Calendário
           </button>
@@ -757,6 +763,7 @@ export function KanbanModule({
         </div>
       </div>
 
+      </>}
       {orderListOpen && (
         <section className="folha" aria-label="Lista de pedidos">
           <div className="folha-titulo"><span>Lista de pedidos</span><span className="muted">{orderListTotal} resultado(s)</span></div>
@@ -781,9 +788,9 @@ export function KanbanModule({
       {deliveryCalendarOpen && (
         <section className="folha" aria-label="Calendário de entregas">
           <div className="folha-titulo">
-            <button type="button" className="btn btn-quieto" aria-label="Mês anterior" onClick={() => { const d = new Date(deliveryMonth.getFullYear(), deliveryMonth.getMonth() - 1, 1); setDeliveryMonth(d); void loadDeliveryCalendar(d); }}>‹</button>
+            <button type="button" className="btn btn-quieto" aria-label="Mês anterior" onClick={() => { const d = new Date(deliveryMonth.getFullYear(), deliveryMonth.getMonth() - 1, 1); setDeliveryMonth(d); }}>‹</button>
             <span>Entregas e prazos · {deliveryMonth.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}</span>
-            <button type="button" className="btn btn-quieto" aria-label="Mês seguinte" onClick={() => { const d = new Date(deliveryMonth.getFullYear(), deliveryMonth.getMonth() + 1, 1); setDeliveryMonth(d); void loadDeliveryCalendar(d); }}>›</button>
+            <button type="button" className="btn btn-quieto" aria-label="Mês seguinte" onClick={() => { const d = new Date(deliveryMonth.getFullYear(), deliveryMonth.getMonth() + 1, 1); setDeliveryMonth(d); }}>›</button>
           </div>
           <div className="table-wrap">
             <div className="kb-calendar-grid" role="grid">
@@ -941,7 +948,7 @@ export function KanbanModule({
         }}
       />}
       {/* ESTEIRA ÚNICA DE PEDIDOS */}
-      {false ? (
+      {view === 'kanban' && (false ? (
         <div className="funil-grade">
           {commercialStages.map((st, stageIdx) => {
             const list = sortContacts(filteredContacts.filter((c) => c.stage === st.id));
@@ -1374,7 +1381,7 @@ export function KanbanModule({
             );
           })}
         </div>
-      )}
+      ))}
 
       {/* Drawer de Histórico de Movimentações do Kanban */}
       {assetOrder && (

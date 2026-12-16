@@ -125,7 +125,7 @@ export function ProposalsModule({
   const [section, setSection] = useState<'docs' | 'templates'>('docs');
   const [typeFilter, setTypeFilter] = useState<'all' | DocType>('all');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [commercialView, setCommercialView] = useState<'lista' | 'kanban' | 'arquivo'>('lista');
+  const [commercialView, setCommercialView] = useState<'lista' | 'kanban' | 'arquivo'>('kanban');
   const [search, setSearch] = useState('');
   useEffect(() => { const q = sessionStorage.getItem('zf-proposal-search-query'); if (q) { setSearch(q); sessionStorage.removeItem('zf-proposal-search-query'); } }, []);
   const [openedId, setOpenedId] = useState<string | null>(null);
@@ -1021,13 +1021,13 @@ export function ProposalsModule({
           <div className="segmentado" role="tablist" aria-label="Tipo">
             <button type="button" role="tab" aria-selected={typeFilter === 'all'} className={typeFilter === 'all' ? 'active' : ''} onClick={() => setTypeFilter('all')}>Todos</button>
             <button type="button" role="tab" aria-selected={typeFilter === 'proposta'} className={typeFilter === 'proposta' ? 'active' : ''} onClick={() => setTypeFilter('proposta')}>Propostas</button>
-            <button type="button" role="tab" aria-selected={typeFilter === 'contrato'} className={typeFilter === 'contrato' ? 'active' : ''} onClick={() => setTypeFilter('contrato')}>Contratos</button>
-            <button type="button" role="tab" aria-selected={typeFilter === 'aviso'} className={typeFilter === 'aviso' ? 'active' : ''} onClick={() => setTypeFilter('aviso')}>Avisos</button>
+            <button type="button" role="tab" aria-selected={typeFilter === 'contrato'} className={typeFilter === 'contrato' ? 'active' : ''} onClick={() => { setTypeFilter('contrato'); setCommercialView('lista'); }}>Contratos</button>
+            <button type="button" role="tab" aria-selected={typeFilter === 'aviso'} className={typeFilter === 'aviso' ? 'active' : ''} onClick={() => { setTypeFilter('aviso'); setCommercialView('lista'); }}>Avisos</button>
           </div>
           <div className="segmentado" role="tablist" aria-label="Visão comercial">
             <button type="button" role="tab" aria-selected={commercialView === 'lista'} className={commercialView === 'lista' ? 'active' : ''} onClick={() => setCommercialView('lista')}>Lista</button>
-            <button type="button" role="tab" aria-selected={commercialView === 'kanban'} className={commercialView === 'kanban' ? 'active' : ''} onClick={() => setCommercialView('kanban')}>Kanban comercial</button>
-            <button type="button" role="tab" aria-selected={commercialView === 'arquivo'} className={commercialView === 'arquivo' ? 'active' : ''} onClick={() => setCommercialView('arquivo')}>Arquivo de perdidos</button>
+            <button type="button" role="tab" aria-selected={commercialView === 'kanban'} className={commercialView === 'kanban' ? 'active' : ''} onClick={() => { setTypeFilter('all'); setCommercialView('kanban'); setSection('docs'); }}>Kanban comercial</button>
+            <button type="button" role="tab" aria-selected={commercialView === 'arquivo'} className={commercialView === 'arquivo' ? 'active' : ''} onClick={() => { setTypeFilter('all'); setCommercialView('arquivo'); setSection('docs'); }}>Arquivo de perdidos</button>
           </div>
         </div>
 
