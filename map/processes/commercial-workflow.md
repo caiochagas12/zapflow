@@ -2,15 +2,18 @@
 type: process
 status: verified
 universe: live
-revision: 3b4d158577c87b52371826a3caa7e0142580fc57
-verified: 2026-12-15
+revision: cf3366181089bc9136560d41487f3f60d54f957f
+verified: 2026-12-16
 ---
 # Orçamento até pedido
 
-1. O orçamento é criado/editado usando `proposals` e `proposta_itens`.
-2. O Kanban usa etapas semânticas: novo orçamento, em elaboração, orçamento enviado, aguardando pagamento, venda confirmada e perdido.
-3. A perda permanece pesquisável e registra transição e motivo opcional.
-4. O aceite existente continua gerando contrato e parcelas.
-5. A conversão cria uma única ordem R01, linhas canônicas, estoque e financeiro idempotentes; se o contrato já é a fonte financeira, não cria recebível duplicado.
+1. O orçamento manual entra em Novo orçamento. O documento e os itens usam `proposals` e `proposta_itens`.
+2. O Kanban ativo tem cinco colunas, de Novo orçamento a Venda confirmada, passando por Em elaboração, Orçamento enviado e Aguardando pagamento.
+3. Marcar como perdido ou registrar uma recusa arquiva o mesmo orçamento. O arquivo permite buscar por cliente, título ou motivo e usa a data da transição em `commercial_history` quando disponível. Cancelar a entrada do motivo mantém o orçamento na coluna atual.
+4. Reabrir devolve o orçamento a Em elaboração como rascunho, preserva os itens e acrescenta uma transição ao histórico. Uma proposta arquivada exige reabertura antes de enviar, aceitar ou converter. Vendas aceitas ou convertidas ficam protegidas contra perda.
+5. O aceite mantém a geração de contrato e parcelas. A conversão cria uma única ordem R01 com linhas canônicas, estoque e financeiro idempotentes. Quando existe contrato, ele continua sendo a fonte financeira.
+6. A lista e o arquivo usam os orçamentos que `/api/bootstrap` entrega conforme o alcance do módulo Propostas. As operações usam as permissões e o alcance das rotas comerciais existentes.
 
-Fontes: [commercial-workflow](../../server/commercial-workflow.mjs) · [contratos](../../server/contratos.mjs) · [proposals UI](../../src/components/ProposalsModule.tsx)
+Após o build, execute `node scripts/e2e-commercial-dartes.mjs` para percorrer o fluxo em memória no Chromium e pela API.
+
+[Fluxo comercial](../../server/commercial-workflow.mjs) · [Contratos](../../server/contratos.mjs) · [Tela de propostas](../../src/components/ProposalsModule.tsx)
