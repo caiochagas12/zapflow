@@ -95,7 +95,7 @@ import { registerCatalogV3Routes } from './catalog-routes-v3.mjs';
 import { applyOrderStockLifecycle, createCatalogProduct } from './catalog-v3.mjs';
 import { insertOrderLines, listOrderLines, normalizeOrderItems, ordersWithLines, syncLegacyOrderAggregate } from './order-lines.mjs';
 import { instantiateProductionChecklists, productionSummary, registerProductionRoutes } from './production-workflow.mjs';
-import { assertProductionAuthorized, initializeOrderPaymentTerms, refreshOrderPaymentTerms, orderFinancialSummary, registerOrderFinancialRoutes } from './order-financial-workflow.mjs';
+import { assertProductionAuthorized, initializeOrderPaymentTerms, refreshOrderPaymentTerms, orderWithFinancialAccess, registerOrderFinancialRoutes } from './order-financial-workflow.mjs';
 import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
 import { fetchGitHubSkill } from './agent-skills.mjs';
@@ -433,7 +433,7 @@ app.get('/api/bootstrap', async (req, res) => {
   const proposals = db.prepare('SELECT p.*, c.name as contact_name FROM proposals p LEFT JOIN contacts c ON c.id = p.contact_id ORDER BY p.created_at DESC').all();
   const meetings = listMeetingsDetailed();
   const suppliers = db.prepare('SELECT * FROM suppliers ORDER BY created_at DESC').all();
-  const orders = ordersWithLines(db.prepare('SELECT * FROM orders ORDER BY sort_order ASC, created_at DESC').all()).map((order) => ({ ...order, production: productionSummary(order.id), financial: orderFinancialSummary(order.id) }));
+  const orders = ordersWithLines(db.prepare('SELECT * FROM orders ORDER BY sort_order ASC, created_at DESC').all()).map((order) => orderWithFinancialAccess(req, order, productionSummary(order.id)));
   const expenses = db.prepare('SELECT * FROM expenses ORDER BY created_at DESC').all();
   // Cabeçalhos das ferramentas levam chave (Authorization, X-Api-Key): a tela só precisa dos nomes.
   const customTools = db.prepare('SELECT * FROM custom_tools ORDER BY created_at DESC').all().map(({ headers_json, ...t }) => ({

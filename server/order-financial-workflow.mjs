@@ -69,6 +69,7 @@ export function orderFinancialSummary(orderId) {
   const entry = orderEntry(orderId);
   const productionException = db.prepare('SELECT id, actor, reason, created_at FROM order_production_exceptions WHERE order_id = ? AND active = 1 ORDER BY created_at DESC LIMIT 1').get(orderId) || null;
   const receivedCents = entry ? Math.max(0, Number(entry.paid_cents || 0) - Number(entry.refunded_cents || 0)) : 0;
+  const exceptionHistory = db.prepare('SELECT id, actor, reason, created_at FROM order_production_exceptions WHERE order_id=? ORDER BY created_at DESC').all(orderId);
   const directCosts = db.prepare('SELECT * FROM order_direct_costs WHERE order_id = ? ORDER BY created_at').all(orderId);
   const costsKnown = directCosts.every((x) => x.status === 'confirmed') && db.prepare("SELECT COUNT(*) as n FROM order_lines WHERE order_id = ? AND cost_status = 'unknown'").get(orderId).n === 0;
   const catalogCostCents = db.prepare('SELECT COALESCE(SUM(COALESCE(unit_cost_cents, 0) * ordered_qty), 0) as c FROM order_lines WHERE order_id = ?').get(orderId)?.c || 0;
@@ -78,7 +79,7 @@ export function orderFinancialSummary(orderId) {
   return {
     orderId, terms: { kind: terms.kind || 'upfront_50', depositRequiredCents: Number(order.deposit_required_cents || terms.depositRequiredCents || 0) },
     receivedCents, outstandingCents: Math.max(0, revenueCents - receivedCents), depositOutstandingCents: Math.max(0, Number(order.deposit_required_cents || 0) - receivedCents),
-    paymentHistory: entry ? db.prepare('SELECT * FROM fin_entry_payments WHERE entry_id = ? ORDER BY created_at').all(entry.id) : [], productionException,
+    paymentHistory: entry ? db.prepare('SELECT * FROM fin_entry_payments WHERE entry_id = ? ORDER BY created_at').all(entry.id) : [], productionException, exceptionHistory,
     directCosts, revenueCents, directCostCents: costsKnown ? totalCostCents : null,
     grossProfitCents: costsKnown ? revenueCents - totalCostCents : null,
     grossMarginPct: costsKnown && revenueCents > 0 ? Number((((revenueCents - totalCostCents) / revenueCents) * 100).toFixed(2)) : null,
@@ -98,9 +99,10 @@ export function assertProductionAuthorized(orderId) {
   return { ...summary, exception };
 }
 
-export function authorizeProductionException(orderId, { actor = 'owner', reason = '' } = {}) {
-  if (!['owner', 'gestor', 'admin'].includes(String(actor).toLowerCase())) throw Object.assign(new Error('Apenas gestor ou dono pode autorizar a produção.'), { statusCode: 403 });
+export function authorizeProductionException(orderId, { actor = 'owner', actorRole = actor, reason = '' } = {}) {
+  if (!['owner', 'gestor', 'admin'].includes(String(actorRole).toLowerCase())) throw Object.assign(new Error('Apenas gestor ou dono pode autorizar a produção.'), { statusCode: 403 });
   const text = String(reason || '').trim(); if (!text) throw Object.assign(new Error('Motivo da exceção é obrigatório.'), { statusCode: 400 });
+  if (!db.prepare('SELECT 1 FROM orders WHERE id=?').get(orderId)) throw Object.assign(new Error('Pedido não encontrado.'), { statusCode: 404 });
   const id = uid('opex');
   db.prepare('INSERT INTO order_production_exceptions (id, order_id, actor, reason, created_at, active) VALUES (?, ?, ?, ?, ?, 1)').run(id, orderId, actor, text, new Date().toISOString());
   return orderFinancialSummary(orderId);
@@ -109,6 +111,7 @@ export function authorizeProductionException(orderId, { actor = 'owner', reason 
 export function addOrderDirectCost(orderId, { title, amountCents, amount, status = 'confirmed', originRefId = null, actor = 'owner' } = {}) {
   const cleanTitle = String(title || '').trim(); const cents = amountCents !== undefined ? Math.round(Number(amountCents)) : amount === undefined && status === 'unknown' ? 0 : toCents(amount);
   if (!cleanTitle || !(cents >= 0) || (status !== 'unknown' && !(cents > 0)) || !['unknown', 'estimated', 'confirmed'].includes(status)) throw Object.assign(new Error('Custo direto inválido.'), { statusCode: 400 });
+  if (!db.prepare('SELECT 1 FROM orders WHERE id=?').get(orderId)) throw Object.assign(new Error('Pedido não encontrado.'), { statusCode: 404 });
   const id = uid('odc'); const now = new Date().toISOString();
   try { db.prepare('INSERT INTO order_direct_costs (id, order_id, title, amount_cents, status, origin_ref_id, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, orderId, cleanTitle, cents, status, originRefId, actor, now); }
   catch (err) { if (originRefId && db.prepare('SELECT * FROM order_direct_costs WHERE order_id = ? AND origin_ref_id = ?').get(orderId, originRefId)) return orderFinancialSummary(orderId); throw err; }
@@ -116,10 +119,36 @@ export function addOrderDirectCost(orderId, { title, amountCents, amount, status
 }
 
 export function registerOrderFinancialRoutes(app) {
-  app.get('/api/orders/:id/financial', (req, res) => { const out = orderFinancialSummary(req.params.id); if (!out) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); res.json({ ok: true, ...out }); });
+  app.use(['/api/orders/:id/financial', '/api/orders/:id/direct-costs', '/api/orders/:id/production-exception'], (req, res, next) => {
+    if (!canSeeOrderFinance(req)) return res.status(403).json({ ok: false, error: 'Acesso financeiro necessário.' });
+    next();
+  });
+  app.get('/api/orders/:id/financial', (req, res) => { const out = orderFinancialSummary(req.params.id); if (!out) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); res.json({ ok: true, ...out, canRecordCost: req.authType !== 'session' || pode(req.permissoes, 'financeiro', 'criar'), canAuthorizeException: ['owner', 'gestor', 'admin'].includes(String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner')).toLowerCase()) }); });
   app.patch('/api/orders/:id/payment-terms', (req, res) => { try { res.json({ ok: true, ...setOrderPaymentTerms(req.params.id, { kind: req.body?.kind, customDepositCents: req.body?.customDepositCents }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
-  app.post('/api/orders/:id/production-exception', (req, res) => { try { const actor = String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner')); res.status(201).json({ ok: true, ...authorizeProductionException(req.params.id, { actor, reason: req.body?.reason }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
+  app.post('/api/orders/:id/production-exception', (req, res) => { try { const actor = String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner')); res.status(201).json({ ok: true, ...authorizeProductionException(req.params.id, { actor: String(req.authUser?.id || actor), actorRole: actor, reason: req.body?.reason }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.post('/api/orders/:id/direct-costs', (req, res) => { try { res.status(201).json({ ok: true, ...addOrderDirectCost(req.params.id, { ...req.body, amountCents: req.body?.amountCents ?? req.body?.amount_cents, actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.post('/api/orders/:id/payment', (req, res) => { try { const entry = orderEntry(req.params.id); if (!entry) return res.status(404).json({ ok: false, error: 'Recebível não encontrado.' }); res.json({ ok: true, ...registerEntryPayment(entry.id, { ...(req.body || {}), actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.post('/api/orders/:id/refund', (req, res) => { try { const entry = orderEntry(req.params.id); if (!entry) return res.status(404).json({ ok: false, error: 'Recebível não encontrado.' }); res.json({ ok: true, ...registerEntryRefund(entry.id, { ...(req.body || {}), actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
+}
+import { pode } from './permissoes.mjs';
+
+export function canSeeOrderFinance(req) {
+  return req.authType !== 'session' || (req.permissoes?.verValores !== false && pode(req.permissoes, 'financeiro', 'ver'));
+}
+
+export function maskProductionCosts(req, summary) {
+  if (canSeeOrderFinance(req)) return summary;
+  return { ...summary, lines: summary.lines.map((line) => ({ ...line, unit_cost_cents: null, cost_status: 'unknown' })) };
+}
+
+export function orderWithFinancialAccess(req, order, production) {
+  if (canSeeOrderFinance(req)) return { ...order, production, financial: orderFinancialSummary(order.id) };
+  return {
+    ...order,
+    unit_cost: null,
+    total_cost: null,
+    items: order.items.map((line) => ({ ...line, unit_cost_cents: null, cost_status: 'unknown' })),
+    production: maskProductionCosts(req, production),
+    financial: null,
+  };
 }

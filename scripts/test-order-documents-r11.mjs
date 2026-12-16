@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { startTestServer } from './lib/servidor-de-teste.mjs';
 
 const t = await startTestServer();
@@ -61,6 +61,17 @@ try {
   const unitId = (await ok('/api/rede')).unidadeAtual.id;
   await ok('/api/rede/pessoas', { method: 'POST', body: { nome: 'Pessoa R11', email: 'pdf-r11@teste.local', senha: 'SenhaForte123', acessos: [{ tipo: 'unidade', alvoId: unitId, cargoId: restrictedRole.id }] } });
   const limited = t.novoCliente(); await limited.entrar('pdf-r11@teste.local', 'SenhaForte123');
+  assert.equal((await limited(`/api/orders/${order.id}/financial`)).status, 403);
+  assert.equal((await limited(`/api/orders/${order.id}/direct-costs`, { method: 'POST', body: { title: 'Custo proibido', amountCents: 1234 } })).status, 403);
+  assert.equal((await limited(`/api/orders/${order.id}/production-exception`, { method: 'POST', body: { reason: 'Exceção proibida' } })).status, 403);
+  const visibleOrder = (await ok('/api/bootstrap', undefined, limited)).orders.find((entry) => entry.id === order.id);
+  assert.equal(visibleOrder.financial, null);
+  assert.equal(visibleOrder.items.find((entry) => entry.id === line.id).unit_cost_cents, null);
+  const listedOrder = (await ok('/api/operations/orders', undefined, limited)).orders.find((entry) => entry.id === order.id);
+  assert.equal(listedOrder.financial, null);
+  assert.equal(listedOrder.items.find((entry) => entry.id === line.id).unit_cost_cents, null);
+  const production = await ok(`/api/production/orders/${order.id}`, undefined, limited);
+  assert.equal(production.lines.find((entry) => entry.id === line.id).unit_cost_cents, null);
   const safeQuote = await pdf(`/api/proposals/${proposal.id}/documents/quotation`, limited);
   assert.doesNotMatch(safeQuote, /R\$ 34\.50|R\$ 67\.00/);
   const safeOrderPdf = await pdf(`/api/orders/${order.id}/documents/service-order`, limited);

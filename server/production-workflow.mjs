@@ -1,5 +1,5 @@
 import { db, getSetting, setSetting, uid, aoAbrirUnidade } from './db.mjs';
-import { assertProductionAuthorized } from './order-financial-workflow.mjs';
+import { assertProductionAuthorized, maskProductionCosts } from './order-financial-workflow.mjs';
 import { assertArtworkAuthorized } from './order-assets.mjs';
 
 export const PRODUCTION_STAGES = [
@@ -202,19 +202,19 @@ export function updateProductionProgress({ orderId, lineId, completedQty, cancel
 
 export function registerProductionRoutes(app) {
   app.get('/api/production/stages', (_req, res) => res.json({ ok: true, stages: getProductionStages(), active: activeProductionStages() }));
-  app.get('/api/production/orders/:id', (req, res) => res.json({ ok: true, orderId: req.params.id, ...productionSummary(req.params.id) }));
+  app.get('/api/production/orders/:id', (req, res) => res.json({ ok: true, orderId: req.params.id, ...maskProductionCosts(req, productionSummary(req.params.id)) }));
   app.patch('/api/production/orders/:id/mode', (req, res) => {
-    try { res.json({ ok: true, ...setProductionMode({ orderId: req.params.id, mode: String(req.body?.mode || ''), expectedVersion: req.body?.expectedVersion }) }); }
+    try { res.json({ ok: true, ...maskProductionCosts(req, setProductionMode({ orderId: req.params.id, mode: String(req.body?.mode || ''), expectedVersion: req.body?.expectedVersion })) }); }
     catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message, code: err.code, currentVersion: err.currentVersion }); }
   });
   app.patch('/api/production/orders/:id/lines/:lineId/stage', (req, res) => {
     try {
       const actor = String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner'));
-      res.json({ ok: true, ...moveProductionLine({ orderId: req.params.id, lineId: req.params.lineId, toStage: String(req.body?.toStage || ''), expectedVersion: req.body?.expectedVersion, override: Boolean(req.body?.override), overrideReason: String(req.body?.overrideReason || ''), actor }) });
+      res.json({ ok: true, ...maskProductionCosts(req, moveProductionLine({ orderId: req.params.id, lineId: req.params.lineId, toStage: String(req.body?.toStage || ''), expectedVersion: req.body?.expectedVersion, override: Boolean(req.body?.override), overrideReason: String(req.body?.overrideReason || ''), actor })) });
     } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message, code: err.code, currentVersion: err.currentVersion }); }
   });
   app.post('/api/production/orders/:id/progress', (req, res) => {
-    try { res.json({ ok: true, ...updateProductionProgress({ orderId: req.params.id, lineId: req.body?.lineId, completedQty: req.body?.completedQty, cancelledQty: req.body?.cancelledQty, expectedVersion: req.body?.expectedVersion }) }); }
+    try { res.json({ ok: true, ...maskProductionCosts(req, updateProductionProgress({ orderId: req.params.id, lineId: req.body?.lineId, completedQty: req.body?.completedQty, cancelledQty: req.body?.cancelledQty, expectedVersion: req.body?.expectedVersion })) }); }
     catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message, code: err.code, currentVersion: err.currentVersion }); }
   });
   app.post('/api/production/orders/:id/blockers', (req, res) => {
@@ -233,7 +233,7 @@ export function registerProductionRoutes(app) {
     if (!Number.isInteger(index) || !items[index] || typeof done !== 'boolean') return res.status(400).json({ ok: false, error: 'Tarefa inválida.' });
     items[index].done = done;
     db.prepare('UPDATE production_checklists SET items_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(items), new Date().toISOString(), checklist.id);
-    res.json({ ok: true, ...productionSummary(req.params.id) });
+    res.json({ ok: true, ...maskProductionCosts(req, productionSummary(req.params.id)) });
   });
   app.patch('/api/production/blockers/:id', (req, res) => {
     const row = db.prepare('SELECT * FROM production_blockers WHERE id = ?').get(req.params.id);

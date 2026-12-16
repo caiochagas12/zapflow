@@ -1,3 +1,4 @@
+import OrderFinancialPanel from './OrderFinancialPanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MaisItens } from './ui/AosPoucos';
 import { NewOrderForm } from './NewOrderForm';
@@ -1301,6 +1302,7 @@ export function KanbanModule({
                 <div key={blocker.id}><span>{blocker.reason}</span> <button type="button" className="btn" disabled={assetBusy} onClick={() => void productionMutation(`/api/production/blockers/${blocker.id}`, 'PATCH', {})}>Resolver bloqueio</button></div>
               ))}
             </section>
+            <OrderFinancialPanel key={assetOrder.id} orderId={assetOrder.id} />
             <label>Item <select value={assetLineId} onChange={(event) => { setAssetLineId(event.target.value); setAssetPersonalizationId(''); setAssetUnit(1); }}>
               {assetOrder.items?.map((line) => <option key={line.id} value={line.id}>{line.item_name}</option>)}
             </select></label>
