@@ -1937,56 +1937,73 @@ app.patch('/api/orders/:id', (req, res) => {
   }
 
   let moveResult = null;
-  if (op_stage !== undefined && op_stage !== cur.op_stage) {
-    try {
-      moveResult = moveKanbanCard({
-        board: 'operational',
-        entityId: cur.id,
-        toStage: String(op_stage),
-        toIndex: toIndex !== undefined ? toIndex : null,
-        actor: 'owner',
-        override: Boolean(override),
-        overrideReason: String(overrideReason || ''),
-      });
-    } catch (err) {
-      return res.status(err.statusCode || 400).json({ ok: false, error: err.message });
-    }
-  }
-
+  let normalized = null;
+  let reconciled = null;
   if (Array.isArray(items)) {
-    const existingLines = listOrderLines(cur.id);
-    if (existingLines.some((line) => ['reserved', 'deducted'].includes(line.stock_state))) {
+    if (currentLines.some((line) => ['reserved', 'deducted'].includes(line.stock_state))) {
       return res.status(409).json({ ok: false, error: 'Itens com estoque reservado ou baixado não podem ser substituídos; ajuste a quantidade por item.' });
     }
-    let normalized;
-    try { normalized = normalizeOrderItems({ items: items.map((item) => ({ ...item, product_price: item.product_id ? db.prepare('SELECT price FROM products WHERE id = ?').get(item.product_id)?.price : undefined })) }); }
+    try {
+      normalized = normalizeOrderItems({ items: items.map((item) => ({ ...item, product_price: item.product_id ? db.prepare('SELECT price FROM products WHERE id = ?').get(item.product_id)?.price : undefined })) });
+      const seen = new Set();
+      const used = new Set();
+      const explicitIds = new Set(normalized.lines.map((line) => line.id == null || line.id === '' ? null : String(line.id)).filter(Boolean));
+      reconciled = normalized.lines.map((line) => {
+        let id = line.id == null || line.id === '' ? null : String(line.id);
+        if (id) {
+          if (seen.has(id)) throw Object.assign(new Error('ID de item duplicado.'), { statusCode: 400 });
+          seen.add(id);
+          if (!currentLines.some((existing) => existing.id === id)) throw Object.assign(new Error('ID de item não pertence a este pedido ou unidade.'), { statusCode: 400 });
+          used.add(id);
+        } else {
+          const matches = currentLines.filter((existing) => !used.has(existing.id) && !explicitIds.has(existing.id) && existing.product_id === (line.product_id || null) && existing.variant_id === (line.variant_id || null) && existing.item_name === (line.item_name || 'Pedido'));
+          if (matches.length === 1) { id = matches[0].id; used.add(id); }
+          else if (matches.length > 1) throw Object.assign(new Error('Identidade de item ambígua; informe o ID da linha.'), { statusCode: 400 });
+        }
+        return { ...line, id };
+      });
+      const removed = currentLines.filter((line) => !used.has(line.id));
+      for (const line of removed) {
+        const linked = ['order_attachments:order_line_id', 'order_personalizations:order_line_id', 'artwork_versions:order_line_id', 'production_checklists:order_line_id', 'order_item_snapshots:line_id'].some((field) => {
+          const [table, column] = field.split(':');
+          return db.prepare(`SELECT 1 FROM ${table} WHERE ${column} = ? LIMIT 1`).get(line.id);
+        });
+        if (linked || line.completed_qty || line.cancelled_qty || line.unit_cost_cents !== null) throw Object.assign(new Error('Não é possível remover item com vínculos, progresso ou custo histórico.'), { statusCode: 409 });
+      }
+    }
     catch (err) { return res.status(err.statusCode || 400).json({ ok: false, error: err.message }); }
     const paid = db.prepare('SELECT paid_cents, refunded_cents FROM fin_entries WHERE order_id=?').get(cur.id);
     if (Number(paid?.paid_cents || 0) - Number(paid?.refunded_cents || 0) > normalized.totalCents - Number(cur.discount_cents || 0) + Number(cur.freight_cents || 0)) return res.status(409).json({ ok: false, error: 'Novo total menor que o valor já recebido.' });
-    try {
-      db.exec('BEGIN');
-      db.prepare('DELETE FROM order_lines WHERE order_id = ?').run(cur.id);
-      insertOrderLines(cur.id, normalized.lines, new Date().toISOString());
+  }
+
+  try {
+    db.exec('BEGIN');
+    if (op_stage !== undefined && op_stage !== cur.op_stage) moveResult = moveKanbanCard({ board: 'operational', entityId: cur.id, toStage: String(op_stage), toIndex: toIndex !== undefined ? toIndex : null, actor: 'owner', override: Boolean(override), overrideReason: String(overrideReason || ''), skipTransaction: true });
+    if (Array.isArray(items)) {
+      const now = new Date().toISOString();
+      const update = db.prepare(`UPDATE order_lines SET product_id=?,variant_id=?,item_name=?,ordered_qty=?,unit=?,unit_price_cents=?,line_total_cents=?,updated_at=? WHERE id=? AND order_id=?`);
+      const retained = new Set();
+      for (const line of reconciled) {
+        if (line.id) {
+          update.run(line.product_id || null, line.variant_id || null, line.item_name || 'Pedido', line.quantity, line.unit || 'un', line.unit_price_cents, line.line_total_cents, now, line.id, cur.id);
+          retained.add(line.id);
+        } else insertOrderLines(cur.id, [line], now);
+      }
+      for (const line of currentLines) if (!retained.has(line.id) && !reconciled.some((entry) => entry.id === line.id)) db.prepare('DELETE FROM order_lines WHERE id=? AND order_id=?').run(line.id, cur.id);
       syncLegacyOrderAggregate(cur.id);
       refreshOrderPaymentTerms(cur.id);
       if (!cur.source_contract_id) syncOrderToFinance(db.prepare('SELECT * FROM orders WHERE id=?').get(cur.id));
-      db.exec('COMMIT');
-    } catch (err) {
-      try { db.exec('ROLLBACK'); } catch {}
-      return res.status(400).json({ ok: false, error: err.message });
     }
-  }
 
   if (notes !== undefined || quantity !== undefined || total_amount !== undefined) {
     const nextQty = quantity !== undefined ? Math.max(1, Number(quantity) || 1) : cur.quantity;
     const nextAmount = total_amount !== undefined ? Number(total_amount) : cur.total_amount;
     const paid = db.prepare('SELECT paid_cents, refunded_cents FROM fin_entries WHERE order_id=?').get(cur.id);
-    if (Math.round(nextAmount * 100) < Number(paid?.paid_cents || 0) - Number(paid?.refunded_cents || 0)) return res.status(409).json({ ok: false, error: 'Novo total menor que o valor já recebido.' });
+    if (Math.round(nextAmount * 100) < Number(paid?.paid_cents || 0) - Number(paid?.refunded_cents || 0)) throw Object.assign(new Error('Novo total menor que o valor já recebido.'), { statusCode: 409 });
     const nextNotes = notes !== undefined ? String(notes) : cur.notes;
     const latest = db.prepare('SELECT * FROM orders WHERE id = ?').get(cur.id);
     const stockTouched = latest.product_id && ['reserved', 'deducted'].includes(latest.stock_state);
     try {
-      db.exec('BEGIN');
       // Quantidade mudou com estoque já reservado/baixado: desfaz o movimento da quantidade
       // antiga e refaz com a nova (o retrato de composição/custo é refeito junto).
       if (stockTouched && nextQty !== Number(latest.quantity)) {
@@ -2021,14 +2038,16 @@ app.patch('/api/orders/:id', (req, res) => {
         refreshOrderPaymentTerms(cur.id);
         if (!cur.source_contract_id) syncOrderToFinance(db.prepare('SELECT * FROM orders WHERE id=?').get(cur.id));
       }
-      db.exec('COMMIT');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      return res.status(400).json({ ok: false, error: err.message });
-    }
+    } catch (err) { throw err; }
   }
 
-  if (expectedVersion !== undefined) db.prepare('UPDATE orders SET aggregate_version = aggregate_version + 1, updated_at = ? WHERE id = ?').run(new Date().toISOString(), cur.id);
+    if (expectedVersion !== undefined) db.prepare('UPDATE orders SET aggregate_version = aggregate_version + 1, updated_at = ? WHERE id = ?').run(new Date().toISOString(), cur.id);
+    db.exec('COMMIT');
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch {}
+    return res.status(err.statusCode || 400).json({ ok: false, error: err.message });
+  }
+
   const finalOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(cur.id);
   res.json({ ok: true, ...ordersWithLines([finalOrder])[0], version: Number(finalOrder.aggregate_version || 1), paymentNotice: moveResult?.paymentNotice || null, stockRestored: moveResult?.stockRestored || false });
 });

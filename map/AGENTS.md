@@ -10,8 +10,8 @@
 - Matriz E01–E14 → `npm run e2e:r07.2c` com `E2E_BASE_URL` apontando para uma instância descartável.
 - Ensaio de migração/recuperação → `npm run migration:r07.3` em volume descartável, sem usar `data/` operacional.
 
-Base de revisão: HEAD R08 `3b4d158577c87b52371826a3aa7e0142580fc57`, verificado
+Base de revisão: R08 `3b4d158577c87b52371826a3caa7e0142580fc57`, verificada
 em 2026-12-15. `verified` significa conferido por símbolos e chamadores nessa
-revisão. `candidate` é somente integração ausente no código-base; não classificar
-como candidate módulos implementados. Mudanças locais em `server/index.mjs` e
-`server/kanban.mjs` são overlays e não alteram a identidade dos cards HEAD.
+revisão. `working-tree-r08` identifica evidência de implementação local além da
+base. `candidate` é integração explicitamente ausente na revisão-base; código
+implementado e conectado deve ser classificado como `verified`.

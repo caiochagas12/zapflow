@@ -162,6 +162,7 @@ export function moveKanbanCard({
   override = false,
   overrideReason = '',
   expectedVersion,
+  skipTransaction = false,
 }) {
   if (!['commercial', 'operational'].includes(board)) {
     const err = new Error('Quadro inválido. Use "commercial" ou "operational".');
@@ -314,7 +315,7 @@ export function moveKanbanCard({
   let financeSyncNote = '';
   let stockRestored = false;
 
-  db.exec('BEGIN');
+  if (!skipTransaction) db.exec('BEGIN');
   try {
     db.prepare('UPDATE orders SET op_stage = ?, sort_order = ?, aggregate_version = aggregate_version + 1, updated_at = ? WHERE id = ?').run(
       toStage,
@@ -413,9 +414,9 @@ export function moveKanbanCard({
       }
     }
 
-    db.exec('COMMIT');
+    if (!skipTransaction) db.exec('COMMIT');
   } catch (e) {
-    try { db.exec('ROLLBACK'); } catch {}
+    if (!skipTransaction) try { db.exec('ROLLBACK'); } catch {}
     throw e;
   }
 

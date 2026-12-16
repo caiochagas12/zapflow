@@ -2,7 +2,7 @@
 type: process
 status: verified
 universe: live
-revision: 3b4d158577c87b52371826a3aa7e0142580fc57
+revision: 3b4d158577c87b52371826a3caa7e0142580fc57
 verified: 2026-12-15
 ---
 # Seleção do agente
@@ -15,8 +15,8 @@ Entrada: texto do turno, agentes ativos e configuração. Saída: perfil usado n
 
 ## Modo single
 
-[`getAgentRouting` e `initialAgent`](../../server/agent-routing.mjs#L20) persistem e resolvem modo/agente principal em settings. A rota de configuração valida agente existente e ativo; o painel mostra seletor no modo single. Dentro de [`processIncomingMessage`](../../server/ai.mjs#L793), `initialAgent` escolhe o perfil antes das heurísticas. Contextos de pacote ainda podem ser adicionados ao prompt, mas não substituem o agente. Se o principal estiver ausente/inativo, não chama o LLM e registra indisponibilidade; configuração permanece para recuperação.
+[`saveAgentRouting`](../../server/agent-routing.mjs#L9) persiste modo e agente principal em settings; [`initialAgent`](../../server/agent-routing.mjs#L20) resolve o perfil. A rota de configuração valida agente existente e ativo; o painel mostra seletor no modo single. Dentro de [`processIncomingMessage`](../../server/ai.mjs#L793), `initialAgent` escolhe o perfil antes das heurísticas. Contextos de pacote ainda podem ser adicionados ao prompt, mas não substituem o agente. Se o principal estiver ausente/inativo, não chama o LLM e registra indisponibilidade; configuração permanece para recuperação.
 
-Fontes: [`initialAgent`](../../server/agent-routing.mjs#L20), [`processIncomingMessage`](../../server/ai.mjs#L793), [rota e seletor](../../server/index.mjs) e [painel](../../src/App.tsx). `server/index.mjs` e `server/kanban.mjs` têm alterações locais neste checkout; comportamento dependente dessas edições é overlay, não identidade do HEAD.
+Fontes: [`saveAgentRouting`](../../server/agent-routing.mjs#L9), [`initialAgent`](../../server/agent-routing.mjs#L20), [`processIncomingMessage`](../../server/ai.mjs#L793), [rota e seletor](../../server/index.mjs) e [painel](../../src/App.tsx). Comportamentos presentes apenas após a revisão-base são identificados como overlay local, não atribuídos retroativamente ao HEAD.
 
 **Impacto previsto.** Fixar o perfil altera prompt, skills, nome e telemetria; preservar a entrada única e pausa. [Impactos](../effects/CONTEXT.md) · [teste de roteamento](../../scripts/test-agent-routing.mjs).
