@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { startTestServer } from './lib/servidor-de-teste.mjs';
+import { dismissOnboarding } from './lib/e2e-onboarding.mjs';
 
 const t = await startTestServer();
 const ok = async (path, init) => {
@@ -21,9 +22,7 @@ try {
   await context.addCookies(cookies);
   const page = await context.newPage();
   await page.goto('/?tab=proposals', { waitUntil: 'domcontentloaded' });
-  const dialog = page.locator('.nv');
-  const skip = dialog.getByRole('button', { name: 'Pular', exact: true });
-  if (await dialog.count()) { await skip.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {}); if (await skip.count()) await skip.click({ force: true }); }
+  await dismissOnboarding(page);
   await page.getByText(proposal.title, { exact: true }).first().click();
   const responsePromise = new Promise((resolve) => {
     const listener = (response) => {

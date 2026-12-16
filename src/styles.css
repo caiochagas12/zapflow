@@ -11298,11 +11298,12 @@ html[data-theme='dark'] .zf-composer {
   align-items: center;
   gap: 14px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 18rem;
 }
 
 .proposal-studio-title {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .proposal-studio-title h2 {

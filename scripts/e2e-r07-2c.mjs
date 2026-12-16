@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { dismissOnboarding } from './lib/e2e-onboarding.mjs';
 
 const baseURL = process.env.E2E_BASE_URL || 'http://127.0.0.1:4184';
 const stamp = Date.now();
@@ -47,11 +48,7 @@ try {
     await page.getByRole('checkbox').check();
     await page.getByRole('button', { name: 'Criar conta e entrar', exact: true }).click();
   }
-  await page.request.post('/api/system/onboarding/complete', { data: { skipped: true } });
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(700);
-  const skip = page.locator('div.nv.pc').getByRole('button', { name: /Pular/ }).first();
-  if (await skip.count()) await skip.click({ force: true });
+  await dismissOnboarding(page);
 
   const bootstrap = await (await page.request.get('/api/bootstrap')).json();
   const products = bootstrap.products || [];
@@ -76,6 +73,8 @@ try {
     await page.locator('textarea').fill('Proposta sintética E01');
     await page.getByRole('button', { name: 'Salvar e abrir Folha A4', exact: true }).click();
     await page.getByRole('heading', { name: 'Orçamento E01', exact: true }).waitFor();
+    await page.getByRole('tab', { name: 'Folha A4', selected: true }).waitFor();
+    await page.locator('.guia-sheet-a4 [contenteditable="true"]').first().waitFor();
   });
 
   await run('E02', async () => {
