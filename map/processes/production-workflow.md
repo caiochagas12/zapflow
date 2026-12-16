@@ -2,7 +2,7 @@
 type: process
 status: verified
 universe: live
-revision: e097209e503632fc775c0069e9124f9d899dd916
+revision: 039b3a0c57198895b16f930dd2a8f169ac695faf
 verified: 2026-12-16
 ---
 # Processo: produção
@@ -28,6 +28,15 @@ R09 habilita opcionalmente controle de etapa por item. `orders.production_mode` 
 O painel do pedido permite registrar quantidades produzidas e canceladas, resolver bloqueios e marcar ou desmarcar tarefas de checklist. Um modelo novo é configurado na esteira e copiado em novos pedidos ao incluir o produto.
 
 As etapas de criação e revisão ficam disponíveis antes da aprovação de arte. Entrada em produção, incremento da baixa produtiva e entrega verificam a versão vigente. Uma linha com exigência de aprovação e sem versão aparece em Arte a criar e bloqueia essas operações. Havendo personalizações individuais, cada uma tem seu próprio histórico de versões. A [regra e as filas de arte](../../server/order-assets.mjs) compartilham os mesmos destinos e estados com a [lista operacional](../../server/operations-workspace.mjs).
+
+Quando o item exige personalização individual, a fila de produção, o avanço
+produtivo, o incremento da baixa e a entrega exigem um nome preenchido por unidade
+da quantidade pedida, mesmo sem exigência de arte. A personalização existente
+com nome vazio pode ser corrigida informando o nome para a mesma unidade. O
+registro mantém o identificador usado pelo histórico de arte. Se um PATCH avança
+a etapa e edita a quantidade, o servidor também valida a quantidade final
+antes de confirmar a transação. Registrar a entrega logística exige saldo
+produtivo zerado e bloqueios operacionais resolvidos.
 
 A Bancada conta itens com quantidade pendente nas etapas anteriores a Em produção. Os saldos por categoria e unidade incluem itens em andamento. A lista aplica busca por qualquer linha do pedido em conjunto com prazo, prioridade, responsável e pagamento. O calendário percorre todas as páginas do mês.
 
