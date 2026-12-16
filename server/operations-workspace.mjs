@@ -5,6 +5,7 @@ import { orderFinancialSummary } from './order-financial-workflow.mjs';
 import { initializeOrderPaymentTerms } from './order-financial-workflow.mjs';
 import { syncOrderToFinance } from './finance-v3.mjs';
 import { clienteNoAlcanceDoModulo, clienteVisivel, pessoasDoAlcance } from './alcance.mjs';
+import { artworkTasks } from './order-assets.mjs';
 import { pode } from './permissoes.mjs';
 
 export const LOGISTICS_STATES = ['preparacao', 'retirada', 'entrega', 'entregue'];
@@ -47,7 +48,6 @@ const readyForPickup = (o, summary = productionSummary(o.id)) => {
 export function workspaceSummary(req = null) {
   const today = localDate();
   const orders = db.prepare("SELECT * FROM orders WHERE op_stage!='cancelado' AND (op_stage!='concluido' OR logistics_state IN ('retirada','entrega')) ORDER BY COALESCE(expected_delivery_at, deadline_at), created_at").all().filter((o) => orderVisible(req, o));
-  const visibleOrderIds = new Set(orders.map((o) => o.id));
   const active = orders;
   const linesByOrder = new Map(active.map((o) => [o.id, listOrderLines(o.id)]));
   const productionByOrder = new Map(active.map((o) => [o.id, productionSummary(o.id)]));
@@ -61,20 +61,12 @@ export function workspaceSummary(req = null) {
   const byProduct = new Map();
   const byCategory = new Map();
   const awaitingProduction = [];
-  const artworkToCreate = [];
-  const artworkPending = [];
-  const latestArtwork = db.prepare(`SELECT av.*, ol.order_id, ol.item_name, o.customer_name FROM artwork_versions av JOIN order_lines ol ON ol.id=av.order_line_id JOIN orders o ON o.id=ol.order_id WHERE o.op_stage NOT IN ('cancelado','concluido') AND NOT EXISTS (
-    SELECT 1 FROM artwork_versions newer WHERE newer.order_line_id=av.order_line_id
-      AND COALESCE(newer.personalization_id,'')=COALESCE(av.personalization_id,'')
-      AND (newer.version_no>av.version_no OR (newer.version_no=av.version_no AND newer.created_at>av.created_at))
-  )`).all();
-  const latestByLine = new Map();
-  for (const artwork of latestArtwork) {
-    if (!visibleOrderIds.has(artwork.order_id)) continue;
-    const key = `${artwork.order_line_id}:${artwork.personalization_id || ''}`;
-    latestByLine.set(key, artwork);
-    if (artwork.status !== 'approved') artworkPending.push({ orderId: artwork.order_id, lineId: artwork.order_line_id, personalizationId: artwork.personalization_id, versionId: artwork.id, customer_name: artwork.customer_name, item_name: artwork.item_name });
-  }
+  const activeOrderIds = new Set(active.filter((o) => o.op_stage !== 'concluido').map((o) => o.id));
+  const artworkQueue = db.prepare(`SELECT * FROM (${artworkTasks}) WHERE status!='approved'`).all().filter((task) => activeOrderIds.has(task.orderId));
+  const artworkToCreate = artworkQueue.filter((task) => task.status === 'create');
+  const artworkPending = artworkQueue.filter((task) => task.status === 'pending');
+  const artworkRejected = artworkQueue.filter((task) => task.status === 'rejected');
+  const artworkRevision = artworkQueue.filter((task) => task.status === 'revision_requested');
   for (const o of active) {
     const lines = linesByOrder.get(o.id) || [];
     const summary = productionByOrder.get(o.id);
@@ -92,14 +84,12 @@ export function workspaceSummary(req = null) {
       byProduct.set(productKey, (byProduct.get(productKey) || 0) + remaining);
       const stage = stageByLine.get(line.id) || o.op_stage || 'recebido';
       if (remaining > 0 && !['concluido', 'cancelado'].includes(stage)) awaitingProduction.push({ orderId: o.id, lineId: line.id, customer_name: o.customer_name, item_name: line.item_name, stage, remaining_qty: remaining, unit });
-      if (o.op_stage !== 'concluido') for (const personalization of db.prepare('SELECT id FROM order_personalizations WHERE order_line_id=?').all(line.id)) {
-        if (!latestByLine.has(`${line.id}:${personalization.id}`)) artworkToCreate.push({ orderId: o.id, lineId: line.id, personalizationId: personalization.id, customer_name: o.customer_name, item_name: line.item_name });
-      }
+
     }
   }
   const awaitingPacking = active.filter((o) => o.production_mode === 'item' ? (productionByOrder.get(o.id)?.lines || []).some((line) => ['conferencia', 'embalagem', 'separacao'].includes(line.production_stage)) : ['conferencia', 'embalagem', 'separacao'].includes(o.op_stage));
   const compact = (o) => ({ id: o.id, customer_name: o.customer_name, item_name: o.item_name, op_stage: o.op_stage, logistics_state: o.logistics_state, expected_delivery_at: o.expected_delivery_at, deadline_at: o.deadline_at, remaining_qty: lineQty(o) });
-  return { today, overdue: overdue.map(compact), dueToday: due.map(compact), upcoming: upcoming.map(compact), blocked: blocked.map(compact), awaitingQuality: awaitingQuality.map(compact), awaitingPacking: awaitingPacking.map(compact), awaitingPickup: awaitingPickup.map(compact), artworkToCreate, artworkPending, awaitingProduction, remainingByProduct: [...byProduct].map(([product, remaining]) => ({ product, remaining })), remainingByCategory: [...byCategory.values()].filter((item) => item.remaining > 0) };
+  return { today, overdue: overdue.map(compact), dueToday: due.map(compact), upcoming: upcoming.map(compact), blocked: blocked.map(compact), awaitingQuality: awaitingQuality.map(compact), awaitingPacking: awaitingPacking.map(compact), awaitingPickup: awaitingPickup.map(compact), artworkToCreate, artworkPending, artworkRejected, artworkRevision, awaitingProduction, remainingByProduct: [...byProduct].map(([product, remaining]) => ({ product, remaining })), remainingByCategory: [...byCategory.values()].filter((item) => item.remaining > 0) };
 }
 
 export function registerOperationsWorkspaceRoutes(app) {
@@ -123,9 +113,11 @@ export function registerOperationsWorkspaceRoutes(app) {
     for (const [field, query] of [['op_stage', 'stage'], ['logistics_state', 'logistics'], ['responsible_id', 'responsible']]) if (req.query[query]) { clauses.push(`o.${field} = ?`); params.push(String(req.query[query])); }
     if (req.query.product) { clauses.push("EXISTS (SELECT 1 FROM order_lines ol WHERE ol.order_id=o.id AND (ol.product_id=? OR ol.item_name LIKE ? OR COALESCE((SELECT p.category FROM products p WHERE p.id=ol.product_id), 'Avulsos')=?))"); params.push(String(req.query.product), `%${String(req.query.product)}%`, String(req.query.product)); }
     if (req.query.priority) { clauses.push('o.production_priority = ?'); params.push(String(req.query.priority)); }
-    if (req.query.approval === 'pending') { clauses.push("o.op_stage NOT IN ('cancelado','concluido') AND EXISTS (SELECT 1 FROM artwork_versions av JOIN order_lines al ON al.id=av.order_line_id WHERE al.order_id=o.id AND av.status!='approved' AND NOT EXISTS (SELECT 1 FROM artwork_versions newer WHERE newer.order_line_id=av.order_line_id AND COALESCE(newer.personalization_id,'')=COALESCE(av.personalization_id,'') AND newer.version_no>av.version_no))"); }
-    if (req.query.artwork === 'pending') { clauses.push("o.op_stage NOT IN ('cancelado','concluido') AND EXISTS (SELECT 1 FROM artwork_versions av JOIN order_lines al ON al.id=av.order_line_id WHERE al.order_id=o.id AND av.status!='approved' AND NOT EXISTS (SELECT 1 FROM artwork_versions newer WHERE newer.order_line_id=av.order_line_id AND COALESCE(newer.personalization_id,'')=COALESCE(av.personalization_id,'') AND newer.version_no>av.version_no))"); }
-    if (req.query.artwork === 'create') { clauses.push("o.op_stage NOT IN ('cancelado','concluido') AND EXISTS (SELECT 1 FROM order_personalizations p JOIN order_lines pl ON pl.id=p.order_line_id WHERE pl.order_id=o.id AND NOT EXISTS (SELECT 1 FROM artwork_versions av WHERE av.order_line_id=p.order_line_id AND av.personalization_id=p.id))"); }
+    const artworkStatus = req.query.artwork || (req.query.approval === 'pending' ? 'pending' : '');
+    if (['create', 'pending', 'rejected', 'revision_requested'].includes(artworkStatus)) {
+      clauses.push(`o.op_stage NOT IN ('cancelado','concluido') AND EXISTS (SELECT 1 FROM (${artworkTasks}) task WHERE task.orderId=o.id AND task.status=?)`);
+      params.push(artworkStatus);
+    }
     if (req.query.production === 'waiting') { clauses.push("o.op_stage NOT IN ('cancelado','concluido') AND EXISTS (SELECT 1 FROM order_lines wl WHERE wl.order_id=o.id AND COALESCE(wl.production_stage,o.op_stage) NOT IN ('concluido','cancelado') AND (wl.ordered_qty-wl.completed_qty-wl.cancelled_qty)>0)"); }
     if (req.query.stageSet) { const stages = String(req.query.stageSet).split(',').map((s) => s.trim()).filter((s) => /^[a-z0-9_-]+$/i.test(s)); if (stages.length) { clauses.push(`o.op_stage!='cancelado' AND ((o.production_mode='item' AND EXISTS (SELECT 1 FROM order_lines sl WHERE sl.order_id=o.id AND COALESCE(sl.production_stage,o.op_stage) IN (${stages.map(() => '?').join(',')}))) OR (COALESCE(o.production_mode,'order')!='item' AND o.op_stage IN (${stages.map(() => '?').join(',')})))`); params.push(...stages, ...stages); } }
     if (['overdue', 'today', 'upcoming'].includes(String(req.query.deadline || ''))) clauses.push("o.op_stage!='concluido'");

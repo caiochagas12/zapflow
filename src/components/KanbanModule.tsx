@@ -110,6 +110,10 @@ export function KanbanModule({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [assetOrder, setAssetOrder] = useState<OrderItem | null>(null);
   const [assetState, setAssetState] = useState<{ attachments: any[]; personalizations: any[]; artwork: any[] }>({ attachments: [], personalizations: [], artwork: [] });
+  const [assetLineId, setAssetLineId] = useState('');
+  const [assetPersonalizationId, setAssetPersonalizationId] = useState('');
+  const [assetUnit, setAssetUnit] = useState(1);
+  const assetLine = assetOrder?.items?.find((line) => line.id === assetLineId);
   const [assetBusy, setAssetBusy] = useState(false);
   const [productionBusyLine, setProductionBusyLine] = useState<string | null>(null);
   const [orderListOpen, setOrderListOpen] = useState(false);
@@ -130,6 +134,11 @@ export function KanbanModule({
   const maisNaRaia = (id: string) => setLimiteRaia((m) => ({ ...m, [id]: (m[id] || PASSO_RAIA) + PASSO_RAIA }));
   const [dropTarget, setDropTarget] = useState<{ stageId: string; index: number | null } | null>(null);
   const openOrderAssets = async (order: OrderItem) => {
+    if (assetOrder?.id !== order.id) {
+      setAssetLineId(order.items?.[0]?.id || '');
+      setAssetPersonalizationId('');
+      setAssetUnit(1);
+    }
     setAssetOrder(order); setAssetBusy(true);
     try {
       const [a, p, art, production] = await Promise.all([fetch(`/api/orders/${order.id}/attachments`).then((r) => r.json()), fetch(`/api/orders/${order.id}/personalizations`).then((r) => r.json()), fetch(`/api/orders/${order.id}/artwork`).then((r) => r.json()), fetch(`/api/production/orders/${order.id}`).then((r) => r.json())]);
@@ -197,7 +206,7 @@ export function KanbanModule({
     if (orderListFilter === 'upcoming') qs.set('deadline', 'upcoming');
     if (orderListFilter === 'blocked') qs.set('blocked', 'true');
     if (orderListFilter.startsWith('logistics:')) qs.set('logistics', orderListFilter.slice(10));
-    if (orderListFilter.startsWith('artwork:')) qs.set(orderListFilter.slice(8).split(':')[0], orderListFilter.slice(8).split(':').slice(1).join(':'));
+    if (orderListFilter.startsWith('artwork:')) qs.set('artwork', orderListFilter.slice(8));
     if (orderListFilter.startsWith('approval:')) qs.set('approval', orderListFilter.slice(9));
     if (orderListFilter.startsWith('production:')) qs.set('production', orderListFilter.slice(11));
     if (orderListFilter.startsWith('stageSet:')) qs.set('stageSet', orderListFilter.slice(9));
@@ -236,11 +245,14 @@ export function KanbanModule({
     const reader = new FileReader(); reader.onload = async () => {
       setAssetBusy(true);
       try {
-        const line = assetOrder.items?.[0]; const body = { filename: file.name, dataUrl: String(reader.result), orderLineId: line?.id };
-        const route = kind === 'attachment' ? `/api/orders/${assetOrder.id}/attachments` : `/api/orders/${assetOrder.id}/attachments`;
+        const line = assetLine; const body = { filename: file.name, dataUrl: String(reader.result), orderLineId: line?.id };
+        const route = `/api/orders/${assetOrder.id}/attachments`;
         const saved = await fetch(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
         if (!saved.ok) throw new Error(saved.error || 'Falha no upload.');
-        if (kind === 'artwork' && line) await fetch(`/api/orders/${assetOrder.id}/lines/${line.id}/artwork-versions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ attachmentId: saved.attachment.id, observations: 'Nova versão enviada pela operação.' }) });
+        if (kind === 'artwork' && line) {
+          const version = await fetch(`/api/orders/${assetOrder.id}/lines/${line.id}/artwork-versions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ attachmentId: saved.attachment.id, personalizationId: assetPersonalizationId || null }) }).then((r) => r.json());
+          if (!version.ok) throw new Error(version.error || 'Falha ao registrar versão.');
+        }
         await openOrderAssets(assetOrder);
       } catch (e) { toast(e instanceof Error ? e.message : 'Falha no upload.'); } finally { setAssetBusy(false); }
     }; reader.readAsDataURL(file);
@@ -1289,11 +1301,34 @@ export function KanbanModule({
                 <div key={blocker.id}><span>{blocker.reason}</span> <button type="button" className="btn" disabled={assetBusy} onClick={() => void productionMutation(`/api/production/blockers/${blocker.id}`, 'PATCH', {})}>Resolver bloqueio</button></div>
               ))}
             </section>
+            <label>Item <select value={assetLineId} onChange={(event) => { setAssetLineId(event.target.value); setAssetPersonalizationId(''); setAssetUnit(1); }}>
+              {assetOrder.items?.map((line) => <option key={line.id} value={line.id}>{line.item_name}</option>)}
+            </select></label>
+            <label>Destino da arte <select value={assetPersonalizationId} onChange={(event) => setAssetPersonalizationId(event.target.value)}>
+              <option value="">Item inteiro</option>
+              {assetState.personalizations.filter((p) => p.order_line_id === assetLineId).map((p) => <option key={p.id} value={p.id}>Unidade {p.unit_index} · {p.specs.texto}</option>)}
+            </select></label>
             <label className="btn btn-acao">Anexar arquivo<input hidden type="file" accept="image/png,image/jpeg,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadOrderAsset(f, 'attachment'); e.currentTarget.value = ''; }} /></label>
             <label className="btn">Enviar nova arte<input hidden type="file" accept="image/png,image/jpeg,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadOrderAsset(f, 'artwork'); e.currentTarget.value = ''; }} /></label>
             <h4>Anexos</h4>{assetState.attachments.map((a) => <p key={a.id}><a href={`/api/orders/${assetOrder.id}/attachments/${a.id}`} target="_blank" rel="noreferrer">{a.filename}</a> · {a.mime}</p>)}
-            <h4>Personalizações</h4><button type="button" className="btn" onClick={async () => { const line = assetOrder.items?.[0]; const raw = window.prompt('Texto da personalização da unidade 1'); if (!line || raw === null) return; await fetch(`/api/orders/${assetOrder.id}/lines/${line.id}/personalizations`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unitIndex: 1, specs: { texto: raw } }) }); openOrderAssets(assetOrder); }}>Adicionar unidade 1</button>{assetState.personalizations.length ? assetState.personalizations.map((p) => <p key={p.id}>Unidade {p.unit_index}: {JSON.stringify(p.specs)}</p>) : <p className="muted">Nenhuma personalização individual.</p>}
-            <h4>Histórico de arte</h4>{assetState.artwork.map((v) => <div key={v.id} className="card-row"><span>v{v.version_no} · {v.status}</span>{v.status === 'pending' && <div><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'approved' }) }); openOrderAssets(assetOrder); }}>Aprovar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'rejected' }) }); openOrderAssets(assetOrder); }}>Rejeitar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'revision_requested' }) }); openOrderAssets(assetOrder); }}>Pedir revisão</button></div>}</div>)}
+            <h4>Personalizações</h4>
+            {assetLine && <form onSubmit={async (event) => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              const texto = new FormData(form).get('texto');
+              try {
+                const saved = await fetch(`/api/orders/${assetOrder.id}/lines/${assetLine.id}/personalizations`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unitIndex: assetUnit, specs: { texto } }) }).then((r) => r.json());
+                if (!saved.ok) throw new Error(saved.error);
+                form.reset();
+                await openOrderAssets(assetOrder);
+              } catch (error) { toast(error instanceof Error ? error.message : 'Falha ao salvar personalização.'); }
+            }}>
+              <label>Unidade <input type="number" min={1} max={assetLine.ordered_qty} value={assetUnit} onChange={(event) => setAssetUnit(Number(event.target.value))} required /></label>
+              <label>Texto <input name="texto" required /></label>
+              <button type="submit" className="btn">Adicionar personalização</button>
+            </form>}
+            {assetState.personalizations.filter((p) => p.order_line_id === assetLineId).map((p) => <p key={p.id}>Unidade {p.unit_index}: {JSON.stringify(p.specs)}</p>)}
+            <h4>Histórico de arte</h4>{assetState.artwork.filter((v) => v.order_line_id === assetLineId).map((v) => <div key={v.id} className="card-row"><span>{v.personalization_id ? `Unidade ${assetState.personalizations.find((p) => p.id === v.personalization_id)?.unit_index ?? '?'}` : 'Item inteiro'} / v{v.version_no} · {v.status}</span>{v.status === 'pending' && !assetState.artwork.some((newer) => newer.order_line_id === v.order_line_id && newer.personalization_id === v.personalization_id && newer.version_no > v.version_no) && <div><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'approved' }) }); openOrderAssets(assetOrder); }}>Aprovar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'rejected' }) }); openOrderAssets(assetOrder); }}>Rejeitar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'revision_requested' }) }); openOrderAssets(assetOrder); }}>Pedir revisão</button></div>}</div>)}
           </aside>
         </div>
       )}

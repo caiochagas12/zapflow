@@ -71,9 +71,9 @@ try {
   assert.ok(pendingFilter.orders.some((row) => row.id === ownOrder.id), 'versão vigente pendente aparece');
   await ok(`/api/orders/${ownOrder.id}/artwork/${(await artwork(second.id, 'versão vigente rejeitada')).artwork.id}/review`, { method: 'POST', body: { action: 'rejected' } });
   const latestPendingFilter = await ok('/api/operations/orders?approval=pending', undefined, vera);
-  assert.ok(latestPendingFilter.orders.some((row) => row.id === ownOrder.id), 'rejeição na versão vigente exige retrabalho');
+  assert.ok(!latestPendingFilter.orders.some((row) => row.id === ownOrder.id), 'rejeição na versão vigente exige retrabalho');
   const wsAfterReject = await ok('/api/operations/workspace', undefined, vera);
-  assert.ok(wsAfterReject.artworkPending.some((row) => row.orderId === ownOrder.id && row.versionId), 'fila de aprovação inclui versão atual com pedido para navegação');
+  assert.ok(wsAfterReject.artworkRejected.some((row) => row.orderId === ownOrder.id && row.versionId), 'fila de aprovação inclui versão atual com pedido para navegação');
   assert.ok(wsAfterReject.artworkToCreate.some((row) => row.personalizationId === third.id), 'personalização sem versão gera tarefa de arte');
   assert.ok(!wsAfterReject.artworkPending.some((row) => row.versionId === firstVersion.artwork.id), 'versão antiga não reaparece após versão nova aprovada');
   const staleOnlyOrder = await order(ownContact.id, 'R10 somente arte antiga');

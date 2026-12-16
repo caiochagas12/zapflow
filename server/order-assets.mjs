@@ -61,15 +61,31 @@ function safeExt(mime) { return ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'app
 function latestArtwork(orderId) {
   return db.prepare(`SELECT av.*, ol.order_id FROM artwork_versions av JOIN order_lines ol ON ol.id = av.order_line_id WHERE ol.order_id = ? ORDER BY av.created_at`).all(orderId);
 }
-export function assertArtworkAuthorized(orderId, lineId = null) {
-  const versions = latestArtwork(orderId).filter((version) => !lineId || version.order_line_id === lineId);
-  const latest = new Map();
-  for (const v of versions) {
-    const key = `${v.order_line_id}:${v.personalization_id || ''}`;
-    if (!latest.has(key) || Number(v.version_no) > Number(latest.get(key).version_no)) latest.set(key, v);
-  }
-  const pending = [...latest.values()].filter((v) => v.status !== 'approved');
-  if (pending.length) fail('Aprovação de arte pendente para iniciar a produção.', 409);
+export const artworkTasks = `
+  WITH targets AS (
+    SELECT order_line_id, personalization_id FROM artwork_versions
+    UNION
+    SELECT order_line_id, id FROM order_personalizations
+    UNION
+    SELECT l.id, NULL FROM order_lines l
+    WHERE CASE WHEN json_valid(l.composition_json) THEN json_extract(l.composition_json, '$.artworkApprovalRequired') END
+      AND NOT EXISTS (SELECT 1 FROM order_personalizations p WHERE p.order_line_id=l.id)
+  )
+  SELECT l.order_id AS orderId, l.id AS lineId, t.personalization_id AS personalizationId,
+    v.id AS versionId, l.item_name, o.customer_name, COALESCE(v.status, 'create') AS status,
+    CASE WHEN json_valid(l.composition_json) THEN json_extract(l.composition_json, '$.artworkApprovalRequired') END AS required
+  FROM targets t JOIN order_lines l ON l.id=t.order_line_id JOIN orders o ON o.id=l.order_id
+  LEFT JOIN artwork_versions v ON v.id=(
+    SELECT newest.id FROM artwork_versions newest
+    WHERE newest.order_line_id=l.id AND newest.personalization_id IS t.personalization_id
+    ORDER BY newest.version_no DESC LIMIT 1
+  )`;
+
+export function assertArtworkAuthorized(orderId, toStage, lineId = null) {
+  if (['recebido', 'preparo', 'aprovacao', 'cancelado'].includes(toStage)) return;
+  const pending = db.prepare(`SELECT 1 FROM (${artworkTasks}) WHERE orderId=? AND (? IS NULL OR lineId=?)
+    AND status!='approved' AND (required OR status!='create') LIMIT 1`).get(orderId, lineId, lineId);
+  if (pending) fail('Aprovação de arte pendente para iniciar a produção.', 409);
 }
 
 const WINANSI_EXTRA = { '\u20AC': '\x80', '\u201A': '\x82', '\u0192': '\x83', '\u201E': '\x84', '\u2026': '\x85', '\u2020': '\x86', '\u2021': '\x87', '\u02C6': '\x88', '\u2030': '\x89', '\u0160': '\x8A', '\u2039': '\x8B', '\u0152': '\x8C', '\u017D': '\x8E', '\u2018': '\x91', '\u2019': '\x92', '\u201C': '\x93', '\u201D': '\x94', '\u2022': '\x95', '\u2013': '\x96', '\u2014': '\x97', '\u2122': '\x99', '\u0161': '\x9A', '\u203A': '\x9B', '\u0153': '\x9C', '\u017E': '\x9E', '\u0178': '\x9F' };

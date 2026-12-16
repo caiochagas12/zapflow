@@ -135,7 +135,7 @@ export function moveProductionLine({ orderId, lineId, toStage, expectedVersion, 
   const fromStage = line.production_stage || order.op_stage || 'recebido';
   validateProductionTransition({ orderId, fromStage, toStage, override, overrideReason, actor });
   assertProductionAuthorized(orderId);
-  assertArtworkAuthorized(orderId, lineId);
+  assertArtworkAuthorized(orderId, toStage, lineId);
   const blockers = db.prepare("SELECT 1 FROM production_blockers WHERE order_id=? AND status='open' LIMIT 1").get(orderId);
   if (blockers) throw Object.assign(new Error('Resolva os bloqueios antes de avançar os itens.'), { statusCode: 409 });
   if (['entrega', 'concluido'].includes(toStage) && line.remaining_qty > 0) throw Object.assign(new Error('O item ainda possui quantidades pendentes.'), { statusCode: 409 });

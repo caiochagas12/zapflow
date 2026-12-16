@@ -8,7 +8,7 @@ const itemPayload = (line) => ({ id: line.id, item_name: line.item_name, product
 try {
   const created = await api('/api/orders', { method: 'POST', body: { customer_name: 'R09 item stages', items: [
     { item_name: 'Produto A', quantity: 1, unit_price_cents: 1000 },
-    { item_name: 'Produto B', quantity: 1, unit_price_cents: 2000 },
+    { item_name: 'Produto B', quantity: 1, unit_price_cents: 2000, artwork_approval_required: true },
   ] } });
   const orderId = ok(created).order.id;
   let order = await getOrder(orderId);
@@ -50,13 +50,21 @@ try {
   assert.equal(blockedMove.status, 409, 'order blockers also hold item stage changes');
   ok(await api(`/api/production/blockers/${blocked.json.blocker.id}`, { method: 'PATCH', body: {} }));
 
-  const pendingArtwork = await api(`/api/orders/${orderId}/lines/${b.id}/artwork-versions`, { method: 'POST', body: { observations: 'R09 pending art' } });
+  production = ok(await api(`/api/production/orders/${orderId}/lines/${b.id}/stage`, { method: 'PATCH', body: { toStage: 'aprovacao', expectedVersion: production.aggregate_version } }));
+  const missingArtwork = await api(`/api/production/orders/${orderId}/lines/${b.id}/stage`, { method: 'PATCH', body: { toStage: 'fila_producao', expectedVersion: production.aggregate_version } });
+  assert.equal(missingArtwork.status, 409, 'required artwork blocks production before upload');
+  const queue = ok(await api('/api/operations/workspace'));
+  assert.ok(queue.artworkToCreate.some((task) => task.lineId === b.id));
+  const filtered = ok(await api('/api/operations/orders?artwork=create'));
+  assert.ok(filtered.orders.some((entry) => entry.id === orderId));
+  const pendingArtwork = await api(`/api/orders/${orderId}/lines/${b.id}/artwork-versions`, { method: 'POST', body: { observations: 'R13 pending art' } });
   ok(pendingArtwork, 201);
-  const artBlocked = await api(`/api/production/orders/${orderId}/lines/${b.id}/stage`, { method: 'PATCH', body: { toStage: 'aprovacao', expectedVersion: production.aggregate_version } });
-  assert.equal(artBlocked.status, 409, 'pending artwork blocks the affected line');
+  const artBlocked = await api(`/api/production/orders/${orderId}/lines/${b.id}/stage`, { method: 'PATCH', body: { toStage: 'fila_producao', expectedVersion: production.aggregate_version } });
+  assert.equal(artBlocked.status, 409, 'pending artwork blocks entry into production');
   production = ok(await api(`/api/production/orders/${orderId}/lines/${a.id}/stage`, { method: 'PATCH', body: { toStage: 'aprovacao', expectedVersion: production.aggregate_version } }));
   const review = await api(`/api/orders/${orderId}/artwork/${pendingArtwork.json.artwork.id}/review`, { method: 'POST', body: { action: 'approved' } });
   ok(review);
+  production = ok(await api(`/api/production/orders/${orderId}/lines/${b.id}/stage`, { method: 'PATCH', body: { toStage: 'fila_producao', expectedVersion: production.aggregate_version } }));
   production = ok(await api(`/api/production/orders/${orderId}/lines/${b.id}/stage`, { method: 'PATCH', body: { toStage: 'aprovacao', expectedVersion: production.aggregate_version } }));
 
   const movedA = production.lines.find((line) => line.id === a.id);
