@@ -87,6 +87,17 @@ try {
   const unknown = await api(`/api/orders/${delivery.id}/direct-costs`, { method: 'POST', body: { title: 'Custo ainda desconhecido', status: 'unknown' } });
   assert.equal(unknown.status, 201);
   assert.equal((await api(`/api/orders/${delivery.id}/financial`)).json.grossMarginPct, null);
+  const looseSale = await api('/api/orders', { method: 'POST', body: { customer_name: 'Avulso custo', items: [{ item_name: 'Arte avulsa', quantity: 1, unit_price_cents: 10000 }] } });
+  const looseLine = (await api(`/api/orders/${looseSale.json.order.id}/financial`)).json.lines?.[0];
+  assert.ok(looseLine);
+    const zeroCost = await api(`/api/orders/${looseSale.json.order.id}/lines/${looseLine.id}/unit-cost`, { method: 'PATCH', body: { unitCostCents: 0 } });
+    assert.equal(zeroCost.status, 200);
+    const direct = await api(`/api/orders/${looseSale.json.order.id}/direct-costs`, { method: 'POST', body: { title: 'Custo direto', amount_cents: 4000 } });
+    assert.equal(direct.status, 201);
+    assert.equal(direct.json.directCostCents, 4000);
+    assert.equal(direct.json.grossMarginPct, 60);
+  const unknownSale = await api('/api/orders', { method: 'POST', body: { customer_name: 'Avulso sem custo', items: [{ item_name: 'Arte sem custo', quantity: 1, unit_price_cents: 10000 }] } });
+  assert.equal((await api(`/api/orders/${unknownSale.json.order.id}/financial`)).json.directCostCents, null);
   const cost = await api(`/api/orders/${delivery.id}/direct-costs`, { method: 'POST', body: { title: 'Frete', amount_cents: 1000, originRefId: 'frete-r04' } });
   assert.equal(cost.status, 201);
   assert.equal((await api(`/api/orders/${delivery.id}/direct-costs`, { method: 'POST', body: { title: 'Frete', amount_cents: 1000, originRefId: 'frete-r04' } })).status, 201);

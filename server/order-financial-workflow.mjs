@@ -72,7 +72,7 @@ export function orderFinancialSummary(orderId) {
   const exceptionHistory = db.prepare('SELECT id, actor, reason, created_at FROM order_production_exceptions WHERE order_id=? ORDER BY created_at DESC').all(orderId);
   const directCosts = db.prepare('SELECT * FROM order_direct_costs WHERE order_id = ? ORDER BY created_at').all(orderId);
   const costsKnown = directCosts.every((x) => x.status === 'confirmed') && db.prepare("SELECT COUNT(*) as n FROM order_lines WHERE order_id = ? AND cost_status = 'unknown'").get(orderId).n === 0;
-  const catalogCostCents = db.prepare('SELECT COALESCE(SUM(COALESCE(unit_cost_cents, 0) * ordered_qty), 0) as c FROM order_lines WHERE order_id = ?').get(orderId)?.c || 0;
+  const catalogCostCents = db.prepare('SELECT COALESCE(SUM(unit_cost_cents * ordered_qty), 0) as c FROM order_lines WHERE order_id = ?').get(orderId)?.c || 0;
   const directCostCents = directCosts.reduce((sum, x) => sum + (x.status === 'confirmed' ? Number(x.amount_cents) : 0), 0);
   const totalCostCents = Number(catalogCostCents) + directCostCents;
   const revenueCents = Math.max(0, toCents(order.total_amount) - Number(entry?.discount_cents || 0) - Number(entry?.refunded_cents || 0));
@@ -80,11 +80,21 @@ export function orderFinancialSummary(orderId) {
     orderId, terms: { kind: terms.kind || 'upfront_50', depositRequiredCents: Number(order.deposit_required_cents || terms.depositRequiredCents || 0) },
     receivedCents, outstandingCents: Math.max(0, revenueCents - receivedCents), depositOutstandingCents: Math.max(0, Number(order.deposit_required_cents || 0) - receivedCents),
     paymentHistory: entry ? db.prepare('SELECT * FROM fin_entry_payments WHERE entry_id = ? ORDER BY created_at').all(entry.id) : [], productionException, exceptionHistory,
-    directCosts, revenueCents, directCostCents: costsKnown ? totalCostCents : null,
+    directCosts, lines: db.prepare('SELECT id, item_name, ordered_qty, product_id, unit_cost_cents, cost_status FROM order_lines WHERE order_id=? ORDER BY created_at').all(orderId), revenueCents, directCostCents: costsKnown ? totalCostCents : null,
     grossProfitCents: costsKnown ? revenueCents - totalCostCents : null,
     grossMarginPct: costsKnown && revenueCents > 0 ? Number((((revenueCents - totalCostCents) / revenueCents) * 100).toFixed(2)) : null,
     costsComplete: costsKnown,
   };
+}
+
+export function setOrderLineUnitCost(orderId, lineId, { unitCostCents, actor = 'owner' } = {}) {
+  const cents = unitCostCents;
+  if (!Number.isSafeInteger(cents) || cents < 0) throw Object.assign(new Error('Custo unitário inválido.'), { statusCode: 400 });
+  const line = db.prepare('SELECT id, product_id FROM order_lines WHERE id=? AND order_id=?').get(lineId, orderId);
+  if (!line) throw Object.assign(new Error('Item do pedido não encontrado.'), { statusCode: 404 });
+  if (line.product_id) throw Object.assign(new Error('Custo manual só pode ser registrado em item avulso.'), { statusCode: 400 });
+  db.prepare("UPDATE order_lines SET unit_cost_cents=?, cost_status='confirmed', updated_at=? WHERE id=? AND order_id=?").run(cents, new Date().toISOString(), lineId, orderId);
+  return orderFinancialSummary(orderId);
 }
 
 export function assertProductionAuthorized(orderId) {
@@ -127,6 +137,7 @@ export function registerOrderFinancialRoutes(app) {
   app.patch('/api/orders/:id/payment-terms', (req, res) => { try { res.json({ ok: true, ...setOrderPaymentTerms(req.params.id, { kind: req.body?.kind, customDepositCents: req.body?.customDepositCents }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.post('/api/orders/:id/production-exception', (req, res) => { try { const actor = String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner')); res.status(201).json({ ok: true, ...authorizeProductionException(req.params.id, { actor: String(req.authUser?.id || actor), actorRole: actor, reason: req.body?.reason }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.post('/api/orders/:id/direct-costs', (req, res) => { try { res.status(201).json({ ok: true, ...addOrderDirectCost(req.params.id, { ...req.body, amountCents: req.body?.amountCents ?? req.body?.amount_cents, actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
+  app.patch('/api/orders/:id/lines/:lineId/unit-cost', (req, res) => { if (!canSeeOrderFinance(req)) return res.status(403).json({ ok: false, error: 'Acesso financeiro necessário.' }); if (req.authType === 'session' && !pode(req.permissoes, 'financeiro', 'criar')) return res.status(403).json({ ok: false, error: 'Permissão para registrar custos necessária.' }); try { res.json({ ok: true, ...setOrderLineUnitCost(req.params.id, req.params.lineId, { unitCostCents: req.body?.unitCostCents ?? req.body?.unit_cost_cents, actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.post('/api/orders/:id/payment', (req, res) => { try { const entry = orderEntry(req.params.id); if (!entry) return res.status(404).json({ ok: false, error: 'Recebível não encontrado.' }); res.json({ ok: true, ...registerEntryPayment(entry.id, { ...(req.body || {}), actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.post('/api/orders/:id/refund', (req, res) => { try { const entry = orderEntry(req.params.id); if (!entry) return res.status(404).json({ ok: false, error: 'Recebível não encontrado.' }); res.json({ ok: true, ...registerEntryRefund(entry.id, { ...(req.body || {}), actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
 }

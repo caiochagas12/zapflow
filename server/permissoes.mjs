@@ -511,7 +511,7 @@ const REGRAS = [
   [/^\/api\/contacts\/[^/]+\/avaliacoes$/, 'clientes'],
   [/^\/api\/(contacts|customers)(\/|$)/, 'clientes'],
   [/^\/api\/orders\/[^/]+\/financial$/, 'financeiro'],
-  [/^\/api\/orders\/[^/]+\/(payment-terms|payment|refund|direct-costs)$/, 'financeiro'],
+  [/^\/api\/orders\/[^/]+\/(payment-terms|payment|refund|direct-costs|lines\/[^/]+\/unit-cost)$/, 'financeiro'],
   [/^\/api\/orders\/[^/]+\/documents\/internal-service-order$/, 'funil'],
   [/^\/api\/orders\/[^/]+\/(attachments|personalizations|lines|artwork|documents)(\/|$)/, 'funil'],
   [/^\/api\/orders\/[^/]+\/logistics$/, 'funil'],
