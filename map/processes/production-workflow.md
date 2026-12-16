@@ -2,10 +2,14 @@
 type: process
 status: verified
 universe: live
-revision: 039b3a0c57198895b16f930dd2a8f169ac695faf
+revision: e5535ad4d40d4eb8fb4a2fdd836f0f0b809204c0
 verified: 2026-12-16
 ---
 # Processo: produção
+
+Na R19, a [ficha técnica](../../src/components/OrderTechnicalPanel.tsx) abre pelo pedido e reúne prazo, evento, responsável, prioridade e entrega. A [API técnica](../../server/order-technical.mjs) consulta as especificações por linha e o histórico de etapas, logística e edições técnicas. A gravação altera somente a especificação do item escolhido e conserva as exigências de arte e personalização. [Teste de isolamento entre pedidos](../../scripts/test-order-technical-api-r19.mjs)
+
+Na R21, o [ensaio em Chromium](../../scripts/e2e-r17-dartes.mjs) usa dados fictícios. O proprietário registra custos e edita a ficha. Produção e atendimento com leitura de pedidos e sem acesso financeiro têm restrições verificadas pelo servidor. O ensaio não cadastra pedidos reais no piloto.
 
 Pedidos percorrem etapas produtivas configuráveis, mantendo compatibilidade com os
 IDs antigos. Saltos exigem motivo e autorização; rework e cancelamento preservam o

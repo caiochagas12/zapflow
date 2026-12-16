@@ -2,10 +2,12 @@
 type: process
 status: verified
 universe: live
-revision: beb2d05a263cd950f59b5d88c46405b96a31e53d
+revision: 80b211fea877b8e664d1b51d837091b2eccf6ee9
 verified: 2026-12-16
 ---
 # Processo: financeiro do pedido
+
+Na R18, a ficha financeira permite confirmar um custo unitário por item avulso. Um valor zero exige registro explícito. Enquanto faltar um custo, a margem fica “A apurar”. O sistema multiplica o custo unitário pela quantidade e soma os custos diretos confirmados uma vez. Uma venda de R$ 100 com custo unitário zero e R$ 40 de custo direto resulta em 60% de margem bruta. [Painel](../../src/components/OrderFinancialPanel.tsx) · [Cálculo e autorização](../../server/order-financial-workflow.mjs) · [Teste](../../scripts/test-financial-workflow-r04.mjs)
 
 Cada pedido congela a condição de pagamento (50% por padrão, 100% antecipado,
 100% na entrega ou valor customizado). O recebimento reduz o saldo em aberto, mas

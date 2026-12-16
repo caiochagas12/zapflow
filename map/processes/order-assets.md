@@ -2,10 +2,12 @@
 type: process
 status: verified
 universe: live
-revision: aa02da924111e09f9f187340a92f7a46bfc3afa2
+revision: 4995ca6fd5ea57501495776c7d1d714523acf41a
 verified: 2026-12-16
 ---
 # Processo: ativos e documentos do pedido
+
+Na R20, a OS interna distingue prazo combinado, previsão de entrega e evento. Inclui endereço e instruções quando preenchidos. Para quem pode consultar custos, o total conhecido inclui os custos diretos confirmados e informa pendências. [Geração de PDF](../../server/order-assets.mjs) · [Teste dos documentos](../../scripts/test-order-documents-r11.mjs)
 
 O atendimento pode anexar arquivos, registrar personalizações por unidade e criar versões de arte. Rotas respeitam o pedido, a unidade e o alcance do usuário. A OS interna também atende produção sem permissão financeira: preserva especificações, personalizações e notas internas, mas mostra custos apenas com `financeiro:ver` e `verValores`. Fontes: [assets e rotas](../../server/order-assets.mjs#L225), [regra de permissão](../../server/permissoes.mjs#L515), [alcance da proposta](../../server/alcance.mjs#L282).
 
