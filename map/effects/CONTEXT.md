@@ -1,9 +1,25 @@
-# Impacto de mudar a seleção do agente
+# Impactos de mudança no atendimento e nos pedidos
 
-**Verificado.** [Seleção automática](../processes/agent-routing.md) identifica o ponto de decisão em `processIncomingMessage`. [Perfil e skills](../objects/runtime/agent-and-skills.md) identifica os consumidores da escolha.
+## Agente e entrada
 
-**Implementado na base limpa.** O agente escolhido alimenta `system_prompt`, skills, telemetria, nome da mensagem e fallback em [ai.mjs](../../server/ai.mjs#L621).
+O fluxo de [entrada](../processes/inbound-to-reply.md) chega a [`processIncomingMessage`](../../server/ai.mjs#L793), que obtém histórico, catálogo e perfis ativos e chama [`initialAgent`](../../server/agent-routing.mjs#L20). No modo `single`, a função fixa o perfil principal; `automatic` mantém heurísticas de nicho e intenção. A seleção abastece prompt, skills, telemetria e `agent_name` persistido. Alterar seleção afeta todos esses consumidores; não cria entrada paralela. Mais: [roteamento](../processes/agent-routing.md), [perfil](../objects/runtime/agent-and-skills.md).
 
-**Implementado.** O Single-agent persiste a preferência e resolve o agente antes das heurísticas de nicho e preço. A mudança preserva histórico, catálogo, pausa humana, provedor e transporte. O catálogo real, aprovação humana e WhatsApp oficial permanecem fora desta etapa.
+## Catálogo e estoque
 
-**Risco.** Consumidores externos ao mapa não foram inventariados. Antes do próximo port, atualizar este índice e executar os testes de agentes, entrada, catálogo e WhatsApp.
+`listCatalogProducts` alimenta resumo e contexto de aprovação, enquanto `checkProductAvailability` atende consultas de disponibilidade. Estoque é aplicado ao ciclo de vida do pedido por linha; histórico de preço e custo não deve ser recalculado pelo catálogo atual. O catálogo comercial de atendimento ainda usa dados fictícios. Alterar produtos, variantes ou disponibilidade impacta resposta da IA, aprovação de itens fora do catálogo, propostas, reserva e baixa de estoque. Fontes: [produto](../objects/runtime/product-catalog.md), [pedido e linhas](../objects/runtime/order-lines.md), `server/catalog-v3.mjs`.
+
+## Aprovação comercial e pausa
+
+Aprovação humana autoriza exceções em desconto, prazo, disponibilidade, pagamento ou produto fora do catálogo. A decisão autenticada valida categoria, unidade, versão e turno; a continuação envia resposta determinística autorizada e consome a autorização uma vez. Isso não retoma automação pausada. Pausa é estado separado do contato (`ai_paused_until`): mensagens são persistidas durante a pausa e o turno consulta a pausa antes da IA; não cancela chamada ao provedor já iniciada. Nova entrada pode invalidar uma continuação pendente. Fontes: [aprovação](../processes/human-approval.md), [pausa](../processes/human-handoff.md), `server/human-approval.mjs`, `server/inbound.mjs`.
+
+## Orçamento, pedido e financeiro
+
+Proposta e itens negociados convertem-se em pedido canônico com vínculo idempotente; contrato existente evita recebível duplicado. Criação manual R08 também cria pedido multi-item, reserva, recebível e pagamento inicial em transação. `fin_entries` e `fin_entry_payments` são fontes financeiras; exceção de produção não quita dívida. Alterar conversão, total, termos ou origem financeira pode duplicar pedido/recebimento ou desalinhar agregado, linhas e saldo. Fontes: [comercial](../processes/commercial-workflow.md), [criação](../processes/manual-order-creation.md), [financeiro](../processes/order-financial-workflow.md), `server/commercial-workflow.mjs`, `server/order-lines.mjs`, `server/finance-v3.mjs`.
+
+## Produção, arte e operações/logística
+
+Produção acompanha quantidades por linha, bloqueios e checklists; avanço pode exigir sinal recebido ou exceção autorizada. Arte registrada exige versão aprovada antes do avanço; pedidos legados sem arte seguem compatíveis. Workspace agrega pedidos/linhas para prazos, bloqueios e logística sem substituir fontes de estoque, produção ou pagamentos. Separar prazo produtivo (`deadline_at`), evento (`event_date`) e previsão logística (`expected_delivery_at`); entrega depende de pré-condições produtivas e preserva saldo. Alterações podem bloquear avanço indevidamente, liberar produção sem aprovação, ou marcar entrega sem condições. Fontes: [produção](../processes/production-workflow.md), [arte](../processes/order-assets.md), [operações](../processes/operations-workspace.md), `server/production-workflow.mjs`, `server/order-assets.mjs`, `server/operations-workspace.mjs`.
+
+## Transporte
+
+Baileys e webhooks normalizados convergem ao dispatcher e ao mesmo processamento. Resultado de envio persiste `sent`, motivo e identificador; falha ambígua bloqueia retry automático. A rota Meta existe, mas o transporte oficial não está conectado. Mudanças no callback afetam deduplicação, registro da mensagem, aprovação de continuação e risco de duplicidade. Fontes: [transporte](../objects/runtime/whatsapp-transport.md), [entrada](../processes/inbound-to-reply.md), `server/whatsapp-dispatcher.mjs`.

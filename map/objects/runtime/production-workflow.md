@@ -1,3 +1,10 @@
+---
+type: object
+status: verified
+universe: live
+revision: 3b4d158577c87b52371826a3aa7e0142580fc57
+verified: 2026-12-15
+---
 # Workflow produtivo
 
 O pedido continua sendo a unidade operacional; `orders.op_stage` preserva os IDs
@@ -11,4 +18,4 @@ com quantidade restante derivada. Bloqueios são persistidos em
 `production_checklist_templates` e `production_checklists`. A movimentação continua
 transacional no Kanban e é registrada em `kanban_history`.
 
-Fontes: [production-workflow](../../../server/production-workflow.mjs) · [kanban](../../../server/kanban.mjs) · [orders API](../../../server/index.mjs#L1780) · [order-lines](../../../server/order-lines.mjs)
+Fontes: [production-workflow](../../../server/production-workflow.mjs) · [kanban](../../../server/kanban.mjs) · [orders API](../../../server/index.mjs) · [order-lines](../../../server/order-lines.mjs)

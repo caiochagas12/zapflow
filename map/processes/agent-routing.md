@@ -2,27 +2,21 @@
 type: process
 status: verified
 universe: live
-revision: 89640d9
-verified: 2026-12-13
+revision: 3b4d158577c87b52371826a3aa7e0142580fc57
+verified: 2026-12-15
 ---
 # Seleção do agente
 
-Entrada: texto do turno, agentes ativos e pacotes habilitados. Saída: um perfil usado no prompt, na telemetria e na atribuição da mensagem. [ai:613](../../server/ai.mjs#L613)
+Entrada: texto do turno, agentes ativos e configuração. Saída: perfil usado no prompt, skills, telemetria e nome da mensagem. A seleção ocorre dentro de `processIncomingMessage`, depois da entrada única de `handleInboundMessage`.
 
-## Modo Automatic
+## Modo automatic
 
-1. O modo padrão é `automatic`. O fluxo começa pelo primeiro agente SDR ativo ou pelo primeiro agente ativo retornado pelo banco.
-2. Um CNJ com o pacote advogado ativo seleciona o nicho advogado e consulta o DataJud.
-3. Uma URL com o pacote agência ativo executa a auditoria do site e mantém o agente escolhido.
-4. Intenção de preço, proposta ou orçamento seleciona o primeiro closer ativo.
-5. O perfil escolhido fornece `system_prompt`, skills e nome para o prompt e a telemetria. [ai:621](../../server/ai.mjs#L621) · [ai:692](../../server/ai.mjs#L692) · [ai:728](../../server/ai.mjs#L728)
+`automatic` é o padrão. O fluxo inicia no primeiro SDR ativo ou no primeiro agente ativo; heurísticas de pacote advogado/CNJ, agência/URL e intenção comercial podem compor contexto e escolher closer quando aplicável. O perfil selecionado fornece instruções e identidade de atribuição.
 
-## Modo Single-agent
+## Modo single
 
-`agent-routing.mjs` persiste `mode` e `primaryAgentId` em `settings`. O painel expõe o seletor do agente principal somente quando o modo é `single`; a rota rejeita agente ausente ou inativo. [agent-routing](../../server/agent-routing.mjs#L3) · [index:447](../../server/index.mjs#L447) · [App:1040](../../src/App.tsx#L1040)
+[`getAgentRouting` e `initialAgent`](../../server/agent-routing.mjs#L20) persistem e resolvem modo/agente principal em settings. A rota de configuração valida agente existente e ativo; o painel mostra seletor no modo single. Dentro de [`processIncomingMessage`](../../server/ai.mjs#L793), `initialAgent` escolhe o perfil antes das heurísticas. Contextos de pacote ainda podem ser adicionados ao prompt, mas não substituem o agente. Se o principal estiver ausente/inativo, não chama o LLM e registra indisponibilidade; configuração permanece para recuperação.
 
-No modo `single`, `initialAgent` resolve o agente principal antes das heurísticas. Nicho, preço e orçamento podem produzir contexto de pacote, mas não substituem o agente escolhido. O mesmo agente alimenta prompt, skills, nome da mensagem e telemetria. [ai:619](../../server/ai.mjs#L619) · [ai:695](../../server/ai.mjs#L695) · [ai:730](../../server/ai.mjs#L730)
+Fontes: [`initialAgent`](../../server/agent-routing.mjs#L20), [`processIncomingMessage`](../../server/ai.mjs#L793), [rota e seletor](../../server/index.mjs) e [painel](../../src/App.tsx). `server/index.mjs` e `server/kanban.mjs` têm alterações locais neste checkout; comportamento dependente dessas edições é overlay, não identidade do HEAD.
 
-Se o agente principal ficar ausente ou inativo, o fluxo não chama o LLM e grava um aviso explícito de indisponibilidade. A configuração persistida permanece intacta para recuperação após o agente voltar.
-
-**Impacto previsto.** Fixar o agente altera prompt, skills, atribuição e nome gravado na mensagem. Deve preservar a entrada única em [inbound](../../server/inbound.mjs#L265) e o transporte em [whatsapp-dispatcher](../../server/whatsapp-dispatcher.mjs#L93). O comportamento Automatic permanece coberto por [teste de roteamento](../../scripts/test-agent-routing.mjs).
+**Impacto previsto.** Fixar o perfil altera prompt, skills, nome e telemetria; preservar a entrada única e pausa. [Impactos](../effects/CONTEXT.md) · [teste de roteamento](../../scripts/test-agent-routing.mjs).

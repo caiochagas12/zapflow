@@ -2,7 +2,7 @@
 type: process
 status: verified
 universe: live
-revision: working-tree-r08
+revision: 3b4d158577c87b52371826a3aa7e0142580fc57
 verified: 2026-12-15
 ---
 # Criação, atualização e recuperação de pedido multi-item
@@ -14,4 +14,4 @@ verified: 2026-12-15
 5. O total acordado é a soma dos subtotais das linhas menos desconto mais frete. O preço negociado fica na linha; o preço do catálogo não muda.
 6. Backfill repetido só cria linhas ausentes. Registros inválidos ficam em `order_line_migration_issues` para correção explícita.
 
-Fontes: [order-lines](../../server/order-lines.mjs) · [orders API](../../server/index.mjs#L1778) · [kanban](../../server/kanban.mjs#L280) · [catalog lifecycle](../../server/catalog-v3.mjs#L1031)
+Fontes: [order-lines](../../server/order-lines.mjs) · [orders API](../../server/index.mjs) · [kanban](../../server/kanban.mjs) · [catalog lifecycle](../../server/catalog-v3.mjs)

@@ -2,17 +2,17 @@
 type: process
 status: verified
 universe: live
-revision: 89640d9
-verified: 2026-12-13
+revision: 3b4d158577c87b52371826a3aa7e0142580fc57
+verified: 2026-12-15
 ---
 # Da entrada até a resposta
 
-1. O transporte normaliza telefone, nome, texto e `waId`. O receptor deduplica reentregas, encontra ou cria o contato e grava a mensagem. [inbound:265](../../server/inbound.mjs#L265)
-2. Mídia sem texto útil, pausa, palavra-chave, boas-vindas e fora de horário podem encerrar ou responder o turno antes da IA. Com IA habilitada, o fluxo responde imediatamente ou após debounce; gerações concorrentes por contato/unidade são enfileiradas e o turno antigo é invalidado. Os locks são locais ao processo e não formam coordenação distribuída. [inbound:109](../../server/inbound.mjs#L109) · [inbound:202](../../server/inbound.mjs#L202) · [inbound:225](../../server/inbound.mjs#L225)
-3. O servidor lê histórico, catálogo e agentes ativos. A seleção automática monta o prompt com perfil, skills, empresa, catálogo, dossiê e pacote; o contrato de aprovação é acrescentado pelo servidor quando há pendência ou continuação autorizada. [ai:613](../../server/ai.mjs#L613) · [ai:706](../../server/ai.mjs#L706) · [human-approval:approvalPromptContext](../../server/human-approval.mjs#L103)
-4. A resposta passa pela barreira contra vazamento de instruções internas e pela validação do contrato. Solicitações são persistidas sem compromisso comercial; decisões autorizadas usam renderização determinística. Em falha ao vivo, grava-se um aviso interno e não se envia resposta comercial. [ai:748](../../server/ai.mjs#L748) · [inbound:214](../../server/inbound.mjs#L214)
-5. O resultado de envio é gravado na mensagem, incluindo `sent`, motivo e `waId`. Para continuação de aprovação, sucesso consome a autorização uma vez; falha ou entrega ambígua mantém estados de recuperação e impede duplicidade. [inbound:139](../../server/inbound.mjs#L139) · [human-approval:consumeApproval](../../server/human-approval.mjs#L344)
+1. Baileys ou o webhook normalizado chama o dispatcher e entrega telefone/JID, texto e callback de envio ao mesmo receptor. [`handleInboundMessage`](../../server/inbound.mjs#L403) normaliza dados, deduplica, encontra/cria contato e persiste a mensagem. [transporte](../objects/runtime/whatsapp-transport.md) · [dispatcher](../../server/whatsapp-dispatcher.mjs#L93).
+2. Mídia sem texto útil, mensagem humana, pausa, regra, boas-vindas e horário podem encerrar ou responder antes da IA. Com IA habilitada, entrada imediata ou debounce converge ao turno por contato/unidade; turno novo invalida o anterior. Pausa é checada antes da chamada; locks e fila são locais ao processo. [`handleInboundMessage`](../../server/inbound.mjs#L403) · [`isAutomationPaused`](../../server/inbound.mjs#L195) · [pausa](human-handoff.md).
+3. [`processIncomingMessage`](../../server/ai.mjs#L793) carrega contato, histórico, produtos e agente. [`initialAgent`](../../server/agent-routing.mjs#L20) aplica modo `single` ou `automatic`; skills, perfil, empresa e contexto do catálogo montam o prompt. Contrato de aprovação só entra para pendência/continuação. [roteamento](agent-routing.md) · [agente](../objects/runtime/agent-and-skills.md) · [catálogo](../objects/runtime/product-catalog.md) · [`approvalPromptContext`](../../server/human-approval.mjs#L125).
+4. Saída passa pela barreira de vazamento interno e validação. Solicitação comercial é persistida sem compromisso; resposta de decisão autorizada é determinística. Falha do provedor em atendimento ao vivo vira aviso interno, sem resposta comercial. [aprovação](human-approval.md) · [LLM](../objects/runtime/llm-provider.md) · [`processIncomingMessage`](../../server/ai.mjs#L793).
+5. Callback de transporte grava resultado e identificador da mensagem. Continuação aprovada é consumida uma vez após envio confirmado; falha ou entrega ambígua exige recuperação e bloqueia reenvio inseguro. [aprovação](human-approval.md) · [`continueAfterHumanApproval`](../../server/inbound.mjs#L336) · [`consumeApproval`](../../server/human-approval.mjs#L372).
 
 ## Impacto previsto
 
-Alterar a ordem entre deduplicação, gravação, debounce, seleção, geração, aprovação, retry manual e envio afeta histórico, pausa, idempotência do WhatsApp e atribuição do agente. As rotas de decisão exigem conversa/unidade, sessão e permissão por categoria. A rota `POST /api/contacts/:id/ai-retry` exige permissão de criar conversas e só reutiliza um aviso de falha ainda não resolvido. O Single-agent deve permanecer na seleção sem criar um segundo caminho de entrada. A resolução de produtos fora do escopo continua sendo uma limitação documentada.
+Alterar ordem de deduplicação, persistência, debounce, roteamento, aprovação ou envio afeta histórico, pausa, atribuição e risco de mensagens duplicadas. `POST /api/contacts/:id/ai-retry` reusa apenas falha não resolvida e requer autorização. O Single-agent deve seguir no seletor único do turno. Produtos reais e transporte Meta conectado seguem pendentes de produto.

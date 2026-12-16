@@ -2,14 +2,13 @@
 type: process
 status: verified
 universe: live
-revision: 89640d9
-verified: 2026-12-13
+revision: 3b4d158577c87b52371826a3aa7e0142580fc57
+verified: 2026-12-15
 ---
 # Pausa e retomada pelo atendente
 
-O envio humano pelo painel ou pelo celular pausa a automação do contato por um período configurável. A retomada limpa a pausa e devolve o contato ao fluxo de regras e IA.
+A pausa é controle de automação por contato e não equivale à aprovação comercial. Envio humano pelo painel/celular registra mensagem e define `contacts.ai_paused_until`; a retomada limpa o campo. Enquanto vigente, novas entradas permanecem no histórico e não seguem à IA. `handleInboundMessage`/turno agendado consulta a pausa antes de chamar IA; uma chamada já iniciada não é cancelada.
 
-1. A mensagem humana é registrada no histórico. Uma mensagem enviada pelo celular só é aceita para contato conhecido e também aciona a pausa. [inbound:159](../../server/inbound.mjs#L159)
-2. A pausa persiste em `contacts.ai_paused_until`. A retomada limpa o campo. Enquanto a pausa vigora, novas entradas são salvas, e o turno agendado verifica a pausa antes de chamar a IA. [inbound:179](../../server/inbound.mjs#L179) · [inbound:192](../../server/inbound.mjs#L192) · [inbound:202](../../server/inbound.mjs#L202)
+Fontes: `server/inbound.mjs` (`pauseAutomation`, `resumeAutomation`, `isAutomationPaused`, `handleInboundMessage`); envio móvel pelo módulo de aprovação humana (`server/human-approval.mjs`). [Aprovação comercial](human-approval.md) · [Entrada](inbound-to-reply.md).
 
-**Impacto previsto.** O Single-agent deve respeitar essa decisão anterior ao turno. A verificação antes da geração não cancela uma chamada de provedor que já tenha começado.
+**Impacto previsto.** Single-agent deve respeitar a pausa, sem reabrir o fluxo. Aprovação autoriza termos comerciais e não altera `ai_paused_until`; retomar automação também não aprova desconto, prazo, disponibilidade, pagamento ou item.

@@ -2,16 +2,16 @@
 type: object
 status: verified
 universe: live
-revision: working-tree-resilience-v1.1
-verified: 2026-12-13
+revision: 3b4d158577c87b52371826a3aa7e0142580fc57
+verified: 2026-12-15
 ---
 # Provedor LLM e término da resposta
 
-`callBYOK` resolve o provedor configurado, converte a conversa para o formato esperado e registra o consumo. O atendimento pode solicitar até três tentativas totais; cada tentativa tem limite de 20 s e o orçamento total é de 70 s, com classificação de falhas, backoff/jitter, `Retry-After` e telemetria técnica separada. No Gemini, o orçamento de saída respeita `Math.max(maxTokens, 2048)`, o consumo de raciocínio é registrado e `MAX_TOKENS` retorna falha truncada sem expor texto incompleto. [ai:408](../../../server/ai.mjs#L408) · [ai:574](../../../server/ai.mjs#L574) · [ai:679](../../../server/ai.mjs#L679) · [metering:118](../../../server/ai-metering.mjs#L118)
+`callBYOK` resolve o provedor configurado, converte a conversa para o formato esperado e registra o consumo. O atendimento pode solicitar até três tentativas totais; cada tentativa tem limite de 20 s e o orçamento total é de 70 s, com classificação de falhas, backoff/jitter, `Retry-After` e telemetria técnica separada. No Gemini, o orçamento de saída respeita `Math.max(maxTokens, 2048)`, o consumo de raciocínio é registrado e `MAX_TOKENS` retorna falha truncada sem expor texto incompleto. [ai:408](../../../server/ai.mjs) · [ai:574](../../../server/ai.mjs) · [ai:679](../../../server/ai.mjs) · [metering:118](../../../server/ai-metering.mjs)
 
 ## Limites da base limpa
 
-Retries não fazem fallback automático entre provedores: reutilizam o mesmo provedor, modelo, prompt e contexto. Falhas de autenticação, configuração, modelo inexistente, cobrança e quota esgotada não são repetidas. `ai_attempt_events` não armazena prompt, mensagens, contato ou credencial; a medição agregada continua sendo responsabilidade de [ai-metering](../../../server/ai-metering.mjs#L118). O truncamento específico de Gemini está coberto por `scripts/test-gemini-truncation.mjs` e a resiliência por `scripts/test-ai-resilience.mjs`.
+Retries não fazem fallback automático entre provedores: reutilizam o mesmo provedor, modelo, prompt e contexto. Falhas de autenticação, configuração, modelo inexistente, cobrança e quota esgotada não são repetidas. `ai_attempt_events` não armazena prompt, mensagens, contato ou credencial; a medição agregada continua sendo responsabilidade de [ai-metering](../../../server/ai-metering.mjs). O truncamento específico de Gemini está coberto por `scripts/test-gemini-truncation.mjs` e a resiliência por `scripts/test-ai-resilience.mjs`.
 
 ## Transporte e concorrência
 
@@ -19,6 +19,6 @@ Quando o transporte WhatsApp falha depois de possivelmente entregar a mensagem, 
 
 ## Falha
 
-Quando a chamada não produz texto, o fluxo ao vivo grava um aviso interno e não envia resposta comercial. O fallback determinístico só é usado fora do atendimento ao vivo. [ai:748](../../../server/ai.mjs#L748) · [inbound:202](../../../server/inbound.mjs#L202)
+Quando a chamada não produz texto, o fluxo ao vivo grava um aviso interno e não envia resposta comercial. O fallback determinístico só é usado fora do atendimento ao vivo. [ai:748](../../../server/ai.mjs) · [inbound:202](../../../server/inbound.mjs)
 
 **Impacto previsto.** Alterar o retorno de `callBYOK` afeta o atendimento, a telemetria e qualquer consumidor administrativo. O atendimento usa `maxRetries: 2`; chamadas administrativas permanecem sem retry implícito. O Single-agent e o Gemini Truncation Fix recebem a mesma resposta do provedor sem duplicar a política de falha.

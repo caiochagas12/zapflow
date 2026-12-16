@@ -1,3 +1,10 @@
+---
+type: process
+status: verified
+universe: live
+revision: 3b4d158577c87b52371826a3aa7e0142580fc57
+verified: 2026-12-15
+---
 # Processo: financeiro do pedido
 
 Cada pedido congela a condição de pagamento (50% por padrão, 100% antecipado,
