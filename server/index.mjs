@@ -100,7 +100,7 @@ import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
 import { fetchGitHubSkill } from './agent-skills.mjs';
 import { createAgentUpdateHandler } from './agent-update.mjs';
-import { registerCommercialWorkflowRoutes, COMMERCIAL_STAGES } from './commercial-workflow.mjs';
+import { registerCommercialWorkflowRoutes, COMMERCIAL_STAGES, changeCommercialStage, isLostProposal } from './commercial-workflow.mjs';
 import { getAgentRouting, saveAgentRouting } from './agent-routing.mjs';
 import { getGoogleCalendarStatus, listMeetingsDetailed, registerGoogleCalendarRoutes } from './google-calendar.mjs';
 import { assertProductionAssetsReady, registerOrderAssetRoutes } from './order-assets.mjs';
@@ -430,7 +430,9 @@ app.get('/api/bootstrap', async (req, res) => {
   const products = db
     .prepare('SELECT p.*, s.name as supplier_name FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id ORDER BY p.created_at DESC')
     .all();
-  const proposals = db.prepare('SELECT p.*, c.name as contact_name FROM proposals p LEFT JOIN contacts c ON c.id = p.contact_id ORDER BY p.created_at DESC').all();
+  const proposals = db.prepare(`SELECT p.*, c.name AS contact_name,
+    (SELECT created_at FROM commercial_history h WHERE h.proposal_id = p.id AND h.to_stage = 'perdido' ORDER BY created_at DESC LIMIT 1) AS lost_at
+    FROM proposals p LEFT JOIN contacts c ON c.id = p.contact_id ORDER BY p.created_at DESC`).all();
   const meetings = listMeetingsDetailed();
   const suppliers = db.prepare('SELECT * FROM suppliers ORDER BY created_at DESC').all();
   const orders = ordersWithLines(db.prepare('SELECT * FROM orders ORDER BY sort_order ASC, created_at DESC').all()).map((order) => orderWithFinancialAccess(req, order, productionSummary(order.id)));
@@ -2112,8 +2114,8 @@ app.post('/api/proposals', (req, res) => {
   const amount = body.amount === undefined || body.amount === '' ? 0 : Number(body.amount);
   if (!title || !content || !Number.isFinite(amount) || amount < 0) return res.status(400).json({ ok: false, error: 'Preencha título, texto e valor válido.' });
   const id = uid('prop');
-  db.prepare('INSERT INTO proposals (id, contact_id, product_id, doc_type, title, amount, content_md, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(id, contact.id, productId, docType, title, amount, content, 'draft', new Date().toISOString());
+  db.prepare('INSERT INTO proposals (id, contact_id, product_id, doc_type, title, amount, content_md, status, commercial_stage, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, contact.id, productId, docType, title, amount, content, 'draft', docType === 'proposta' ? 'novo_orcamento' : 'em_elaboracao', new Date().toISOString());
   if (docType === 'proposta') {
     db.prepare("UPDATE contacts SET stage = 'proposta', deal_value = ? WHERE id = ? AND stage NOT IN ('fechado','perdido')").run(amount, contact.id);
   }
@@ -2130,6 +2132,18 @@ app.patch('/api/proposals/:id', (req, res) => {
   const docType = body.doc_type === undefined ? (current.doc_type || 'proposta') : (['proposta', 'contrato', 'aviso'].includes(String(body.doc_type)) ? String(body.doc_type) : current.doc_type || 'proposta');
   const amount = body.amount === undefined ? current.amount : Number(body.amount);
   const status = body.status === undefined ? current.status : String(body.status);
+  if (current.order_id && (docType !== current.doc_type || title !== current.title || amount !== current.amount || content !== current.content_md || status !== current.status)) {
+    return res.status(409).json({ ok: false, error: 'Orçamentos convertidos não podem ser alterados.' });
+  }
+  if ((current.doc_type || 'proposta') === 'proposta' && isLostProposal(current)) {
+    if (body.status !== 'draft' || Object.keys(body).length !== 1) return res.status(409).json({ ok: false, error: 'Reabra o orçamento antes de alterá-lo.' });
+    try {
+      const proposal = changeCommercialStage(current.id, 'em_elaboracao', { actor: autorDaRequisicao(req).autorNome });
+      return res.json({ ok: true, proposal });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ ok: false, error: err.statusCode ? err.message : 'Falha ao reabrir orçamento.' });
+    }
+  }
   if (!title || !content || !Number.isFinite(amount) || amount < 0) return res.status(400).json({ ok: false, error: 'Preencha título, texto e valor válido.' });
   if (!['draft','sent','accepted','rejected'].includes(status) || (body.status !== undefined && status === 'sent')) return res.status(400).json({ ok: false, error: 'Estado inválido. O envio só pode ser registrado pelo WhatsApp.' });
   if (body.status !== undefined && status !== current.status && !(current.status === 'sent' && ['accepted','rejected'].includes(status)) && !(current.status === 'rejected' && status === 'draft')) return res.status(400).json({ ok: false, error: 'Transição de estado inválida.' });
@@ -2147,21 +2161,21 @@ app.patch('/api/proposals/:id', (req, res) => {
       return res.json({ ok: true, proposal: db.prepare('SELECT * FROM proposals WHERE id = ?').get(current.id) });
     }
   }
-  db.prepare("UPDATE proposals SET doc_type = ?, title = ?, amount = ?, content_md = ?, status = ?, commercial_stage = CASE WHEN ? = 'draft' THEN 'em_elaboracao' ELSE commercial_stage END WHERE id = ?").run(docType, title, amount, content, status, status, current.id);
+  db.prepare("UPDATE proposals SET doc_type = ?, title = ?, amount = ?, content_md = ?, status = ?, commercial_stage = CASE WHEN status = 'rejected' AND ? = 'draft' THEN 'em_elaboracao' ELSE commercial_stage END WHERE id = ?").run(docType, title, amount, content, status, status, current.id);
   res.json({ ok: true, proposal: db.prepare('SELECT * FROM proposals WHERE id = ?').get(current.id) });
 });
 
 app.post('/api/proposals/:id/send', async (req, res) => {
   const prop = db.prepare('SELECT * FROM proposals WHERE id = ?').get(req.params.id);
   if (!prop) return res.status(404).json({ error: 'Proposta não encontrada' });
-  if (prop.status !== 'draft') return res.status(409).json({ ok: false, error: 'Esta proposta já saiu do estado de rascunho.' });
+  if (prop.status !== 'draft' || isLostProposal(prop)) return res.status(409).json({ ok: false, error: 'Esta proposta já saiu do estado de rascunho.' });
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(prop.contact_id);
   if (!contact) return res.status(404).json({ error: 'Contato não encontrado' });
   const wa = await sendWhatsAppText(contact.phone, prop.content_md);
   if (!wa.sentViaWhatsApp) return res.status(409).json({ ok: false, error: wa.reason || 'WhatsApp não conectado.', ...wa });
   const now = new Date().toISOString();
-  db.prepare("UPDATE proposals SET status = 'sent' WHERE id = ?").run(prop.id);
-  aoEnviarProposta(prop.id, autorDaRequisicao(req));
+  const sent = db.prepare("UPDATE proposals SET status = 'sent' WHERE id = ? AND status = 'draft' AND commercial_stage <> 'perdido'").run(prop.id);
+  if (sent.changes) aoEnviarProposta(prop.id, autorDaRequisicao(req));
   db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     uid('msg'), contact.id, 'ai', 'Marcos · Oferta & Proposta', prop.content_md, JSON.stringify({ proposalId: prop.id, ...wa }), now
   );
@@ -2182,6 +2196,7 @@ app.post('/api/proposals/:id/duplicate', (req, res) => {
 app.delete('/api/proposals/:id', (req, res) => {
   const current = db.prepare('SELECT * FROM proposals WHERE id = ?').get(req.params.id);
   if (!current) return res.status(404).json({ ok: false, error: 'Proposta não encontrada.' });
+  if ((current.doc_type || 'proposta') === 'proposta' && isLostProposal(current)) return res.status(409).json({ ok: false, error: 'Reabra o orçamento antes de excluir.' });
   if (current.status === 'sent' || current.status === 'accepted') {
     return res.status(409).json({ ok: false, error: 'Propostas enviadas ou aceitas não podem ser apagadas.' });
   }

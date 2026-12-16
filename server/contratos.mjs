@@ -15,6 +15,7 @@ const hoje = () => localDate().split('-').reverse().join('/');
 import { createContract, listContracts } from './finance-v3.mjs';
 import { computeCompositeCost, getProductComponents } from './catalog-v3.mjs';
 import { moveKanbanCard } from './kanban.mjs';
+import { changeCommercialStage, isLostProposal } from './commercial-workflow.mjs';
 import { lerAjuste } from './ajustes.mjs';
 import { criarProcessosDoContrato } from './processos.mjs';
 import { ligar, registrarEvento, autorDaRequisicao, proximoNumero, eventosDe, rastroDe } from './rastro.mjs';
@@ -146,7 +147,7 @@ export function detalheDaProposta(id) {
 
 // ── itens e escopo (só rascunho) ──────────────────────────────────────────
 function exigirRascunho(p) {
-  if (p.status !== 'draft') throw erro(409, 'Só rascunhos podem ser alterados. Para mudar uma proposta enviada, duplique e envie a nova versão.');
+  if (p.status !== 'draft' || isLostProposal(p)) throw erro(409, 'Só rascunhos podem ser alterados. Reabra um orçamento perdido antes de editar.');
 }
 
 function limparItem(bruto, ordem) {
@@ -270,7 +271,9 @@ export function recusarProposta(propostaId, { motivo = '' } = {}, autor = {}) {
   const p = lerProposta(propostaId);
   if (p.status !== 'sent') throw erro(409, 'Só uma proposta enviada pode ser recusada.');
   const m = String(motivo || '').trim().slice(0, 1000);
-  db.prepare("UPDATE proposals SET status = 'rejected', commercial_stage = 'perdido', lost_reason = ?, recusa_motivo = ? WHERE id = ?").run(m, m, p.id);
+  if ((p.doc_type || 'proposta') === 'proposta') changeCommercialStage(p.id, 'perdido', { reason: m, actor: autor.autorNome || 'owner' });
+  else db.prepare("UPDATE proposals SET status = 'rejected', commercial_stage = 'perdido', lost_reason = ? WHERE id = ?").run(m, p.id);
+  db.prepare('UPDATE proposals SET recusa_motivo = ? WHERE id = ?').run(m, p.id);
   registrarEvento({ clienteId: p.contact_id, entidade: { tipo: 'proposta', id: p.id }, tipo: 'proposta.recusada', resumo: `Proposta "${p.title}" recusada`, motivo: m, autor });
   return detalheDaProposta(p.id);
 }
@@ -305,6 +308,7 @@ function fotografar(item) {
  */
 export function aceitarProposta(propostaId, { canal = 'manual', quem = '', observacao = '' } = {}, autor = {}) {
   const p0 = lerProposta(propostaId);
+  if (isLostProposal(p0)) throw erro(409, 'Reabra o orçamento antes de registrar o aceite.');
   if (p0.status === 'accepted') {
     if (p0.contrato_id) return { ok: true, jaAceita: true, proposta: detalheDaProposta(p0.id), contrato: lerContrato(p0.contrato_id) };
     // Aceita antes da V2 (sem contrato): continua como está.
@@ -336,6 +340,7 @@ export function aceitarProposta(propostaId, { canal = 'manual', quem = '', obser
   try {
     // Relê dentro da transação: dois aceites ao mesmo tempo não viram dois contratos.
     const p = lerProposta(propostaId);
+    if (isLostProposal(p)) throw erro(409, 'Reabra o orçamento antes de registrar o aceite.');
     if (p.status === 'accepted') {
       db.exec('ROLLBACK');
       return aceitarProposta(propostaId, { canal, quem, observacao }, autor);

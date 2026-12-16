@@ -288,6 +288,8 @@ export interface ProposalItem {
   status: string;
   commercial_stage?: string;
   lost_reason?: string;
+  lost_at?: string | null;
+  contrato_id?: string | null;
   order_id?: string | null;
   converted_at?: string | null;
   itens?: Array<{ product_id?: string | null; nome: string; quantidade: number; preco_unit_cents: number; total_cents: number }>;

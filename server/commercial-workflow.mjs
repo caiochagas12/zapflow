@@ -11,11 +11,15 @@ export const COMMERCIAL_STAGES = [
   { id: 'orcamento_enviado', label: 'Orçamento enviado' },
   { id: 'aguardando_pagamento', label: 'Aguardando pagamento' },
   { id: 'venda_confirmada', label: 'Venda confirmada' },
-  { id: 'perdido', label: 'Perdido' },
 ];
 
 const STAGE_IDS = new Set(COMMERCIAL_STAGES.map((s) => s.id));
+STAGE_IDS.add('perdido');
 const cents = (value) => Math.round(Number(value || 0) * 100);
+
+export function isLostProposal(p) {
+  return p.commercial_stage === 'perdido' || p.status === 'rejected';
+}
 
 export function initCommercialWorkflowSchema() {
   for (const sql of [
@@ -48,6 +52,7 @@ export function initCommercialWorkflowSchema() {
 aoAbrirUnidade(initCommercialWorkflowSchema);
 
 export function commercialStageLabel(id) {
+  if (id === 'perdido') return 'Perdido';
   return COMMERCIAL_STAGES.find((stage) => stage.id === id)?.label || id;
 }
 
@@ -58,22 +63,33 @@ function proposal(id) {
 }
 
 export function changeCommercialStage(id, stage, { reason = '', actor = 'owner' } = {}) {
-  const current = proposal(id);
   if (!STAGE_IDS.has(stage)) throw Object.assign(new Error('Etapa comercial inválida.'), { statusCode: 400 });
   const lostReason = String(reason || '').trim().slice(0, 1000);
-  if (current.commercial_stage === stage && (!lostReason || lostReason === current.lost_reason)) return { ...current, commercial_stage: stage, lost_reason: current.lost_reason };
   const now = new Date().toISOString();
   db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare('UPDATE proposals SET commercial_stage = ?, lost_reason = ? WHERE id = ?').run(stage, stage === 'perdido' ? (lostReason || current.lost_reason) : '', current.id);
+    const current = proposal(id);
+    const wasLost = isLostProposal(current);
+    const confirmed = current.status === 'accepted' || current.order_id || current.contrato_id;
+    if (confirmed && stage !== 'venda_confirmada') throw Object.assign(new Error('Uma venda aceita ou convertida não pode mudar de etapa.'), { statusCode: 409 });
+    if (wasLost && stage !== 'perdido' && stage !== 'em_elaboracao' && !confirmed) throw Object.assign(new Error('Reabra o orçamento em elaboração antes de movê-lo.'), { statusCode: 409 });
+    const from = wasLost ? 'perdido' : current.commercial_stage;
+    if (from === stage && (!lostReason || lostReason === current.lost_reason)) {
+      db.exec('COMMIT');
+      return current;
+    }
+    const reason = stage === 'perdido' ? lostReason || current.lost_reason || '' : '';
+    const status = stage === 'perdido' ? 'rejected' : wasLost && !confirmed ? 'draft' : current.status;
+    db.prepare('UPDATE proposals SET commercial_stage = ?, lost_reason = ?, status = ? WHERE id = ?').run(stage, reason, status, current.id);
     db.prepare('INSERT INTO commercial_history (id, proposal_id, from_stage, to_stage, reason, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(uid('comhist'), current.id, current.commercial_stage || null, stage, stage === 'perdido' ? (lostReason || current.lost_reason) : '', actor, now);
+      .run(uid('comhist'), current.id, from || null, stage, reason, actor, now);
+    const updated = proposal(id);
     db.exec('COMMIT');
+    return updated;
   } catch (error) {
     try { db.exec('ROLLBACK'); } catch {}
     throw error;
   }
-  return db.prepare('SELECT * FROM proposals WHERE id = ?').get(current.id);
 }
 
 function normalizedItems(items) {
@@ -130,20 +146,16 @@ export function createCommercialOrder({ contactId, customerName, items, sourcePr
 }
 
 export function convertProposalToOrder(proposalId, { actor = 'owner' } = {}) {
-  const p = proposal(proposalId);
-  if (p.order_id) return { ok: true, deduplicated: true, order: ordersWithLines([db.prepare('SELECT * FROM orders WHERE id = ?').get(p.order_id)])[0], proposal: p };
-  if (p.commercial_stage === 'perdido' || p.status === 'rejected') throw Object.assign(new Error('Proposta perdida não pode virar pedido.'), { statusCode: 409 });
-  const items = (() => {
-    const rows = db.prepare('SELECT * FROM proposta_itens WHERE proposal_id = ? ORDER BY ordem, rowid').all(p.id);
-    return rows.length ? rows : [{ product_id: p.product_id, nome: p.title, quantidade: 1, preco_unit_cents: cents(p.amount), desconto_cents: 0, total_cents: cents(p.amount) }];
-  })();
   db.exec('BEGIN IMMEDIATE');
   try {
-    const fresh = proposal(p.id);
+    const fresh = proposal(proposalId);
+    if (isLostProposal(fresh)) throw Object.assign(new Error('Proposta perdida não pode virar pedido.'), { statusCode: 409 });
     if (fresh.order_id) {
       db.exec('ROLLBACK');
       return { ok: true, deduplicated: true, order: ordersWithLines([db.prepare('SELECT * FROM orders WHERE id = ?').get(fresh.order_id)])[0], proposal: fresh };
     }
+    const rows = db.prepare('SELECT * FROM proposta_itens WHERE proposal_id = ? ORDER BY ordem, rowid').all(fresh.id);
+    const items = rows.length ? rows : [{ product_id: fresh.product_id, nome: fresh.title, quantidade: 1, preco_unit_cents: cents(fresh.amount), desconto_cents: 0, total_cents: cents(fresh.amount) }];
     const order = createCommercialOrder({ contactId: fresh.contact_id, customerName: db.prepare('SELECT name FROM contacts WHERE id = ?').get(fresh.contact_id)?.name, items, sourceProposalId: fresh.id, sourceContractId: fresh.contrato_id || null, skipFinance: Boolean(fresh.contrato_id), actor, withinTransaction: true });
     db.prepare("UPDATE proposals SET order_id = ?, converted_at = ?, commercial_stage = 'venda_confirmada', status = 'accepted' WHERE id = ?").run(order.id, new Date().toISOString(), fresh.id);
     db.prepare('INSERT INTO commercial_history (id, proposal_id, from_stage, to_stage, reason, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')

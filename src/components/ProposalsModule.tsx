@@ -88,6 +88,22 @@ const DOC_TYPE_META: Record<DocType, { label: string; plural: string; icon: Reac
   aviso: { label: 'Aviso', plural: 'Avisos', icon: <Bell size={14} /> },
 };
 
+const commercialStages = [
+  { id: 'novo_orcamento', label: 'Novo orçamento' },
+  { id: 'em_elaboracao', label: 'Em elaboração' },
+  { id: 'orcamento_enviado', label: 'Orçamento enviado' },
+  { id: 'aguardando_pagamento', label: 'Aguardando pagamento' },
+  { id: 'venda_confirmada', label: 'Venda confirmada' },
+];
+
+function commercialStage(p: ProposalItem) {
+  if (p.order_id || p.contrato_id || p.status === 'accepted') return 'venda_confirmada';
+  if (p.status === 'rejected' || p.commercial_stage === 'perdido') return 'perdido';
+  return p.commercial_stage || (p.status === 'sent' ? 'orcamento_enviado' : 'em_elaboracao');
+}
+
+const isArchived = (p: ProposalItem) => (p.doc_type || 'proposta') === 'proposta' && commercialStage(p) === 'perdido';
+
 const money = (value: number) => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const date = (value: string) => new Date(value).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
 const initials = (name: string) => {
@@ -109,7 +125,7 @@ export function ProposalsModule({
   const [section, setSection] = useState<'docs' | 'templates'>('docs');
   const [typeFilter, setTypeFilter] = useState<'all' | DocType>('all');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [commercialView, setCommercialView] = useState<'lista' | 'kanban'>('lista');
+  const [commercialView, setCommercialView] = useState<'lista' | 'kanban' | 'arquivo'>('lista');
   const [search, setSearch] = useState('');
   useEffect(() => { const q = sessionStorage.getItem('zf-proposal-search-query'); if (q) { setSearch(q); sessionStorage.removeItem('zf-proposal-search-query'); } }, []);
   const [openedId, setOpenedId] = useState<string | null>(null);
@@ -134,15 +150,6 @@ export function ProposalsModule({
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-
-  const commercialStages = [
-    { id: 'novo_orcamento', label: 'Novo orçamento' },
-    { id: 'em_elaboracao', label: 'Em elaboração' },
-    { id: 'orcamento_enviado', label: 'Orçamento enviado' },
-    { id: 'aguardando_pagamento', label: 'Aguardando pagamento' },
-    { id: 'venda_confirmada', label: 'Venda confirmada' },
-    { id: 'perdido', label: 'Perdido' },
-  ];
 
   const loadTemplates = useCallback(async () => {
     try {
@@ -181,6 +188,7 @@ export function ProposalsModule({
   const shown = useMemo(
     () =>
       proposals.filter((p) => {
+        if (isArchived(p)) return false;
         const dt: DocType = p.doc_type || 'proposta';
         if (typeFilter !== 'all' && dt !== typeFilter) return false;
         if (statusFilter !== 'all' && p.status !== statusFilter) return false;
@@ -189,6 +197,12 @@ export function ProposalsModule({
       }),
     [proposals, typeFilter, statusFilter, search]
   );
+  const archived = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase('pt-BR');
+    return proposals.filter((p) => isArchived(p) &&
+      `${p.title} ${p.contact_name || ''} ${p.lost_reason || ''}`.toLocaleLowerCase('pt-BR').includes(query)
+    ).sort((a, b) => (b.lost_at || b.created_at).localeCompare(a.lost_at || a.created_at));
+  }, [proposals, search]);
   const paginaDocs = useAosPoucos(shown, 60, [typeFilter, statusFilter, search]);
 
   const shownTemplates = useMemo(
@@ -381,9 +395,10 @@ export function ProposalsModule({
   };
 
   const moveCommercial = async (item: ProposalItem, stage: string) => {
+    const reason = stage === 'perdido' ? window.prompt('Motivo da perda (opcional):') : '';
+    if (reason === null) return;
     setBusy(true); setError('');
     try {
-      const reason = stage === 'perdido' ? window.prompt('Motivo da perda (opcional):') || '' : '';
       const r = await fetch(`/api/commercial/proposals/${item.id}/stage`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage, reason }) });
       const out = await r.json();
       if (!r.ok || !out.ok) throw new Error(out.error || 'Não foi possível mover o orçamento.');
@@ -545,6 +560,7 @@ export function ProposalsModule({
   // ============================================================================
   if (opened) {
     const dt: DocType = opened.doc_type || 'proposta';
+    const archived = isArchived(opened);
     const stageStep = opened.status === 'draft' ? 1 : opened.status === 'sent' ? 2 : 3;
 
     return (
@@ -557,7 +573,7 @@ export function ProposalsModule({
             <div className="proposal-studio-title">
               <div className="proposal-detail-badges">
                 <span className={`doc-type-badge ${dt}`}>{DOC_TYPE_META[dt].icon} {DOC_TYPE_META[dt].label}</span>
-                <span className={`proposal-status ${opened.status}`}>{STATUS_LABELS[opened.status] || opened.status}</span>
+                <span className={`proposal-status ${archived ? 'rejected' : opened.status}`}>{archived ? 'Perdido' : STATUS_LABELS[opened.status] || opened.status}</span>
                 {dt !== 'aviso' && <strong className="mono proposal-studio-amount">{money(opened.amount)}</strong>}
               </div>
               <h2>{opened.title}</h2>
@@ -585,26 +601,26 @@ export function ProposalsModule({
               </button>
             </div>
 
-            {opened.status === 'draft' && (
+            {!archived && opened.status === 'draft' && (
               <button type="button" className="btn btn-acao" disabled={!whatsappConnected} title={whatsappConnected ? '' : 'Conecte o WhatsApp antes de enviar'} onClick={() => setSendId(opened.id)}>
                 <Send size={15} /> Enviar
               </button>
             )}
-            {opened.status === 'draft' && <button type="button" className="btn" onClick={() => startEdit(opened)}>Editar</button>}
-            {opened.status === 'sent' && (
+            {!archived && opened.status === 'draft' && <button type="button" className="btn" onClick={() => startEdit(opened)}>Editar</button>}
+            {!archived && opened.status === 'sent' && (
               <>
                 <button type="button" className="btn btn-acao" disabled={busy} onClick={() => (dt === 'aviso' ? changeStatus('accepted') : setAceiteAberto(true))}><Check size={15} /> Aceito</button>
                 <button type="button" className="btn" disabled={busy} onClick={() => changeStatus('rejected')}>Recusado</button>
               </>
             )}
             {dt === 'proposta' && <button type="button" className="btn" onClick={() => window.open(`/api/proposals/${opened.id}/documents/quotation`, '_blank', 'noopener,noreferrer')} title="Conferir itens e valores do orçamento antes de criar o pedido"><Printer size={14} /> Orçamento PDF</button>}
-            {opened.status === 'accepted' && (
+            {!archived && opened.status === 'accepted' && (
               <button type="button" className="btn btn-acao" disabled={busy || Boolean(opened.order_id)} onClick={convertToOrder}>
                 {opened.order_id ? 'Pedido criado' : 'Criar pedido'}
               </button>
             )}
-            {opened.status === 'rejected' && (
-              <button type="button" className="btn" disabled={busy} onClick={() => changeStatus('draft')}>Reabrir</button>
+            {(archived || opened.status === 'rejected') && (
+              <button type="button" className="btn" disabled={busy} onClick={() => archived ? moveCommercial(opened, 'em_elaboracao') : changeStatus('draft')}>Reabrir</button>
             )}
             <button type="button" className="btn" onClick={() => copyContent(opened.content_md)}>
               {copied ? <><Check size={14} /> Copiado</> : <><Copy size={14} /> Copiar</>}
@@ -612,7 +628,7 @@ export function ProposalsModule({
             <button type="button" className="btn" disabled={busy} onClick={() => duplicate(opened)} title="Duplicar">
               <Files size={14} />
             </button>
-            {(opened.status === 'draft' || opened.status === 'rejected') && (
+            {!archived && (opened.status === 'draft' || opened.status === 'rejected') && (
               <button type="button" className={`btn ${confirmDeleteId === opened.id ? 'btn-perigo' : ''}`} disabled={busy} onClick={() => remove(opened)} title="Excluir">
                 <Trash2 size={14} /> {confirmDeleteId === opened.id ? 'Confirmar' : ''}
               </button>
@@ -622,7 +638,7 @@ export function ProposalsModule({
 
         {error && <p className="proposal-error" role="alert">{error}</p>}
 
-        {opened.status === 'draft' && !whatsappConnected && (
+        {!archived && opened.status === 'draft' && !whatsappConnected && (
           <p className="proposal-connect-note">
             WhatsApp desconectado. Você pode editar a folha A4 e baixar PDF normalmente; conecte para disparar direto na conversa.
             {openWhatsAppSetup && (
@@ -631,21 +647,21 @@ export function ProposalsModule({
           </p>
         )}
 
-        <ol className="proposal-stepper" aria-label="Andamento">
+        {archived ? <p className="proposal-connect-note">{opened.lost_at ? `Arquivado em ${date(opened.lost_at)}` : 'Data da perda indisponível'}{opened.lost_reason && ` · ${opened.lost_reason}`}</p> : <ol className="proposal-stepper" aria-label="Andamento">
           <li className={stageStep >= 1 ? 'done' : ''}><span>1</span> Rascunho</li>
           <li className={stageStep >= 2 ? 'done' : ''}><span>2</span> Enviado no WhatsApp</li>
           <li className={opened.status === 'accepted' ? 'done ok' : opened.status === 'rejected' ? 'done err' : ''}>
             <span>3</span> {opened.status === 'rejected' ? 'Recusado' : 'Concluído / Aceito'}
           </li>
-        </ol>
+        </ol>}
 
         {dt !== 'aviso' && (
           <PropostaNegocio
             key={opened.id}
             propostaId={opened.id}
-            status={opened.status}
+            status={archived ? 'rejected' : opened.status}
             products={products}
-            aceiteAberto={aceiteAberto}
+            aceiteAberto={!archived && aceiteAberto}
             abrirAceite={() => setAceiteAberto(true)}
             fecharAceite={() => setAceiteAberto(false)}
             onMudou={refresh}
@@ -1011,22 +1027,23 @@ export function ProposalsModule({
           <div className="segmentado" role="tablist" aria-label="Visão comercial">
             <button type="button" role="tab" aria-selected={commercialView === 'lista'} className={commercialView === 'lista' ? 'active' : ''} onClick={() => setCommercialView('lista')}>Lista</button>
             <button type="button" role="tab" aria-selected={commercialView === 'kanban'} className={commercialView === 'kanban' ? 'active' : ''} onClick={() => setCommercialView('kanban')}>Kanban comercial</button>
+            <button type="button" role="tab" aria-selected={commercialView === 'arquivo'} className={commercialView === 'arquivo' ? 'active' : ''} onClick={() => setCommercialView('arquivo')}>Arquivo de perdidos</button>
           </div>
         </div>
 
         <div className="proposal-toolbar-right">
           {section === 'docs' ? (
             <>
-              <select className="proposal-status-select" aria-label="Filtrar por estado" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              {commercialView !== 'arquivo' && <select className="proposal-status-select" aria-label="Filtrar por estado" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                 <option value="all">Todos os estados</option>
                 <option value="draft">Rascunho ({totals.draft})</option>
                 <option value="sent">Enviado ({totals.sent})</option>
                 <option value="accepted">Aceito ({totals.accepted})</option>
                 <option value="rejected">Recusado ({totals.rejected})</option>
-              </select>
+              </select>}
               <label className="proposal-search">
                 <Search size={15} />
-                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar título ou cliente" />
+                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={commercialView === 'arquivo' ? 'Buscar título, cliente ou motivo' : 'Buscar título ou cliente'} />
               </label>
               {onExportReport && (
                 <button type="button" className="btn" onClick={onExportReport}>
@@ -1056,22 +1073,45 @@ export function ProposalsModule({
       {section === 'docs' && commercialView === 'kanban' && (typeFilter === 'all' || typeFilter === 'proposta') && (
         <section className="proposal-kanban" aria-label="Kanban comercial de orçamentos">
           {commercialStages.map((stage) => {
-            const cards = proposals.filter((p) => (p.doc_type || 'proposta') === 'proposta' && (p.commercial_stage || (p.status === 'sent' ? 'orcamento_enviado' : p.status === 'accepted' ? 'venda_confirmada' : p.status === 'rejected' ? 'perdido' : 'em_elaboracao')) === stage.id);
+            const cards = shown.filter((p) => (p.doc_type || 'proposta') === 'proposta' && commercialStage(p) === stage.id);
             return (
               <div className="proposal-kanban-column" key={stage.id}>
                 <div className="proposal-kanban-head"><strong>{stage.label}</strong><span>{cards.length}</span></div>
                 {cards.map((p) => (
-                  <article className="proposal-kanban-card" key={p.id} onClick={() => { setOpenedId(p.id); setPreviewMode('a4'); }}>
-                    <strong>{p.title}</strong>
+                  <article className="proposal-kanban-card" key={p.id}>
+                    <button type="button" className="proposal-inline-link" onClick={() => { setOpenedId(p.id); setPreviewMode('a4'); }}><strong>{p.title}</strong></button>
                     <span>{p.contact_name || 'Cliente'} · {money(p.amount)}</span>
-                    <select aria-label={`Mover ${p.title}`} value={p.commercial_stage || 'em_elaboracao'} onClick={(e) => e.stopPropagation()} onChange={(e) => { e.stopPropagation(); void moveCommercial(p, e.target.value); }}>
+                    {p.status !== 'accepted' && !p.order_id && !p.contrato_id && <select aria-label={`Mover ${p.title}`} value={stage.id} disabled={busy} onChange={(e) => void moveCommercial(p, e.target.value)}>
                       {commercialStages.map((next) => <option key={next.id} value={next.id}>{next.label}</option>)}
-                    </select>
+                      <option value="perdido">Marcar como perdido</option>
+                    </select>}
                   </article>
                 ))}
               </div>
             );
           })}
+        </section>
+      )}
+
+      {section === 'docs' && commercialView === 'arquivo' && (
+        <section className="proposal-table-card" aria-label="Orçamentos perdidos">
+          {archived.length ? (
+            <div className="proposal-table">
+              {archived.map((p) => (
+                <div className="proposal-table-row" key={p.id}>
+                  <span className="proposal-row-avatar">{initials(p.contact_name || 'CL')}</span>
+                  <div className="proposal-table-info">
+                    <button type="button" className="proposal-inline-link" onClick={() => { setOpenedId(p.id); setPreviewMode('a4'); }}><strong>{p.title}</strong></button>
+                    <span className="proposal-row-meta">{p.contact_name || 'Cliente'} · {p.lost_at ? date(p.lost_at) : `Criado em ${date(p.created_at)}`}</span>
+                    {p.lost_reason && <span className="proposal-row-meta">{p.lost_reason}</span>}
+                  </div>
+                  <div className="proposal-table-actions">
+                    <button type="button" className="btn" aria-label={`Reabrir ${p.title}`} disabled={busy} onClick={() => void moveCommercial(p, 'em_elaboracao')}>Reabrir</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : <p className="proposal-connect-note">Nenhum orçamento perdido encontrado.</p>}
         </section>
       )}
 

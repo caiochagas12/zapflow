@@ -50,6 +50,15 @@ try {
   const lostResult = await ok(`/api/commercial/proposals/${lost.id}/stage`, { method: 'PATCH', body: { stage: 'perdido' } });
   assert.equal(lostResult.proposal.commercial_stage, 'perdido');
   assert.equal(lostResult.proposal.lost_reason, '');
+  const reopened = await ok(`/api/proposals/${lost.id}`, { method: 'PATCH', body: { status: 'draft' } });
+  assert.equal(reopened.proposal.commercial_stage, 'em_elaboracao');
+  const direct = await ok(`/api/proposals/${lost.id}/convert-order`, { method: 'POST' });
+  assert.equal(direct.proposal.contrato_id, null);
+  assert.equal(direct.order.items.length, 1);
+  assert.equal((await api(`/api/proposals/${lost.id}`, { method: 'PATCH', body: { doc_type: 'aviso' } })).status, 409);
+  assert.equal((await api(`/api/commercial/proposals/${lost.id}/stage`, { method: 'PATCH', body: { stage: 'perdido' } })).status, 409);
+  const directRetry = await ok(`/api/proposals/${lost.id}/convert-order`, { method: 'POST' });
+  assert.equal(directRetry.order.id, direct.order.id);
   const history = await ok(`/api/commercial/proposals/${proposal.id}/history`);
   assert.ok(history.history.some((entry) => entry.to_stage === 'venda_confirmada'));
 
