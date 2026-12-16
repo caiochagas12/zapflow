@@ -50,16 +50,17 @@ try {
   }
   await dismissOnboarding(page);
 
-  const bootstrap = await (await page.request.get('/api/bootstrap')).json();
-  const products = bootstrap.products || [];
+  const products = [];
   while (products.length < 2) {
-    const createdProduct = await (await page.request.post('/api/products', { data: { name: `Produto E2E ${products.length + 1}`, category: 'E2E', price: 25 + products.length, item_type: 'service', track_stock: false } })).json();
+    const response = await page.request.post('/api/products', { data: { name: `Produto E2E ${products.length + 1}`, category: 'E2E', price: 25 + products.length, item_type: 'service', track_stock: false } });
+    const createdProduct = await response.json();
+    assert.ok(response.ok(), JSON.stringify(createdProduct));
     products.push(createdProduct.product || createdProduct);
   }
   const contact = await (await page.request.post('/api/contacts', { data: { name: 'Cliente R07.2c', phone: `5511999${String(stamp).slice(-7)}` } })).json();
   const order = await (await page.request.post('/api/orders', { data: { contact_id: contact.id, customer_name: contact.name, items: products.slice(0, 2).map((p, i) => ({ product_id: p.id, quantity: i + 1, specification: `Spec ${i + 1}` })) } })).json();
   console.log(`FIXTURES ${JSON.stringify({ contact, order })}`);
-  assert.equal(order.ok, true);
+  assert.equal(order.ok, true, JSON.stringify(order));
   const orderId = order.order.id;
   console.log(`SETUP ${orderId}`);
 
@@ -129,9 +130,9 @@ try {
     const drawer = page.getByRole('dialog', { name: 'Arquivos e arte do pedido' });
     await drawer.getByLabel('Destino da arte').selectOption({ label: 'Unidade 1 · Nome E2E' });
     await drawer.locator('input[type="file"]').nth(1).setInputFiles({ name: 'artwork.png', mimeType: 'image/png', buffer: fixturePng });
-    await drawer.getByText(/v\d+ · pending/).waitFor();
+    await drawer.getByText(/v\d+ · Aguardando aprovação/).waitFor();
     await drawer.getByRole('button', { name: 'Aprovar', exact: true }).click();
-    await drawer.getByText(/v\d+ · approved/).waitFor();
+    await drawer.getByText(/v\d+ · Aprovada/).waitFor();
     await drawer.getByRole('button', { name: 'Fechar' }).click();
   });
 

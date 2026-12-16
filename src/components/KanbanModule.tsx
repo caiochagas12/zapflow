@@ -39,6 +39,13 @@ import { telefoneCasaComBusca } from '../lib/busca-telefone';
 
 const KANBAN_MIME = 'application/x-zapflow-kanban';
 
+const artworkStatusLabel: Record<string, string> = {
+  pending: 'Aguardando aprovação',
+  approved: 'Aprovada',
+  rejected: 'Rejeitada',
+  revision_requested: 'Revisão solicitada',
+};
+
 const fmtMoney = (v: number) =>
   Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2 });
 
@@ -873,6 +880,39 @@ export function KanbanModule({
               <Plus size={15} /> Adicionar
             </button>
           </div>
+          <details>
+            <summary>Modelo de checklist por produto</summary>
+            <form className="r08-fields" onSubmit={async (event) => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              const submit = form.querySelector('button');
+              if (submit) submit.disabled = true;
+              const fields = new FormData(form);
+              try {
+                const response = await fetch('/api/production/checklist-templates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+                  productId: fields.get('product'),
+                  name: fields.get('name'),
+                  items: String(fields.get('items') || '').split('\n'),
+                }) });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error);
+                toast('Modelo disponível para novos pedidos.');
+                form.reset();
+              } catch (error) {
+                toast(error instanceof Error ? error.message : 'Falha ao criar modelo.');
+              } finally {
+                if (submit) submit.disabled = false;
+              }
+            }}>
+              <label>Produto <select name="product" aria-label="Produto do checklist" required>
+                <option value="">Selecione o produto</option>
+                {data.products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
+              </select></label>
+              <label>Nome do checklist <input name="name" required /></label>
+              <label>Tarefas, uma por linha <textarea name="items" required /></label>
+              <button type="submit" className="btn">Criar modelo</button>
+            </form>
+          </details>
         </section>
       )}
 
@@ -1369,7 +1409,7 @@ export function KanbanModule({
               ))}
             </section>
             <OrderFinancialPanel key={assetOrder.id} orderId={assetOrder.id} />
-            <label>Item <select value={assetLineId} onChange={(event) => { setAssetLineId(event.target.value); setAssetPersonalizationId(''); setAssetUnit(1); }}>
+            <label>Item <select aria-label="Item dos arquivos" value={assetLineId} onChange={(event) => { setAssetLineId(event.target.value); setAssetPersonalizationId(''); setAssetUnit(1); }}>
               {assetOrder.items?.map((line) => <option key={line.id} value={line.id}>{line.item_name}</option>)}
             </select></label>
             <label>Destino da arte <select value={assetPersonalizationId} onChange={(event) => setAssetPersonalizationId(event.target.value)}>
@@ -1396,7 +1436,7 @@ export function KanbanModule({
               <button type="submit" className="btn">Adicionar personalização</button>
             </form>}
             {assetState.personalizations.filter((p) => p.order_line_id === assetLineId).map((p) => <p key={p.id}>Unidade {p.unit_index}: {JSON.stringify(p.specs)}</p>)}
-            <h4>Histórico de arte</h4>{assetState.artwork.filter((v) => v.order_line_id === assetLineId).map((v) => <div key={v.id} className="card-row"><span>{v.personalization_id ? `Unidade ${assetState.personalizations.find((p) => p.id === v.personalization_id)?.unit_index ?? '?'}` : 'Item inteiro'} / v{v.version_no} · {v.status}</span>{v.status === 'pending' && !assetState.artwork.some((newer) => newer.order_line_id === v.order_line_id && newer.personalization_id === v.personalization_id && newer.version_no > v.version_no) && <div><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'approved' }) }); openOrderAssets(assetOrder); }}>Aprovar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'rejected' }) }); openOrderAssets(assetOrder); }}>Rejeitar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'revision_requested' }) }); openOrderAssets(assetOrder); }}>Pedir revisão</button></div>}</div>)}
+            <h4>Histórico de arte</h4>{assetState.artwork.filter((v) => v.order_line_id === assetLineId).map((v) => <div key={v.id} className="card-row"><span>{v.personalization_id ? `Unidade ${assetState.personalizations.find((p) => p.id === v.personalization_id)?.unit_index ?? '?'}` : 'Item inteiro'} / v{v.version_no} · {artworkStatusLabel[v.status] || v.status}</span>{v.status === 'pending' && !assetState.artwork.some((newer) => newer.order_line_id === v.order_line_id && newer.personalization_id === v.personalization_id && newer.version_no > v.version_no) && <div><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'approved' }) }); openOrderAssets(assetOrder); }}>Aprovar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'rejected' }) }); openOrderAssets(assetOrder); }}>Rejeitar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'revision_requested' }) }); openOrderAssets(assetOrder); }}>Pedir revisão</button></div>}</div>)}
           </aside>
         </div>
       )}
