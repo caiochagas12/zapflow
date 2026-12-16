@@ -185,6 +185,7 @@ export function updateProductionProgress({ orderId, lineId, completedQty, cancel
   const line = db.prepare('SELECT * FROM order_lines WHERE id = ? AND order_id = ?').get(lineId, orderId);
   if (!line) throw Object.assign(new Error('Item produtivo não encontrado.'), { statusCode: 404 });
   const completed = Number(completedQty ?? line.completed_qty ?? 0);
+  if (completed > Number(line.completed_qty || 0)) assertArtworkAuthorized(orderId, 'em_producao', lineId);
   const cancelled = Number(cancelledQty ?? line.cancelled_qty ?? 0);
   if (!Number.isFinite(completed) || !Number.isFinite(cancelled) || completed < 0 || cancelled < 0 || completed + cancelled > Number(line.ordered_qty)) {
     throw Object.assign(new Error('Quantidades concluída e cancelada excedem o solicitado.'), { statusCode: 400 });
