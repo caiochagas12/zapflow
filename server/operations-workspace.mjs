@@ -8,6 +8,8 @@ import { clienteNoAlcanceDoModulo, clienteVisivel, pessoasDoAlcance } from './al
 import { artworkTasks, assertArtworkAuthorized } from './order-assets.mjs';
 import { pode } from './permissoes.mjs';
 
+const WAITING_PRODUCTION_STAGES = ['recebido', 'preparo', 'aprovacao', 'fila_producao'];
+
 export const LOGISTICS_STATES = ['preparacao', 'retirada', 'entrega', 'entregue'];
 
 export function initOperationsWorkspaceSchema() {
@@ -54,7 +56,7 @@ export function workspaceSummary(req = null) {
   const lineQty = (o) => (linesByOrder.get(o.id) || []).reduce((sum, l) => sum + Math.max(0, Number(l.remaining_qty ?? Number(l.ordered_qty || 0) - Number(l.completed_qty || 0) - Number(l.cancelled_qty || 0))), 0);
   const due = active.filter((o) => o.op_stage !== 'concluido' && String(o.expected_delivery_at || o.deadline_at || '').slice(0, 10) === today);
   const overdue = active.filter((o) => { const d = String(o.expected_delivery_at || o.deadline_at || '').slice(0, 10); return o.op_stage !== 'concluido' && d && d < today; });
-  const upcoming = active.filter((o) => { const d = String(o.expected_delivery_at || o.deadline_at || '').slice(0, 10); return o.op_stage !== 'concluido' && d > today; }).slice(0, 20);
+  const upcoming = active.filter((o) => { const d = String(o.expected_delivery_at || o.deadline_at || '').slice(0, 10); return o.op_stage !== 'concluido' && d > today; });
   const awaitingPickup = active.filter((o) => o.op_stage !== 'concluido' && o.logistics_state === 'retirada' && readyForPickup(o, productionByOrder.get(o.id)));
   const awaitingQuality = active.filter((o) => o.production_mode === 'item' ? (productionByOrder.get(o.id)?.lines || []).some((line) => line.production_stage === 'conferencia') : o.op_stage === 'conferencia');
   const blocked = active.filter((o) => (productionByOrder.get(o.id)?.blockers || []).length);
@@ -83,7 +85,7 @@ export function workspaceSummary(req = null) {
       const productKey = line.item_name || 'Sem produto';
       byProduct.set(productKey, (byProduct.get(productKey) || 0) + remaining);
       const stage = stageByLine.get(line.id) || o.op_stage || 'recebido';
-      if (remaining > 0 && !['concluido', 'cancelado'].includes(stage)) awaitingProduction.push({ orderId: o.id, lineId: line.id, customer_name: o.customer_name, item_name: line.item_name, stage, remaining_qty: remaining, unit });
+      if (remaining > 0 && WAITING_PRODUCTION_STAGES.includes(stage)) awaitingProduction.push({ orderId: o.id, lineId: line.id, customer_name: o.customer_name, item_name: line.item_name, stage, remaining_qty: remaining, unit });
 
     }
   }
@@ -112,13 +114,20 @@ export function registerOperationsWorkspaceRoutes(app) {
     if (q) { clauses.push('(o.customer_name LIKE ? OR o.item_name LIKE ? OR o.id LIKE ? OR EXISTS (SELECT 1 FROM contacts c WHERE c.id = o.contact_id AND (c.name LIKE ? OR c.phone LIKE ?)) OR EXISTS (SELECT 1 FROM order_lines ol WHERE ol.order_id=o.id AND ol.item_name LIKE ?))'); params.push(...Array(6).fill(`%${q}%`)); }
     for (const [field, query] of [['op_stage', 'stage'], ['logistics_state', 'logistics'], ['responsible_id', 'responsible']]) if (req.query[query]) { clauses.push(`o.${field} = ?`); params.push(String(req.query[query])); }
     if (req.query.product) { clauses.push("EXISTS (SELECT 1 FROM order_lines ol WHERE ol.order_id=o.id AND (ol.product_id=? OR ol.item_name LIKE ? OR COALESCE((SELECT p.category FROM products p WHERE p.id=ol.product_id), 'Avulsos')=?))"); params.push(String(req.query.product), `%${String(req.query.product)}%`, String(req.query.product)); }
+    if (req.query.category) {
+      clauses.push("EXISTS (SELECT 1 FROM order_lines ol LEFT JOIN products p ON p.id=ol.product_id WHERE ol.order_id=o.id AND COALESCE(NULLIF(p.category,''),'Avulsos')=? AND COALESCE(NULLIF(ol.unit,''),'un')=? AND ol.ordered_qty-ol.completed_qty-ol.cancelled_qty>0)");
+      params.push(String(req.query.category), String(req.query.unit || 'un'));
+    }
     if (req.query.priority) { clauses.push('o.production_priority = ?'); params.push(String(req.query.priority)); }
     const artworkStatus = req.query.artwork || (req.query.approval === 'pending' ? 'pending' : '');
     if (['create', 'pending', 'rejected', 'revision_requested'].includes(artworkStatus)) {
       clauses.push(`o.op_stage NOT IN ('cancelado','concluido') AND EXISTS (SELECT 1 FROM (${artworkTasks}) task WHERE task.orderId=o.id AND task.status=?)`);
       params.push(artworkStatus);
     }
-    if (req.query.production === 'waiting') { clauses.push("o.op_stage NOT IN ('cancelado','concluido') AND EXISTS (SELECT 1 FROM order_lines wl WHERE wl.order_id=o.id AND COALESCE(wl.production_stage,o.op_stage) NOT IN ('concluido','cancelado') AND (wl.ordered_qty-wl.completed_qty-wl.cancelled_qty)>0)"); }
+    if (req.query.production === 'waiting') {
+      clauses.push(`o.op_stage!='concluido' AND EXISTS (SELECT 1 FROM order_lines wl WHERE wl.order_id=o.id AND COALESCE(wl.production_stage,o.op_stage) IN (${WAITING_PRODUCTION_STAGES.map(() => '?').join(',')}) AND (wl.ordered_qty-wl.completed_qty-wl.cancelled_qty)>0)`);
+      params.push(...WAITING_PRODUCTION_STAGES);
+    }
     if (req.query.stageSet) { const stages = String(req.query.stageSet).split(',').map((s) => s.trim()).filter((s) => /^[a-z0-9_-]+$/i.test(s)); if (stages.length) { clauses.push(`o.op_stage!='cancelado' AND ((o.production_mode='item' AND EXISTS (SELECT 1 FROM order_lines sl WHERE sl.order_id=o.id AND COALESCE(sl.production_stage,o.op_stage) IN (${stages.map(() => '?').join(',')}))) OR (COALESCE(o.production_mode,'order')!='item' AND o.op_stage IN (${stages.map(() => '?').join(',')})))`); params.push(...stages, ...stages); } }
     if (['overdue', 'today', 'upcoming'].includes(String(req.query.deadline || ''))) clauses.push("o.op_stage!='concluido'");
     if (req.query.deadline === 'overdue') { clauses.push("substr(COALESCE(o.expected_delivery_at, o.deadline_at),1,10) < ?"); params.push(localDate()); }

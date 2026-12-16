@@ -221,6 +221,11 @@ export function KanbanModule({
     if (orderListFilter.startsWith('approval:')) qs.set('approval', orderListFilter.slice(9));
     if (orderListFilter.startsWith('production:')) qs.set('production', orderListFilter.slice(11));
     if (orderListFilter.startsWith('stageSet:')) qs.set('stageSet', orderListFilter.slice(9));
+    if (orderListFilter.startsWith('category:')) {
+      const filter = new URLSearchParams(orderListFilter.slice(9));
+      qs.set('category', filter.get('category') || '');
+      qs.set('unit', filter.get('unit') || 'un');
+    }
     if (orderListFilter.startsWith('product:')) qs.set('product', orderListFilter.slice(8));
     if (listDeadline) qs.set('deadline', listDeadline);
     if (listPriority) qs.set('priority', listPriority);
