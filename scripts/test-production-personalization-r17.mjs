@@ -32,8 +32,11 @@ try {
     const { artwork } = await ok(send(`${line}/artwork-versions`, 'POST', { personalizationId }), 201);
     await ok(send(`${base}/artwork/${artwork.id}/review`, 'POST', { action }));
   };
-  await ok(send(`${base}/production-exception`, 'POST', { reason: 'Teste de homologação' }), 201);
+  await ok(send(`${base}/payment`, 'POST', { amount_cents: 75000, method: 'pix' }));
   const financeBefore = await ok(api(`${base}/financial`));
+  assert.equal(financeBefore.terms.depositRequiredCents, 75000);
+  assert.equal(financeBefore.depositOutstandingCents, 0);
+  assert.equal(financeBefore.exceptionHistory.length, 0);
   await ok(patchOrder('preparo'));
   await ok(patchOrder('aprovacao'));
   await blocked(name(1, { texto: ' \t ' }), /nome da unidade/, 400);
@@ -79,6 +82,16 @@ try {
   assert.equal((await ok(api(`${base}/personalizations`))).personalizations.length, 30);
   const financeAfter = await ok(api(`${base}/financial`));
   assert.equal(financeAfter.outstandingCents, financeBefore.outstandingCents);
+  assert.equal(financeAfter.receivedCents, 75000);
+  assert.equal(financeAfter.outstandingCents, 75000);
+  await ok(send(`${base}/payment`, 'POST', { amount_cents: 75000, method: 'pix' }));
+  const paid = await ok(api(`${base}/financial`));
+  assert.equal(paid.receivedCents, 150000);
+  assert.equal(paid.outstandingCents, 0);
+  assert.equal(paid.paymentHistory.length, 2);
+  assert.deepEqual(await ok(api(`${base}/logistics`)), logistics);
+  const { entries } = await ok(api('/api/finance/v3/entries'));
+  assert.equal(entries.filter(entry => entry.order_id === order.id).length, 1);
 
   const { order: withoutArt } = await ok(send('/api/orders', 'POST', {
     customer_name: 'Personalização sem arte',
