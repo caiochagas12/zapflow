@@ -5267,7 +5267,9 @@ html.sem-transicao *::after {
 .kb-order-sheet-body [hidden] { display:none !important; }
 .kb-order-tabs { display:flex; flex-wrap:wrap; gap:6px; padding:10px 26px; border-bottom:1px solid var(--linha); }
 .kb-order-tabs button { flex:1 1 auto; padding:8px 12px; border:0; border-radius:9px; background:transparent; color:var(--tinta-2); font:inherit; font-size:12px; cursor:pointer; }
-.kb-order-tabs button[aria-selected="true"] { background:var(--info-suave); color:var(--info); font-weight:700; }
+.kb-order-tabs button { position:relative; isolation:isolate; background:transparent; }
+.kb-order-tabs button[aria-selected="true"] { color:var(--info); font-weight:700; }
+.kb-order-tab-indicator { position:absolute; inset:0; z-index:-1; border-radius:9px; background:var(--info-suave); }
 .kb-order-tabs button:focus-visible { outline:2px solid var(--info); outline-offset:2px; }
 .kb-order-sheet-body > .kb-item-production-overview article { display:grid; grid-template-columns:minmax(180px,1.15fr) minmax(110px,.55fr) minmax(180px,1.1fr) auto; align-items:center; gap:18px; padding:15px 4px; border-top:1px solid var(--linha); }
 .kb-order-line-main { display: contents; }
