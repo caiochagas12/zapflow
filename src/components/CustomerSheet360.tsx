@@ -420,6 +420,9 @@ export function CustomerSheet360({
           </div>
 
           <div className="cli360-actions">
+            <button type="button" className="btn" onClick={() => { setTab('dados'); setEditing(true); }}>
+              <Pencil size={14} /> Editar cliente
+            </button>
             <div className="cli360-print-wrap">
               <button
                 type="button"
