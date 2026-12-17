@@ -3,7 +3,6 @@ import OrderTechnicalPanel from './OrderTechnicalPanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from './ui/button';
-import { createPortal } from 'react-dom';
 import { MaisItens } from './ui/AosPoucos';
 import { NewOrderForm } from './NewOrderForm';
 import {
