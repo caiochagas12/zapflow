@@ -70,8 +70,8 @@ export function validateProductionTransition({ orderId = null, fromStage, toStag
   if (from < 0 || to < 0) return; // legacy data is preserved and can be moved into the current flow
   const lines = orderId ? lineSummary(orderId) : [];
   const legacyUntracked = lines.length <= 1 && lines.every((line) => Number(line.completed_qty || 0) === 0 && Number(line.cancelled_qty || 0) === 0 && line.checklist.length === 0);
-  if (Math.abs(to - from) > 1 && !legacyUntracked && !(override && String(overrideReason).trim() && ['owner', 'gestor', 'admin'].includes(String(actor).toLowerCase()))) {
-    throw Object.assign(new Error('Pular etapas exige autorização e motivo registrado.'), { statusCode: 409, code: !override && ['owner', 'gestor', 'admin'].includes(String(actor).toLowerCase()) ? 'PRODUCTION_OVERRIDE_REQUIRED' : undefined });
+  if (Math.abs(to - from) > 1 && !legacyUntracked && !(override && ['owner', 'gestor', 'admin'].includes(String(actor).toLowerCase()))) {
+    throw Object.assign(new Error('Pular etapas exige autorização.'), { statusCode: 409, code: !override && ['owner', 'gestor', 'admin'].includes(String(actor).toLowerCase()) ? 'PRODUCTION_OVERRIDE_REQUIRED' : undefined });
   }
 }
 
@@ -83,7 +83,7 @@ export function recordProductionEvent({ orderId, lineId = null, fromStage, toSta
   db.prepare(`INSERT INTO kanban_history
     (id, board, entity_id, entity_name, from_stage, to_stage, actor, note, meta_json, created_at)
     VALUES (?, 'operational', ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(uid('kbhp'), orderId, entityName, fromStage || null, toStage, actor, reason || `Etapa produtiva: ${toStage}`, JSON.stringify({ production: true, lineId }), new Date().toISOString());
+    .run(uid('kbhp'), orderId, entityName, fromStage || null, toStage, actor, reason || '', JSON.stringify({ production: true, lineId }), new Date().toISOString());
 }
 
 function lineSummary(orderId) {

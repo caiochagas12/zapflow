@@ -212,11 +212,8 @@ export function KanbanModule({
     let response = await send(body);
     let out = await response.json();
     if (out.code === 'PRODUCTION_OVERRIDE_REQUIRED') {
-      const overrideReason = window.prompt('Justificativa para pular etapas')?.trim();
-      if (overrideReason) {
-        response = await send({ ...body, override: true, overrideReason });
-        out = await response.json();
-      }
+      response = await send({ ...body, override: true });
+      out = await response.json();
     }
     return { response, out };
   };

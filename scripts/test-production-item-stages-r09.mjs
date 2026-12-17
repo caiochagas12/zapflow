@@ -70,7 +70,7 @@ try {
   const movedA = production.lines.find((line) => line.id === a.id);
   const jump = await api(`/api/production/orders/${orderId}/lines/${a.id}/stage`, { method: 'PATCH', body: { toStage: 'em_producao', expectedVersion: production.aggregate_version } });
   assert.equal(jump.status, 409, 'item skips require authorization');
-  production = ok(await api(`/api/production/orders/${orderId}/lines/${a.id}/stage`, { method: 'PATCH', body: { toStage: 'em_producao', expectedVersion: production.aggregate_version, override: true, overrideReason: 'R09 authorized skip' } }));
+  production = ok(await api(`/api/production/orders/${orderId}/lines/${a.id}/stage`, { method: 'PATCH', body: { toStage: 'em_producao', expectedVersion: production.aggregate_version, override: true } }));
   production = ok(await api(`/api/production/orders/${orderId}/lines/${a.id}/stage`, { method: 'PATCH', body: { toStage: 'fila_producao', expectedVersion: production.aggregate_version } }));
   assert.equal(production.lines.find((line) => line.id === a.id).production_stage, 'fila_producao', 'one-step rework is allowed');
 
