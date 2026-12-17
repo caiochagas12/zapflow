@@ -250,6 +250,10 @@ export function migrateLegacyFinanceToV3() {
   const now = new Date().toISOString();
   // 1. Sincronizar pedidos legados sem duplicar — preservando distinção pedido criado vs pagamento confirmado!
   const orders = db.prepare('SELECT * FROM orders').all();
+  const finColumns = new Set(db.prepare('PRAGMA table_info(fin_entries)').all().map((column) => column.name));
+  if (finColumns.has('vencimento_original') && finColumns.has('processo_id')) {
+    db.prepare("UPDATE fin_entries SET due_date = '', status = CASE WHEN paid_cents > 0 THEN 'partial' ELSE 'pending' END, updated_at = ? WHERE origin_type = 'order' AND created_by = 'order_sync' AND status IN ('pending','partial','overdue') AND due_date = competence_date AND (vencimento_original IS NULL OR vencimento_original = '') AND processo_id IS NULL AND EXISTS (SELECT 1 FROM orders o WHERE o.id = fin_entries.order_id AND COALESCE(o.expected_delivery_at, '') = '' AND COALESCE(o.deadline_at, '') = '')").run(now);
+  }
   for (const o of orders) {
     const exists = db.prepare("SELECT id FROM fin_entries WHERE origin_type = 'order' AND origin_ref_id = ?").get(o.id);
     if (exists) continue;
@@ -276,7 +280,7 @@ export function migrateLegacyFinanceToV3() {
       paidCents,
       refundedCents,
       dt,
-      dt,
+      '',
       isPaid ? o.paid_at || o.created_at : null,
       o.created_at || now,
       now
@@ -347,7 +351,7 @@ export function syncOrderToFinance(order) {
     isPaid ? amountCents : 0,
     refundedCents,
     dt,
-    dt,
+    '',
     isPaid ? order.paid_at || now : null,
     order.created_at || now,
     now
@@ -1095,7 +1099,10 @@ function computeFinancialOverviewAgora({ days = 30, period = 'monthly' } = {}) {
   const futureDate = localDate(now.getTime() + win * 86400_000);
 
   // Atualiza status vencidos automaticamente (pending/partial com due_date < hoje)
-  db.prepare("UPDATE fin_entries SET status = 'overdue' WHERE status IN ('pending','partial') AND due_date < ?").run(todayStr);
+  // Pedidos sem prazo financeiro explícito não vencem pela data de criação.
+  db.prepare("UPDATE fin_entries SET status = 'pending' WHERE origin_type = 'order' AND created_by = 'order_sync' AND status = 'overdue' AND due_date = '' AND paid_cents = 0").run();
+  db.prepare("UPDATE fin_entries SET status = 'partial' WHERE origin_type = 'order' AND created_by = 'order_sync' AND status = 'overdue' AND due_date = '' AND paid_cents > 0").run();
+  db.prepare("UPDATE fin_entries SET status = 'overdue' WHERE status IN ('pending','partial') AND due_date <> '' AND due_date < ?").run(todayStr);
 
   // Sem copiar linha a linha ({ ...r }): com 20 mil lançamentos a cópia sozinha levava 0,7 s.
   const entries = db.prepare("SELECT * FROM fin_entries WHERE status != 'canceled' ORDER BY due_date DESC, created_at DESC").all();
@@ -1152,11 +1159,11 @@ function computeFinancialOverviewAgora({ days = 30, period = 'monthly' } = {}) {
     if (e.entry_type === 'income') {
       arOpenCents += open;
       arOpenCount += 1;
-      if (e.due_date < todayStr) arOverdueCents += open;
+      if (e.due_date && e.due_date < todayStr) arOverdueCents += open;
     } else if (e.entry_type === 'expense') {
       apOpenCents += open;
       apOpenCount += 1;
-      if (e.due_date < todayStr) apOverdueCents += open;
+      if (e.due_date && e.due_date < todayStr) apOverdueCents += open;
     }
   }
 
@@ -1307,6 +1314,7 @@ function computeFinancialOverviewAgora({ days = 30, period = 'monthly' } = {}) {
     imports: db.prepare('SELECT * FROM fin_imports ORDER BY created_at DESC LIMIT 20').all(),
   };
 }
+
 
 // ============================================================================
 // IMPORTADOR FINANCEIRO (CSV / XLSX / OFX) + CONCILIAÇÃO SEM AUTO-ASSUMIR AMBÍGUOS
@@ -1560,11 +1568,11 @@ export function getFinancialForecast({ horizonDays = 30 } = {}) {
 
   const scheduledInCents =
     db
-      .prepare("SELECT COALESCE(SUM(amount_cents - discount_cents - paid_cents), 0) as s FROM fin_entries WHERE entry_type = 'income' AND status IN ('pending','partial','planned','overdue') AND due_date <= ?")
+      .prepare("SELECT COALESCE(SUM(amount_cents - discount_cents - paid_cents), 0) as s FROM fin_entries WHERE entry_type = 'income' AND status IN ('pending','partial','planned','overdue') AND due_date <> '' AND due_date <= ?")
       .get(horizonStr)?.s || 0;
   const scheduledOutCents =
     db
-      .prepare("SELECT COALESCE(SUM(amount_cents - discount_cents - paid_cents), 0) as s FROM fin_entries WHERE entry_type = 'expense' AND status IN ('pending','partial','planned','overdue') AND due_date <= ?")
+      .prepare("SELECT COALESCE(SUM(amount_cents - discount_cents - paid_cents), 0) as s FROM fin_entries WHERE entry_type = 'expense' AND status IN ('pending','partial','planned','overdue') AND due_date <> '' AND due_date <= ?")
       .get(horizonStr)?.s || 0;
 
   // Projeção conservadora do ritmo de IA baseado nos últimos 14 dias observados
