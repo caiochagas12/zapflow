@@ -542,7 +542,7 @@ export function KanbanModule({
     try {
       const response = await fetch(`/api/production/orders/${order.id}/stage-group`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fromStage, toStage, expectedVersion: order.production?.aggregate_version }),
+        body: JSON.stringify({ fromStage, toStage, expectedVersion: order.production?.aggregate_version, override: true }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Não foi possível mover os itens.');
@@ -1236,7 +1236,7 @@ export function KanbanModule({
                         <React.Fragment key={o.id}>
                           {showInsertBefore && <div className="kb-drop-line" />}
                           <article
-                            draggable={!lines && busyId !== o.id}
+                            draggable={busyId !== o.id}
                             data-entity-id={o.id}
                             onDragStart={(e) => {
                               dragRef.current = { board: 'operational', id: o.id, fromStage: st.id, itemMode: o.production?.mode === 'item' };
@@ -1280,9 +1280,9 @@ export function KanbanModule({
                                   <span key={line.id}>{line.ordered_qty}× {line.item_name}</span>
                                 )) : <span>{o.quantity}× {o.item_name}</span>}
                               </div>
-                              {!lines && <span className="lead-grip" aria-hidden="true">
+                              <span className="lead-grip" aria-hidden="true">
                                 <GripVertical size={14} />
-                              </span>}
+                              </span>
                             </div>
 
                             {o.notes && <p className="lead-desc">{o.notes}</p>}
