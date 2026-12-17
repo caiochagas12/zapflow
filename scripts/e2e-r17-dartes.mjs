@@ -73,19 +73,21 @@ try {
   await row.getByRole('combobox').selectOption('entregue');
   await expect(page.getByText(/Aprovação de arte pendente/)).toBeVisible();
   await row.getByRole('button', { name: 'Abrir', exact: true }).click();
-  await page.getByRole('tab', { name: 'Arquivos e arte', exact: true }).click();
+  await page.getByRole('tab', { name: 'Produção', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: 'Arquivos e arte do pedido' });
   const first = drawer.locator('.kb-item-production > div').filter({ has: page.getByText(caneca, { exact: true }) });
   const second = drawer.locator('.kb-item-production > div').filter({ has: page.getByText(camiseta, { exact: true }) });
   await drawer.getByRole('button', { name: 'Controlar etapas por item' }).click();
   const stage = (name) => drawer.getByLabel(`Etapa de produção de ${name}`);
   const move = async (name, value) => {
+    await page.getByRole('tab', { name: 'Produção', exact: true }).click();
     await stage(name).selectOption(value);
     await expect(stage(name)).toBeEnabled();
     await expect(stage(name)).toHaveValue(value);
   };
   await stage(caneca).selectOption('preparo');
   await expect(page.getByText(/sinal acordado ainda não foi recebido/)).toBeVisible();
+  await page.getByRole('tab', { name: 'Financeiro', exact: true }).click();
   await drawer.getByLabel('Motivo da exceção de sinal').fill('Pedido autorizado pela gestão');
   await drawer.getByRole('button', { name: 'Autorizar produção sem sinal' }).click();
   await expect(drawer.getByText(/Pedido autorizado pela gestão/)).toBeVisible();
@@ -93,6 +95,7 @@ try {
   await drawer.getByLabel('Valor do custo (R$)').fill('15');
   await drawer.getByRole('button', { name: 'Lançar custo direto' }).click();
   await expect(drawer.getByText(/Embalagem especial/)).toBeVisible();
+  await page.getByRole('tab', { name: 'Produção', exact: true }).click();
   await move(caneca, 'preparo');
   await move(camiseta, 'preparo');
   await move(caneca, 'aprovacao');
@@ -107,6 +110,7 @@ try {
   await stage(camiseta).selectOption('fila_producao');
   await expect(stage(camiseta)).toBeEnabled();
   await expect(stage(camiseta)).toHaveValue('aprovacao');
+  await page.getByRole('tab', { name: 'Arquivos e arte', exact: true }).click();
   await drawer.getByLabel('Item dos arquivos', { exact: true }).selectOption({ label: camiseta });
   for (const [unit, name] of [[1, 'Ana'], [2, 'Bia']]) {
     await drawer.getByLabel('Unidade', { exact: true }).fill(String(unit));
@@ -115,6 +119,7 @@ try {
     await expect(drawer.getByText(`Unidade ${unit}: {"texto":"${name}"}`, { exact: true })).toBeVisible();
   }
   const upload = async (unit, name) => {
+    await page.getByRole('tab', { name: 'Arquivos e arte', exact: true }).click();
     await drawer.getByLabel('Destino da arte').selectOption({ label: `Unidade ${unit} · ${name}` });
     await drawer.getByLabel('Enviar nova arte').setInputFiles({ name: `arte-${name}.png`, mimeType: 'image/png', buffer: png });
     const pending = drawer.locator('.card-row').filter({ hasText: new RegExp(`Unidade ${unit} / v\\d+ · Aguardando aprovação`) }).last();
@@ -127,6 +132,7 @@ try {
   await expect(drawer.getByText(/Unidade 2.*Revisão solicitada/)).toBeVisible();
   await (await upload(2, 'Bia')).getByRole('button', { name: 'Aprovar' }).click();
   await expect(drawer.getByText(/Unidade 2.*Aprovada/)).toBeVisible();
+  await page.getByRole('tab', { name: 'Produção', exact: true }).click();
   await move(camiseta, 'fila_producao');
   await expect(card('aprovacao')).toHaveCount(0);
   await expect(card('fila_producao')).toContainText(camiseta);
@@ -158,9 +164,11 @@ try {
   await progress(first, 2, 0);
   await progress(second, 1, 1);
   await (await upload(2, 'Bia')).getByRole('button', { name: 'Aprovar' }).waitFor();
+  await page.getByRole('tab', { name: 'Produção', exact: true }).click();
   await second.getByLabel('Produzidos').fill('2');
   await second.getByRole('button', { name: 'Salvar quantidades' }).click();
   await expect(page.getByText(/Aprovação de arte pendente/)).toBeVisible();
+  await page.getByRole('tab', { name: 'Arquivos e arte', exact: true }).click();
   await drawer.locator('.card-row').filter({ hasText: /Unidade 2.*Aguardando aprovação/ }).getByRole('button', { name: 'Aprovar' }).click();
   await expect(drawer.locator('.card-row').filter({ hasText: /Unidade 2.*Aguardando aprovação/ })).toHaveCount(0);
   await drawer.getByRole('button', { name: 'Fechar' }).click();
