@@ -5241,10 +5241,10 @@ html.sem-transicao *::after {
   justify-content: flex-end;
   gap: 10px;
 }
-.kb-item-production-overview { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--linha); border-radius: 14px; background: var(--rebaixo); }
+.kb-item-production-overview { display: grid; gap: 8px; padding: 14px 0; border: 0; border-radius: 0; background: transparent; }
 .kb-item-production-overview h3 { margin: 0; color: var(--tinta-1); font-size: 14px; }
 .kb-item-production-overview article { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--linha); }
-.kb-item-production-overview article > div, .kb-item-production-overview article > p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; margin: 0; }
+.kb-item-production-overview article > p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; margin: 0; }
 .kb-item-production-overview article strong { color: var(--tinta-1); }
 .kb-item-production-overview article span { color: var(--tinta-2); font-size: 12px; }
 .kb-order-sheet-veil { position: fixed; inset: 0; z-index: calc(var(--z-aviso) + 1); display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, #10141d 56%, transparent); backdrop-filter: blur(5px); }
@@ -5255,7 +5255,7 @@ html.sem-transicao *::after {
 .kb-order-close { display:grid; place-items:center; flex:none; width:36px; height:36px; padding:0; border:1px solid var(--linha); border-radius:10px; background:var(--superficie); color:var(--tinta-1); font-size:22px; cursor:pointer; }
 .kb-order-close:focus-visible { outline:2px solid var(--info); outline-offset:2px; }
 .kb-order-eyebrow { color: var(--tinta-3); font-size: 10px; font-weight: 750; letter-spacing: .12em; }
-.kb-order-sheet-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, .75fr); align-content: start; gap: 16px; overflow: auto; padding: 22px 28px 30px; }
+.kb-order-sheet-body { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 16px; overflow: auto; padding: 22px 28px 30px; }
 .kb-order-sheet-body > .kb-item-production-overview, .kb-order-sheet-body > .kb-item-production, .kb-order-sheet-body > .order-technical-panel, .kb-order-sheet-body > div[hidden], .kb-order-sheet-body > .kb-order-assets { grid-column: 1 / -1; }
 .kb-order-sheet-body [hidden] { display:none !important; }
 .kb-order-tabs { display:flex; flex-wrap:wrap; gap:6px; padding:10px 26px; border-bottom:1px solid var(--linha); }
