@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DATA_DIR, db, getSetting, uid, aoAbrirUnidade, unidadeAtualId } from './db.mjs';
 import { listOrderLines } from './order-lines.mjs';
 import { pode } from './permissoes.mjs';
+import { orderFinancialSummary } from './order-financial-workflow.mjs';
 
 const ASSET_DIR = path.join(DATA_DIR, 'media', 'orders');
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -113,7 +114,12 @@ function pdfColor(value, fallback) {
   const hex = match?.[1] || fallback;
   return [0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
 }
-function money(cents) { return `R$ ${(Number(cents || 0) / 100).toFixed(2)}`; }
+function money(cents) { return (Number(cents || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); }
+function brazilDate(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleDateString('pt-BR', { timeZone: 'UTC' });
+}
 function wrappedLines(value, limit = 88) {
   const text = String(value ?? '').replace(/[\r\t]/g, ' ').replace(/\n+/g, ' ').trim();
   if (!text) return [''];
@@ -132,8 +138,13 @@ function wrappedLines(value, limit = 88) {
 }
 function flattenSpecs(value, prefix = '') {
   if (value === null || value === undefined || value === '') return [];
-  if (Array.isArray(value)) return value.flatMap((item, index) => flattenSpecs(item, prefix ? `${prefix} ${index + 1}` : `Item ${index + 1}`));
-  if (typeof value === 'object') return Object.entries(value).flatMap(([key, item]) => flattenSpecs(item, prefix ? `${prefix} · ${key}` : key));
+  if (typeof value === 'boolean') return [];
+  if (Array.isArray(value)) return value.flatMap((item, index) => flattenSpecs(item, prefix ? `${prefix} ${index + 1}` : ''));
+  if (typeof value === 'object') return Object.entries(value).flatMap(([key, item]) => {
+    if (typeof item === 'boolean' || item == null || item === '') return [];
+    const label = String(key).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').replace(/^./, (letter) => letter.toUpperCase());
+    return flattenSpecs(item, prefix ? `${prefix} · ${label}` : label);
+  });
   return [`${prefix ? `${prefix}: ` : ''}${String(value)}`];
 }
 function currentPersonalizations(orderId) {
@@ -145,39 +156,44 @@ function currentPersonalizations(orderId) {
 function buildNativePdf({ title, customer = 'Cliente', reference, brand, paragraphs, footerNote = '' }) {
   const [pr, pg, pb] = pdfColor(brand.primary, '122F90');
   const [sr, sg, sb] = pdfColor(brand.secondary, 'FD6748');
-  const [br, bg, bb] = pdfColor(brand.background, 'FDF8EB');
   const pages = []; let commands = []; let y = 0;
+  const text = (value, x, baseline, size = 10, color = '0.12 0.16 0.22', bold = false) =>
+    `BT /${bold ? 'F2' : 'F1'} ${size} Tf ${color} rg ${x} ${baseline} Td (${pdfEscape(value)}) Tj ET`;
   const beginPage = () => {
-    commands = [`q ${br.toFixed(3)} ${bg.toFixed(3)} ${bb.toFixed(3)} rg 0 0 595 842 re f Q`, `BT /F1 16 Tf ${pr.toFixed(3)} ${pg.toFixed(3)} ${pb.toFixed(3)} rg 48 794 Td (${pdfEscape(brand.name || "D'ARTES")}) Tj ET`, `BT /F1 10 Tf ${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)} rg 48 775 Td (${pdfEscape(title)}) Tj ET`, `BT /F1 9 Tf 0.12 0.16 0.22 rg 48 756 Td (${pdfEscape(`Cliente: ${customer}`)}) Tj ET`, `BT /F1 9 Tf 0.12 0.16 0.22 rg 48 741 Td (${pdfEscape(reference)}) Tj ET`, `q ${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)} RG 2 w 48 726 m 547 726 l S Q`];
-    y = 704;
+    commands = [`q 1 1 1 rg 0 0 595 842 re f Q`, text(brand.name || "D'ARTES", 48, 790, 23, `${pr.toFixed(3)} ${pg.toFixed(3)} ${pb.toFixed(3)}`, true), text(title.toUpperCase(), 48, 760, 11, `${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)}`, true), text(`Cliente  ${customer}`, 48, 735, 10, '0.12 0.16 0.22', true), text(reference, 48, 718, 9), `q ${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)} RG 1.6 w 48 704 m 547 704 l S Q`];
+    y = 680;
   };
   const finishPage = () => { pages.push(commands); };
   beginPage();
   for (const paragraph of paragraphs) {
-    const { text, size = 10, leading = 15, gap = 5 } = typeof paragraph === 'string' ? { text: paragraph } : paragraph;
-    for (const line of wrappedLines(text)) {
-      if (y < 62) { finishPage(); beginPage(); }
-      commands.push(`BT /F1 ${size} Tf 0.12 0.16 0.22 rg 48 ${y} Td (${pdfEscape(line)}) Tj ET`);
-      y -= leading;
+    if (paragraph?.type === 'table') {
+      const [name, quantity, unitPrice, total] = paragraph.cells;
+      if (y < 95) { finishPage(); beginPage(); }
+      commands.push(`q 0.94 0.95 0.97 rg 48 ${y - 5} 499 20 re f Q`);
+      commands.push(text(name, 54, y, 8, '0.12 0.16 0.22', true), text(quantity, 300, y, 8, '0.12 0.16 0.22', true), text(unitPrice, 356, y, 8, '0.12 0.16 0.22', true), text(total, 466, y, 8, '0.12 0.16 0.22', true));
+      y -= 24; continue;
+    }
+    const { text: value, size = 10, leading = 15, gap = 5, tone = 'body', indent = 0 } = typeof paragraph === 'string' ? { text: paragraph } : paragraph;
+    if (!String(value ?? '').trim()) { y -= gap; continue; }
+    const color = tone === 'muted' ? '0.38 0.41 0.46' : tone === 'accent' ? `${pr.toFixed(3)} ${pg.toFixed(3)} ${pb.toFixed(3)}` : tone === 'highlight' ? `${sr.toFixed(3)} ${sg.toFixed(3)} ${sb.toFixed(3)}` : '0.12 0.16 0.22';
+    const bold = ['heading', 'accent', 'highlight'].includes(tone);
+    for (const line of wrappedLines(value, 88)) {
+      if (y < 70) { finishPage(); beginPage(); }
+      commands.push(text(line, 48 + indent, y, size, color, bold)); y -= leading;
     }
     y -= gap;
   }
-  if (footerNote) {
-    for (const line of wrappedLines(footerNote, 95)) {
-      if (y < 62) { finishPage(); beginPage(); }
-      commands.push(`BT /F1 8 Tf 0.35 0.38 0.42 rg 48 ${y} Td (${pdfEscape(line)}) Tj ET`); y -= 11;
-    }
+  if (footerNote) for (const line of wrappedLines(footerNote, 95)) {
+    if (y < 70) { finishPage(); beginPage(); }
+    commands.push(text(line, 48, y, 8, '0.35 0.38 0.42')); y -= 11;
   }
   finishPage();
   const pageCount = pages.length; const pageRefs = pages.map((_p, i) => 3 + i); const contentStart = 3 + pageCount; const fontRef = contentStart + pageCount;
-  pages.forEach((page, index) => page.push(`BT /F1 8 Tf 0.35 0.38 0.42 rg 48 30 Td (${pdfEscape(`${brand.name || "D'ARTES"} · Página ${index + 1} de ${pageCount}`)}) Tj ET`));
+  pages.forEach((page, index) => { page.push('q 0.82 0.84 0.88 RG 0.6 w 48 48 m 547 48 l S Q'); page.push(text(`${brand.name || "D'ARTES"}  ·  ${title}  ·  Página ${index + 1} de ${pageCount}`, 48, 32, 8, '0.35 0.38 0.42')); });
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${pageRefs.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageCount} >>`];
-  for (let i = 0; i < pageCount; i += 1) objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${fontRef} 0 R >> >> /Contents ${contentStart + i} 0 R >>`);
-  for (const page of pages) {
-    const stream = page.join('\n');
-    objects.push(`<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream`);
-  }
-  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  for (let i = 0; i < pageCount; i += 1) objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${fontRef} 0 R /F2 ${fontRef + 1} 0 R >> >> /Contents ${contentStart + i} 0 R >>`);
+  for (const page of pages) { const stream = page.join('\n'); objects.push(`<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream`); }
+  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
   let pdf = '%PDF-1.4\n'; const offsets = [0];
   objects.forEach((object, index) => { offsets.push(Buffer.byteLength(pdf, 'latin1')); pdf += `${index + 1} 0 obj\n${object}\nendobj\n`; });
   const xref = Buffer.byteLength(pdf, 'latin1');
@@ -190,11 +206,11 @@ function proposalPdf(proposalId, { includeValues = true } = {}) {
   const brand = { ...DEFAULT_BRAND, ...(getSetting('brand_config', {}) || {}) };
   const content = String(proposal.content_md || '').replace(/^#{1,6}\s+/gm, '').replace(/\*\*(.*?)\*\*/g, '$1').replace(/\*(.*?)\*/g, '$1').replace(/`([^`]+)`/g, '$1');
   const items = db.prepare('SELECT * FROM proposta_itens WHERE proposal_id=? ORDER BY ordem, rowid').all(proposalId);
-  const paragraphs = [{ text: proposal.title, size: 13, leading: 18, gap: 9 }, `Código: ${proposal.id}`, `Data: ${new Date(proposal.created_at).toLocaleDateString('pt-BR')}`];
+  const paragraphs = [{ text: proposal.title, size: 13, leading: 18, gap: 9 }, `Código: ${proposal.id}`, `Data: ${brazilDate(proposal.created_at)}`];
   for (const [index, item] of items.entries()) {
     paragraphs.push({ text: `${index + 1}. ${item.nome}`, size: 10, leading: 15, gap: 2 });
     if (item.descricao) paragraphs.push({ text: `Descrição: ${item.descricao}`, size: 9, leading: 13, gap: 2 });
-    paragraphs.push(`Quantidade: ${Number(item.quantidade || 0)} ${item.unidade || 'un'}`);
+    if (!internal && includeValues) { paragraphs.push({ type: 'table', cells: ['ITEM', 'QTD.', 'UNITÁRIO', 'TOTAL'] }); paragraphs.push({ type: 'table', cells: [String(line.item_name || 'Item').slice(0, 37), `${Number(line.ordered_qty || 0)} ${line.unit || 'un'}`, money(line.unit_price_cents), money(line.line_total_cents)] }); } else paragraphs.push(`Quantidade: ${Number(line.ordered_qty || 0)} ${line.unit || 'un'}`);
     if (includeValues) paragraphs.push(`Valor unitário: ${money(item.preco_unit_cents)} · Desconto: ${money(item.desconto_cents)} · Total: ${money(item.total_cents)}`);
     paragraphs.push('');
   }
@@ -212,18 +228,18 @@ function orderPdf(orderId, kind, { includeValues = true, includeCosts = true } =
   const title = kind === 'quotation' ? 'Orçamento comercial' : internal ? 'Ordem de serviço interna' : 'Ordem de serviço do cliente';
   const paragraphs = []; const personalizations = internal ? currentPersonalizations(orderId) : [];
   for (const [index, line] of lines.entries()) {
-    paragraphs.push({ text: `${index + 1}. ${line.item_name || 'Item'}`, size: 11, leading: 16, gap: 3 });
-    paragraphs.push(`Quantidade: ${Number(line.ordered_qty || 0)} ${line.unit || 'un'}`);
+    paragraphs.push({ text: `${index + 1}. ${line.item_name || 'Item'}`, size: 11, leading: 16, gap: 3, tone: 'heading' });
+    if (!internal && includeValues) { paragraphs.push({ type: 'table', cells: ['ITEM', 'QTD.', 'UNITÁRIO', 'TOTAL'] }); paragraphs.push({ type: 'table', cells: [String(line.item_name || 'Item').slice(0, 37), `${Number(line.ordered_qty || 0)} ${line.unit || 'un'}`, money(line.unit_price_cents), money(line.line_total_cents)] }); } else paragraphs.push(`Quantidade: ${Number(line.ordered_qty || 0)} ${line.unit || 'un'}`);
     if (internal) {
       if (includeCosts) {
         const unitCost = line.unit_cost_cents === null ? null : Number(line.unit_cost_cents);
         paragraphs.push(unitCost === null ? 'Custo unitário: não informado' : `Custo unitário: ${money(unitCost)} · Custo total: ${money(unitCost * Number(line.ordered_qty || 0))}`);
       }
       let composition = []; try { composition = flattenSpecs(JSON.parse(line.composition_json || '[]')); } catch {}
-      for (const spec of composition) paragraphs.push({ text: `Especificação técnica · ${spec}`, leading: 13, gap: 1 });
+      for (const spec of composition) paragraphs.push({ text: spec.replace(/^Specification:\s*/i, ""), leading: 13, gap: 1 });
       for (const personalization of personalizations.filter((p) => p.order_line_id === line.id)) {
-        paragraphs.push({ text: `Personalização da unidade ${personalization.unit_index}:`, size: 9, leading: 13, gap: 1 });
-        for (const spec of flattenSpecs(personalization.specs)) paragraphs.push({ text: `  ${spec}`, leading: 13, gap: 1 });
+        
+        const specs = flattenSpecs(personalization.specs); if (specs.length) paragraphs.push({ text: `Unidade ${personalization.unit_index}  ·  ${specs.join('  ·  ')}`, size: 9, leading: 13, gap: 2, indent: 8 });
       }
     } else if (includeValues) {
       paragraphs.push(`Valor unitário: ${money(line.unit_price_cents)} · Total do item: ${money(line.line_total_cents)}`);
@@ -231,7 +247,7 @@ function orderPdf(orderId, kind, { includeValues = true, includeCosts = true } =
     paragraphs.push('');
   }
   if (internal) {
-    const operational = [order.deadline_at ? `Prazo combinado: ${String(order.deadline_at).slice(0, 10)}` : '', order.expected_delivery_at ? `Previsão de entrega: ${String(order.expected_delivery_at).slice(0, 10)}` : '', order.event_date ? `Data do evento: ${String(order.event_date).slice(0, 10)}` : '', order.delivery_address ? `Entrega em: ${order.delivery_address}` : '', order.delivery_instructions ? `Instruções de entrega: ${order.delivery_instructions}` : ''].filter(Boolean);
+    const operational = [order.deadline_at ? `Prazo combinado: ${brazilDate(order.deadline_at)}` : '', order.expected_delivery_at ? `Previsão de entrega: ${brazilDate(order.expected_delivery_at)}` : '', order.event_date ? `Data do evento: ${brazilDate(order.event_date)}` : '', order.delivery_address ? `Entrega em: ${order.delivery_address}` : '', order.delivery_instructions ? `Instruções de entrega: ${order.delivery_instructions}` : ''].filter(Boolean);
     if (operational.length) paragraphs.unshift(...operational);
     if (includeCosts) {
       const costLines = lines.filter((line) => line.unit_cost_cents !== null);
@@ -251,9 +267,13 @@ function orderPdf(orderId, kind, { includeValues = true, includeCosts = true } =
     if (states.size) paragraphs.push(`Status da arte atual: ${[...states.values()].map((version) => `${version.item_name || version.order_line_id}: ${version.status}`).join(' · ')}`);
   } else if (includeValues) {
     if (Number(order.discount_cents || 0) || Number(order.freight_cents || 0)) paragraphs.push(`Subtotal: ${money(order.subtotal_cents)}`, `Desconto: ${money(order.discount_cents)}`, `Frete: ${money(order.freight_cents)}`);
-    paragraphs.push({ text: `Total ao cliente: ${Number(order.total_amount || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`, size: 12, leading: 18, gap: 10 });
+    const financial = orderFinancialSummary(orderId);
+    paragraphs.push({ text: `TOTAL AO CLIENTE  ${money(Math.round(Number(order.total_amount || 0) * 100))}`, size: 14, leading: 20, tone: 'highlight', gap: 5 });
+    const deposit = Number(financial?.terms?.depositRequiredCents || 0);
+    if (deposit) paragraphs.push(`Sinal combinado: ${money(deposit)}`);
+    paragraphs.push(`Valor recebido: ${money(financial?.receivedCents || 0)}`, { text: `Saldo a receber: ${money(financial?.outstandingCents || 0)}`, size: 11, leading: 16, tone: 'accent', gap: 8 });
   }
-  const deliveryInfo = [order.expected_delivery_at ? `Previsão de entrega: ${String(order.expected_delivery_at).slice(0, 10)}` : '', order.delivery_address ? `Endereço de entrega: ${order.delivery_address}` : '', order.delivery_instructions ? `Instruções de entrega: ${order.delivery_instructions}` : ''].filter(Boolean);
+  const deliveryInfo = [order.expected_delivery_at ? `Previsão de entrega: ${brazilDate(order.expected_delivery_at)}` : '', order.delivery_address ? `Endereço de entrega: ${order.delivery_address}` : '', order.delivery_instructions ? `Instruções de entrega: ${order.delivery_instructions}` : ''].filter(Boolean);
   if (!internal && deliveryInfo.length) paragraphs.push(...deliveryInfo);
   return buildNativePdf({ title, customer: order.customer_name || 'Cliente', reference: `Pedido: ${order.id}`, brand, paragraphs });
 }

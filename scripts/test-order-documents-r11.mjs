@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { startTestServer } from './lib/servidor-de-teste.mjs';
 
 const t = await startTestServer();
@@ -18,19 +18,20 @@ try {
   const contact = await ok('/api/contacts', { method: 'POST', body: { name: 'Cliente PDF R11', phone: '5511999008111' } });
   const proposal = (await ok('/api/proposals', { method: 'POST', body: { contact_id: contact.id, title: 'Proposta negociada R11', content_md: 'Escopo comercial.', amount: 0 } })).proposal;
   await ok(`/api/proposals/${proposal.id}/itens`, { method: 'PUT', body: { itens: [
-    { nome: 'Kit negociado R11', descricao: 'Impressão e acabamento', quantidade: 2, unidade: 'un', preco_unit_cents: 3450, desconto_cents: 200 },
+    { nome: 'Kit negociado R11', descricao: 'Impress�o e acabamento', quantidade: 2, unidade: 'un', preco_unit_cents: 3450, desconto_cents: 200 },
   ] } });
-  assert.equal(proposal.order_id || null, null, 'orçamento começa sem pedido convertido');
+  assert.equal(proposal.order_id || null, null, 'or�amento come�a sem pedido convertido');
   const proposalPdf = await pdf(`/api/proposals/${proposal.id}/documents/quotation`);
   assert.match(proposalPdf, /Kit negociado R11/);
   assert.match(proposalPdf, /Impress.o e acabamento/);
-  assert.match(proposalPdf, /Valor unit.rio: R\$ 34\.50/);
+  assert.match(proposalPdf, /Valor unit.rio: R\$ 34,50/);
+  assert.match(proposalPdf, /Valor do orçamento: R\$ 67,00/);
   assert.doesNotMatch(proposalPdf, /Custo unit.rio|Notas internas/);
 
   const order = (await ok('/api/orders', { method: 'POST', body: {
     customer_name: 'Cliente PDF R11', notes: 'NOTA_INTERNA_R11', deadline_at: '2027-01-10', expected_delivery_at: '2027-01-12', event_date: '2027-01-15', delivery_address: 'ENDERECO_INTERNO_R11', delivery_instructions: 'INSTRUCAO_ENTREGA_R11',
     items: [
-      { item_name: 'Item interno R11', quantity: 2, unit_price: 91.23, unit_cost_cents: 1234, specification: 'Papel técnico R11; acabamento fosco', personalization: { cor: 'azul especial R11' } },
+      { item_name: 'Item interno R11', quantity: 2, unit_price: 91.23, unit_cost_cents: 1234, specification: 'Papel t�cnico R11; acabamento fosco', personalization: { cor: 'azul especial R11' } },
       ...Array.from({ length: 95 }, (_, i) => ({ item_name: `Linha longa R11 ${String(i).padStart(3, '0')}`, quantity: 1, unit_price: 1.01 })),
     ],
   } })).order;
@@ -43,21 +44,25 @@ try {
   const internalPdf = await pdf(`/api/orders/${order.id}/documents/internal-service-order`);
   for (const content of [customerPdf, orderQuotePdf, internalPdf]) {
     assert.match(content, /D'ARTES/);
-    assert.ok(Number(content.match(/\/Count (\d+)/)?.[1]) > 1, 'PDF longo é paginado');
+    assert.ok(Number(content.match(/\/Count (\d+)/)?.[1]) > 1, 'PDF longo � paginado');
     assert.match(content, /Linha longa R11 094/);
     assert.match(content, /P.gina [0-9]+ de [0-9]+/);
   }
-  assert.match(customerPdf, /R\$ 91\.23/);
-  assert.doesNotMatch(customerPdf, /R\$ 12\.34|NOTA_INTERNA_R11|azul especial R11/);
-  assert.doesNotMatch(orderQuotePdf, /R\$ 12\.34|NOTA_INTERNA_R11/);
-  assert.match(internalPdf, /Custo unit.rio: R\$ 12\.34/);
-  assert.match(internalPdf, /Custo total conhecido: R\$ 29\.68/);
-  assert.match(internalPdf, /Especifica..o t.cnica.*Papel t.cnico R11/);
+  assert.match(customerPdf, /R\$ 91,23/);
+  assert.match(customerPdf, /Sinal combinado:/);
+  assert.match(customerPdf, /Valor recebido: R\$ 0,00/);
+  assert.match(customerPdf, /Saldo a receber:/);
+  assert.doesNotMatch(customerPdf, /R\$ 12,34|NOTA_INTERNA_R11|azul especial R11|unit_cost_cents|financial|true|false/);
+  assert.doesNotMatch(orderQuotePdf, /R\$ 12,34|NOTA_INTERNA_R11|unit_cost_cents|financial|true|false/);
+  assert.match(internalPdf, /Custo unit.rio: R\$ 12,34/);
+  assert.match(internalPdf, /Custo total conhecido: R\$ 29,68/);
+  assert.doesNotMatch(internalPdf, /Sinal combinado|Valor recebido|Saldo a receber|Total ao cliente|R\$ 91,23/);
+  assert.match(internalPdf, /Especifica..o t.cnica[\s\S]*Papel t.cnico R11/);
   assert.match(internalPdf, /MARCA_PERSONALIZACAO_R11/);
   assert.match(internalPdf, /NOTA_INTERNA_R11/);
-  assert.match(internalPdf, /Prazo combinado: 2027-01-10/);
-  assert.match(internalPdf, /Previs.o de entrega: 2027-01-12/);
-  assert.match(internalPdf, /Data do evento: 2027-01-15/);
+  assert.match(internalPdf, /Prazo combinado: 10\/01\/2027/);
+  assert.match(internalPdf, /Previs.o de entrega: 12\/01\/2027/);
+  assert.match(internalPdf, /Data do evento: 15\/01\/2027/);
   assert.match(internalPdf, /ENDERECO_INTERNO_R11|INSTRUCAO_ENTREGA_R11/);
   assert.doesNotMatch(internalPdf, /R\$ 91\.23|Total ao cliente/);
 
@@ -69,7 +74,7 @@ try {
   const limited = t.novoCliente(); await limited.entrar('pdf-r11@teste.local', 'SenhaForte123');
   assert.equal((await limited(`/api/orders/${order.id}/financial`)).status, 403);
   assert.equal((await limited(`/api/orders/${order.id}/direct-costs`, { method: 'POST', body: { title: 'Custo proibido', amountCents: 1234 } })).status, 403);
-  assert.equal((await limited(`/api/orders/${order.id}/production-exception`, { method: 'POST', body: { reason: 'Exceção proibida' } })).status, 403);
+  assert.equal((await limited(`/api/orders/${order.id}/production-exception`, { method: 'POST', body: { reason: 'Exce��o proibida' } })).status, 403);
   const visibleOrder = (await ok('/api/bootstrap', undefined, limited)).orders.find((entry) => entry.id === order.id);
   assert.equal(visibleOrder.financial, null);
   assert.equal(visibleOrder.items.find((entry) => entry.id === line.id).unit_cost_cents, null);
@@ -79,13 +84,14 @@ try {
   const production = await ok(`/api/production/orders/${order.id}`, undefined, limited);
   assert.equal(production.lines.find((entry) => entry.id === line.id).unit_cost_cents, null);
   const safeQuote = await pdf(`/api/proposals/${proposal.id}/documents/quotation`, limited);
-  assert.doesNotMatch(safeQuote, /R\$ 34\.50|R\$ 67\.00/);
+  assert.doesNotMatch(safeQuote, /R\$/);
   const safeOrderPdf = await pdf(`/api/orders/${order.id}/documents/service-order`, limited);
-  assert.doesNotMatch(safeOrderPdf, /R\$ 91\.23/);
+  assert.doesNotMatch(safeOrderPdf, /R\$/);
   const productionSheet = await pdf(`/api/orders/${order.id}/documents/internal-service-order`, limited);
   assert.match(productionSheet, /Papel t.cnico R11|Papel t.cnico R11/);
   assert.match(productionSheet, /MARCA_PERSONALIZACAO_R11/);
-  assert.doesNotMatch(productionSheet, /12\.34|91\.23|Custo total conhecido/);
+  assert.doesNotMatch(productionSheet, /R\$/);
+  assert.doesNotMatch(productionSheet, /unit_cost_cents|financial|\btrue\b|\bfalse\b/);
 
   console.log('R11 native order and proposal PDFs: PASS');
 } finally { t.stop(); }
