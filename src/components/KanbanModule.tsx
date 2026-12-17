@@ -1,4 +1,4 @@
-import OrderFinancialPanel from './OrderFinancialPanel';
+﻿import OrderFinancialPanel from './OrderFinancialPanel';
 import OrderTechnicalPanel from './OrderTechnicalPanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MaisItens } from './ui/AosPoucos';
@@ -533,7 +533,7 @@ export function KanbanModule({
     }
   };
 
-  const deleteLead = async (contact: Contact) => {
+  const deleteCustomer = async (contact: Contact) => {
     const name = String(contact.name || 'este cliente');
     if (!window.confirm(`Excluir definitivamente "${name}"? Esta ação remove o cliente e seus registros de conversa e não pode ser desfeita.`)) return;
     setBusyId(contact.id);
@@ -543,7 +543,7 @@ export function KanbanModule({
       if (!res.ok || !out.ok) throw new Error(out.error || 'Não foi possível excluir o cliente.');
       await reloadBootstrap();
       emitZapFlowSync(['kanban', 'customers', 'dashboard', 'inbox', 'finance']);
-      toast(`Lead "${name}" excluído definitivamente.`);
+      toast(`Cliente "${name}" excluído definitivamente.`);
     } catch (err: any) {
       toast(err?.message || 'Não foi possível excluir o cliente.');
     } finally {
@@ -1101,7 +1101,7 @@ export function KanbanModule({
                                   title="Excluir cliente definitivamente"
                                   aria-label={`Excluir definitivamente ${displayName}`}
                                   disabled={busyId === c.id}
-                                  onClick={() => deleteLead(c)}
+                                  onClick={() => deleteCustomer(c)}
                                 >
                                   <Trash2 size={13} />
                                 </button>

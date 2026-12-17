@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -513,14 +513,14 @@ export default function App() {
   const [quickActionIds, setQuickActionIds] = useState<string[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('zapflow-quick-actions') || '[]');
-      if (Array.isArray(saved) && saved.length > 0) return saved;
+      if (Array.isArray(saved) && saved.length > 0) return saved.filter((id) => id !== 'order');
     } catch {}
-    return ['order', 'contact'];
+    return ['contact'];
   });
   const toggleQuickAction = (id: string) => {
     setQuickActionIds((prev) => {
       const next = prev.includes(id) ? (prev.length > 1 ? prev.filter((x) => x !== id) : prev) : [...prev, id];
-      localStorage.setItem('zapflow-quick-actions', JSON.stringify(next));
+      localStorage.setItem('zapflow-quick-actions', JSON.stringify(next.filter((id) => id !== 'order')));
       return next;
     });
   };
@@ -2198,7 +2198,7 @@ export default function App() {
 
               {isOpen('sb-quick-cfg') ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {ALL_QUICK_ACTIONS.map((qa) => (
+                  {ALL_QUICK_ACTIONS.filter((qa) => qa.id !== 'order').map((qa) => (
                     <label key={qa.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, padding: '3px 4px', cursor: 'pointer' }}>
                       <input type="checkbox" checked={quickActionIds.includes(qa.id)} onChange={() => toggleQuickAction(qa.id)} />
                       <span>{qa.label}</span>
@@ -2207,7 +2207,7 @@ export default function App() {
                 </div>
               ) : (
                 <div className="sb-footer-actions">
-                  {ALL_QUICK_ACTIONS.filter((qa) => quickActionIds.includes(qa.id)).map((qa, i) => (
+                  {ALL_QUICK_ACTIONS.filter((qa) => qa.id !== 'order' && quickActionIds.includes(qa.id)).map((qa, i) => (
                     <button
                       key={qa.id}
                       type="button"
@@ -2226,7 +2226,7 @@ export default function App() {
               type="button"
               title="Novo pedido"
               aria-label="Novo pedido"
-              onClick={() => runQuickAction(quickActionIds[0] || 'order')}
+              onClick={() => runQuickAction(quickActionIds.find((id) => id !== 'order')!)}
             >
               <Plus size={18} strokeWidth={1.75} />
             </button>
