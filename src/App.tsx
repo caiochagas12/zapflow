@@ -2220,17 +2220,7 @@ export default function App() {
                 </div>
               )}
             </div>
-          ) : (
-            <button
-              className="sb-mini-cta"
-              type="button"
-              title="Novo pedido"
-              aria-label="Novo pedido"
-              onClick={() => runQuickAction(quickActionIds.find((id) => id !== 'order')!)}
-            >
-              <Plus size={18} strokeWidth={1.75} />
-            </button>
-          )}
+          ) : null}
           {/* Você: abre o perfil (foto, nome, e-mail, senha, avisos e tema). */}
           <button type="button" className={`sb-voce ${sidebarMini ? 'is-mini' : ''}`} onClick={() => setPerfilAberto(true)} title="Meu perfil" aria-label="Abrir meu perfil">
             <Avatar nome={eu.pessoa?.nome || authUser.name || authUser.email} foto={eu.pessoa?.foto ?? null} id={eu.pessoa?.id} tamanho={32} />
