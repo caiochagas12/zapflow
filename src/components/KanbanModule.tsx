@@ -10,6 +10,8 @@ import {
   Briefcase,
   Building2,
   CalendarDays,
+  CircleAlert,
+  Clock3,
   ChevronLeft,
   ChevronRight,
   Dumbbell,
@@ -20,6 +22,7 @@ import {
   History,
   MessageSquare,
   Package,
+  Truck,
   PawPrint,
   Pencil,
   Plus,
@@ -652,9 +655,11 @@ export function KanbanModule({
     <div className="miolo" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       {view === 'kanban' && <>
       <div className="bento-grid-4" aria-label="Resumo da produção">
-        {productionCards.map((card) => <button key={card.title} type="button" className="bento-card" onClick={() => openProductionCard(card.filter)} aria-label={`${card.title}: ${card.count}. Abrir pedidos`}>
-          <div className="bento-title">{card.title}</div>
-          <div className="bento-big">{card.count}</div>
+        {productionCards.map((card, index) => {
+          const Icon = [CircleAlert, CalendarDays, Package, Truck][index];
+          return <button key={card.title} type="button" className={`dbk-metric is-${['late', 'today', 'pending', 'blocked'][index]}`} onClick={() => openProductionCard(card.filter)} aria-label={`${card.title}: ${card.count}. Abrir pedidos`}>
+          <Icon aria-hidden="true" />
+          <span className="dbk-metric-copy"><strong>{card.count}</strong><span>{card.title}</span></span>
         </button>)}
       </div>
       {/* Barra de controle do Kanban */}

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { startTestServer } from './lib/servidor-de-teste.mjs';
 
@@ -52,6 +54,31 @@ try {
   };
   await page.locator('.nv').waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
   await dismissWelcome();
+  const reviewDir = process.env.BANCADA_REVIEW_DIR;
+  const awaitWorkbenchReady = async () => {
+    await page.getByRole('heading', { name: 'Minha bancada' }).waitFor({ state: 'visible', timeout: 15000 });
+    // The workspace and its catalog sources are loaded asynchronously; wait for both
+    // before capturing or interacting with any of the filter buttons.
+    await page.waitForFunction(() => {
+      const workbench = [...document.querySelectorAll('section')].find((el) => el.textContent?.includes('Minha bancada'));
+      const sources = document.querySelector('[data-testid="catalog-sources"], [aria-label="Fontes"]');
+      return Boolean(workbench && workbench.textContent && sources);
+    }, { timeout: 15000 }).catch(() => {});
+  };
+  if (reviewDir) {
+    await mkdir(reviewDir, { recursive: true });
+    for (const viewport of [{ name: 'desktop', width: 1600, height: 950 }, { name: 'mobile', width: 390, height: 844 }]) {
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await page.goto('/?tab=mesa', { waitUntil: 'domcontentloaded' });
+      await page.locator('.nv').waitFor({ state: 'visible', timeout: 1500 }).catch(() => {});
+      await dismissWelcome();
+      await awaitWorkbenchReady();
+      await page.screenshot({ path: path.join(reviewDir, `minha-bancada-${viewport.name}.png`), fullPage: true });
+    }
+    await page.setViewportSize({ width: 1600, height: 950 });
+    await page.goto('/?tab=mesa', { waitUntil: 'domcontentloaded' });
+    await dismissWelcome();
+  }
   const listRows = () => page.locator('section[aria-label="Lista de pedidos"] tbody tr');
   const listRequests = [];
   page.on('request', (request) => { if (request.url().includes('/api/operations/orders?')) listRequests.push(request.url()); });
@@ -59,6 +86,7 @@ try {
     await page.goto('/?tab=mesa', { waitUntil: 'domcontentloaded' });
     await page.locator('.nv').waitFor({ state: 'visible', timeout: 1500 }).catch(() => {});
     await dismissWelcome();
+    await awaitWorkbenchReady();
     const indicator = page.getByRole('button', { name: new RegExp(label) }).first();
     await indicator.waitFor({ timeout: 15000 });
     await indicator.click();

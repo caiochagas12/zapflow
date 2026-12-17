@@ -133,6 +133,9 @@ export function MesaModule({ ir, onToast }: { ir: IrDaMesa; onToast?: (m: string
   const [globalResults, setGlobalResults] = useState<{ orders: any[]; proposals: any[]; customers: any[] } | null>(null);
   useSegurarBoasVindas(!m && !erro);
   const [carregando, setCarregando] = useState(false);
+  const carregarWorkspace = useCallback(async () => {
+    try { const result = await fetch('/api/operations/workspace').then((r) => r.json()); if (result.ok) setWorkspace(result); } catch {}
+  }, []);
   const carregar = useCallback(async () => {
     setCarregando(true);
     try {
@@ -143,11 +146,10 @@ export function MesaModule({ ir, onToast }: { ir: IrDaMesa; onToast?: (m: string
     } finally {
       setCarregando(false);
     }
-  }, []);
+    void carregarWorkspace();
+  }, [carregarWorkspace]);
   useEffect(() => {
     void carregar();
-    const carregarWorkspace = () => fetch('/api/operations/workspace').then((r) => r.json()).then((x) => x.ok && setWorkspace(x)).catch(() => {});
-    void carregarWorkspace();
     const t = window.setInterval(() => void carregar(), 60_000);
     return () => window.clearInterval(t);
   }, [carregar]);
@@ -670,7 +672,22 @@ export function MesaModule({ ir, onToast }: { ir: IrDaMesa; onToast?: (m: string
 
   return (
     <div className="ci mz">
-      {workspace && <section className="ci-cartao mz-operacao-resumo"><Cabeca icone={<ClipboardList size={15} />} titulo="Minha bancada" ir={() => abrirPedidos()} rotuloIr="Abrir pedidos" /><div className="ci-legenda"><button type="button" onClick={() => abrirPedidos('overdue')}>Atrasados <b>{workspace.overdue.length}</b></button><button type="button" onClick={() => abrirPedidos('today')}>Entregas de hoje <b>{workspace.dueToday.length}</b></button><button type="button" onClick={() => abrirPedidos('upcoming')}>Próximos <b>{workspace.upcoming.length}</b></button><button type="button" onClick={() => abrirPedidos('artwork:create')}>Arte a criar <b>{workspace.artworkToCreate.length} artes</b></button><button type="button" onClick={() => abrirPedidos('approval:pending')}>Aprovação pendente <b>{workspace.artworkPending.length} artes</b></button><button type="button" onClick={() => abrirPedidos('artwork:revision_requested')}>Revisão solicitada <b>{workspace.artworkRevision.length} artes</b></button><button type="button" onClick={() => abrirPedidos('artwork:rejected')}>Arte rejeitada <b>{workspace.artworkRejected.length} artes</b></button><button type="button" onClick={() => abrirPedidos('production:waiting')}>Aguardando produção <b>{workspace.awaitingProduction.length} itens</b></button><button type="button" onClick={() => abrirPedidos('stageSet:conferencia,embalagem,separacao')}>Conferência e embalagem <b>{workspace.awaitingPacking.length}</b></button><button type="button" onClick={() => abrirPedidos('logistics:retirada')}>Aguardando retirada <b>{workspace.awaitingPickup.length}</b></button><button type="button" onClick={() => abrirPedidos('blocked')}>Bloqueados <b>{workspace.blocked.length}</b></button></div><div className="ci-legenda mz-categorias-restantes">{workspace.remainingByCategory.map((item) => <button key={`${item.category}:${item.unit}`} type="button" onClick={() => abrirPedidos(`category:${new URLSearchParams({ category: item.category, unit: item.unit })}`)}>{item.category} <b>{item.remaining} {item.unit} restantes</b></button>)}</div></section>}
+      {workspace && <section className="mz-operacao-resumo dbk-workbench" aria-label="Painel operacional">
+        <form className="dbk-toolbar dbk-search" role="search" onSubmit={(event) => { event.preventDefault(); void buscarGlobal(); }}>
+          <Search size={17} aria-hidden="true" /><label className="sr-only" htmlFor="dbk-global-search">Buscar pedido, cliente ou produto</label><input id="dbk-global-search" value={globalQuery} onChange={(event) => setGlobalQuery(event.target.value)} placeholder="Buscar pedido, cliente ou produto" /><button type="submit">Buscar</button>
+        </form>
+        {globalResults && <div className="mz-busca-resultados">{globalResults.orders.map((item) => <button type="button" key={item.id} onClick={() => abrirPedidos('', item.id)}><strong>Pedido - {item.title}</strong><small>{item.id} - {item.subtitle} - {item.status}</small></button>)}{globalResults.proposals.map((item) => <button type="button" key={item.id} onClick={() => { sessionStorage.setItem('zf-proposal-search-query', item.title); ir.aba('proposals'); }}><strong>Or-amento - {item.title}</strong></button>)}{globalResults.customers.map((item) => <button type="button" key={item.id} onClick={() => ir.cliente(item.id)}><strong>Cliente - {item.name}</strong></button>)}</div>}
+        <div className="dbk-metrics">{[[AlarmClock,'Atrasados',workspace.overdue.length,'overdue','is-late'],[CalendarDays,'Entregas de hoje',workspace.dueToday.length,'today','is-today'],[FileText,'Aprova--o pendente',workspace.artworkPending.length,'approval:pending','is-pending'],[AlarmClock,'Bloqueados',workspace.blocked.length,'blocked','is-blocked']].map(([Icon,title,count,filter,cls]: any) => <button type="button" key={title} className={`dbk-metric ${cls}`} onClick={() => abrirPedidos(filter)}><Icon size={20} aria-hidden="true"/><span className="dbk-metric-copy">{title}<strong>{count}</strong></span></button>)}</div>
+        <div className="dbk-dashboard-grid">
+          <section className="dbk-production dbk-panel"><header><h2>Fila de produ--o</h2><button type="button" onClick={() => abrirPedidos('production:waiting')}>Ver todos</button></header>
+            {workspace.awaitingProduction.length ? <div className="dbk-table-wrap"><table className="dbk-table"><thead><tr><th>Pedido</th><th>Cliente</th><th>Produto</th><th>Restante</th><th>Etapa</th><th>Prazo</th><th><span className="sr-only">A--o</span></th></tr></thead><tbody>{workspace.awaitingProduction.slice(0,10).map((item: any) => <tr key={item.lineId}><td>{item.orderId.slice(0,8)}</td><td>{item.customer_name}</td><td>{item.item_name}</td><td>{item.remaining_qty} {item.unit}</td><td>{({recebido:'Recebido',preparo:'Prepara--o',aprovacao:'Aprova--o',fila_producao:'Fila de produ--o'} as any)[item.stage] || item.stage}</td><td>{(() => { const order = [...workspace.overdue, ...workspace.dueToday, ...workspace.upcoming, ...workspace.blocked].find((candidate: any) => candidate.id === item.orderId); const due = order?.expected_delivery_at || order?.deadline_at; return due ? new Date(due).toLocaleDateString("pt-BR") : "-"; })()}</td><td><button className="dbk-order-link" type="button" onClick={() => abrirPedidos('',item.orderId)}>Abrir pedido <ArrowUpRight size={14}/></button></td></tr>)}</tbody></table></div> : <p className="dbk-empty">Nenhum item aguardando produ--o.</p>}
+          </section>
+          <aside className="dbk-sidebar"><section className="dbk-panel"><header><h2>Pend-ncias de arte</h2></header><ul className="dbk-pending-list">{[['Criar arte',workspace.artworkToCreate,'artwork:create'],['Aprova--o pendente',workspace.artworkPending,'approval:pending'],['Revis-o solicitada',workspace.artworkRevision,'artwork:revision_requested'],['Arte rejeitada',workspace.artworkRejected,'artwork:rejected']].map(([label,items,filter]:any) => <li key={label}><button type="button" onClick={() => abrirPedidos(filter)}>{label}<strong>{items.length}</strong></button></li>)}</ul></section>
+          <section className="dbk-panel"><header><h2>Produ--o por categoria</h2></header>{workspace.remainingByCategory.length ? <ul className="dbk-categories">{workspace.remainingByCategory.map((item:any)=><li key={`${item.category}:${item.unit}`}><button type="button" onClick={()=>abrirPedidos(`category:${new URLSearchParams({category:item.category,unit:item.unit})}`)}>{item.category}<strong>{item.remaining} {item.unit}</strong></button></li>)}</ul>:<p className="dbk-empty">Sem itens restantes.</p>}</section></aside>
+          <section className="dbk-panel dbk-upcoming"><header><h2>Pr-ximas entregas</h2><button type="button" onClick={()=>abrirPedidos('upcoming')}>Ver todas</button></header>{workspace.upcoming.length ? <ul className="dbk-upcoming-list">{workspace.upcoming.slice(0,5).map((item:any)=><li key={item.id}><button type="button" onClick={()=>abrirPedidos('',item.id)}><time dateTime={item.expected_delivery_at||item.deadline_at}>{new Date(item.expected_delivery_at||item.deadline_at).toLocaleDateString('pt-BR')}</time><span>{item.customer_name}<small>{item.item_name} - {item.remaining_qty} restantes</small></span></button></li>)}</ul>:<p className="dbk-empty">Nenhuma entrega futura cadastrada.</p>}</section>
+        </div>
+        <div className="dbk-legacy-actions"><button type="button" onClick={()=>abrirPedidos('stageSet:conferencia,embalagem,separacao')}>Confer-ncia e embalagem ({workspace.awaitingPacking.length})</button><button type="button" onClick={()=>abrirPedidos('logistics:retirada')}>Aguardando retirada ({workspace.awaitingPickup.length})</button></div>
+      </section>}
       <section className="mz-palco">
         <div className="mz-esq">
           <p className="ci-kicker">
