@@ -1,7 +1,6 @@
 import OrderFinancialPanel from './OrderFinancialPanel';
 import OrderTechnicalPanel from './OrderTechnicalPanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
 import { createPortal } from 'react-dom';
 import { Button } from './ui/button';
 import { MaisItens } from './ui/AosPoucos';
@@ -133,7 +132,6 @@ export function KanbanModule({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [assetOrder, setAssetOrder] = useState<OrderItem | null>(null);
   const [activeOrderTab, setActiveOrderTab] = useState<'Itens' | 'Produção' | 'Ficha técnica' | 'Financeiro' | 'Arquivos e arte'>('Itens');
-  const reduceOrderTabMotion = useReducedMotion();
   const [assetState, setAssetState] = useState<{ attachments: any[]; personalizations: any[]; artwork: any[] }>({ attachments: [], personalizations: [], artwork: [] });
   const [assetLineId, setAssetLineId] = useState('');
   const [assetPersonalizationId, setAssetPersonalizationId] = useState('');
@@ -1363,8 +1361,9 @@ export function KanbanModule({
         <div className="kb-order-sheet-veil" role="presentation" onClick={() => setAssetOrder(null)}>
           <section className="kb-order-sheet" role="dialog" aria-modal="true" aria-label="Arquivos e arte do pedido" onClick={(e) => e.stopPropagation()}>
             <header className="kb-order-sheet-head"><div><span className="kb-order-eyebrow">PEDIDO · {assetOrder.id}</span><h2>{assetOrder.customer_name}</h2><p>Prazo: {assetOrder.expected_delivery_at?.slice(0, 10) || assetOrder.deadline_at?.slice(0, 10) || 'Sem prazo'} · {operationalStages.find((stage) => stage.id === assetOrder.op_stage)?.label || assetOrder.op_stage}</p></div><button type="button" className="kb-order-close" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></header>
-            <nav className="kb-order-tabs" role="tablist" aria-label="Seções do pedido">
-              {(['Itens', 'Produção', 'Ficha técnica', 'Financeiro', 'Arquivos e arte'] as const).map((tab, index) => <button key={tab} type="button" role="tab" aria-selected={activeOrderTab === tab} onClick={() => setActiveOrderTab(tab)}>{activeOrderTab === tab && <motion.span className="kb-order-tab-indicator" layoutId={`kb-order-tab-indicator${typeof window !== 'undefined' && window.matchMedia('(max-width: 700px)').matches && index >= 3 ? '-row-two' : ''}`} initial={false} transition={reduceOrderTabMotion ? { duration: 0 } : { type: 'spring', stiffness: 900, damping: 46 }} />}{tab}</button>)}
+            <nav className="kb-order-tabs" role="tablist" aria-label="Seções do pedido" style={{ '--tab-index': ['Itens', 'Produção', 'Ficha técnica', 'Financeiro', 'Arquivos e arte'].indexOf(activeOrderTab), '--tab-row': activeOrderTab === 'Financeiro' || activeOrderTab === 'Arquivos e arte' ? 1 : 0 } as React.CSSProperties}>
+              <span className="kb-order-tab-indicator" aria-hidden="true" />
+              {(['Itens', 'Produção', 'Ficha técnica', 'Financeiro', 'Arquivos e arte'] as const).map((tab) => <button key={tab} type="button" role="tab" aria-selected={activeOrderTab === tab} onClick={() => setActiveOrderTab(tab)}>{tab}</button>)}
             </nav>
             <div className="kb-order-sheet-body">
             {assetBusy && <p className="muted">Atualizando…</p>}
