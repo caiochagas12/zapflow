@@ -660,7 +660,8 @@ export function KanbanModule({
           return <button key={card.title} type="button" className={`dbk-metric is-${['late', 'today', 'pending', 'blocked'][index]}`} onClick={() => openProductionCard(card.filter)} aria-label={`${card.title}: ${card.count}. Abrir pedidos`}>
           <Icon aria-hidden="true" />
           <span className="dbk-metric-copy"><strong>{card.count}</strong><span>{card.title}</span></span>
-        </button>)}
+          </button>;
+        })}
       </div>
       {/* Barra de controle do Kanban */}
       <div className="kb-toolbar">
