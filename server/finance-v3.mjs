@@ -303,7 +303,7 @@ export function migrateLegacyFinanceToV3() {
   }
 }
 
-export function syncOrderToFinance(order) {
+export function syncOrderToFinance(order, { orderExchange = false } = {}) {
   if (!order?.id) return null;
   const now = new Date().toISOString();
   const existing = db.prepare("SELECT * FROM fin_entries WHERE origin_type = 'order' AND origin_ref_id = ?").get(order.id);
@@ -312,21 +312,24 @@ export function syncOrderToFinance(order) {
   const isPaid = order.payment_status === 'paid' || Boolean(order.paid_at);
   if (existing) {
     // Não sobrescrever pagamentos parciais já feitos no Financeiro, mas atualizar valor total/estorno
-    const nextPaid = isPaid ? Math.max(existing.paid_cents, Math.max(0, amountCents - refundedCents)) : existing.paid_cents;
-    const nextStatus =
-      refundedCents >= amountCents && amountCents > 0
+    const nextPaid = orderExchange ? Number(existing.paid_cents || 0) : isPaid ? Math.max(existing.paid_cents, Math.max(0, amountCents - refundedCents)) : existing.paid_cents;
+    const nextRefunded = orderExchange ? Math.max(Number(existing.refunded_cents || 0), refundedCents) : refundedCents;
+    const calculatedStatus =
+      nextRefunded >= amountCents && amountCents > 0
         ? 'refunded'
-        : nextPaid >= amountCents && amountCents > 0
+        : (orderExchange ? nextPaid - nextRefunded : nextPaid) >= amountCents && amountCents > 0
           ? 'paid'
-          : nextPaid > 0
+          : (orderExchange ? nextPaid - nextRefunded : nextPaid) > 0
             ? 'partial'
             : existing.status;
-    db.prepare('UPDATE fin_entries SET amount_cents=?, paid_cents=?, refunded_cents=?, status=?, paid_at=COALESCE(paid_at, ?), updated_at=? WHERE id=?').run(
+    const nextStatus = orderExchange && !['pending', 'partial', 'paid', 'refunded'].includes(existing.status) ? existing.status : calculatedStatus;
+    const nextPaidAt = orderExchange ? existing.paid_at || (nextStatus === 'paid' ? order.paid_at || now : null) : existing.paid_at || (isPaid ? order.paid_at || now : null);
+    db.prepare('UPDATE fin_entries SET amount_cents=?, paid_cents=?, refunded_cents=?, status=?, paid_at=?, updated_at=? WHERE id=?').run(
       amountCents,
       nextPaid,
-      refundedCents,
+      nextRefunded,
       nextStatus,
-      isPaid ? order.paid_at || now : null,
+      nextPaidAt,
       now,
       existing.id
     );

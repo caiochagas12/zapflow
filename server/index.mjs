@@ -106,6 +106,7 @@ import { getGoogleCalendarStatus, listMeetingsDetailed, registerGoogleCalendarRo
 import { assertProductionAssetsReady, registerOrderAssetRoutes } from './order-assets.mjs';
 import { registerOrderTechnicalRoutes } from './order-technical.mjs';
 import { registerOrderLifecycleRoutes } from './order-lifecycle.mjs';
+import { registerOrderExchangeRoutes } from './order-exchanges.mjs';
 import { registerOperationsWorkspaceRoutes } from './operations-workspace.mjs';
 // Por último: os índices precisam de todas as tabelas já criadas pelos módulos acima.
 import './indices.mjs';
@@ -299,6 +300,7 @@ registerOrderFinancialRoutes(app);
 registerOrderAssetRoutes(app);
 registerOrderTechnicalRoutes(app);
 registerOrderLifecycleRoutes(app);
+registerOrderExchangeRoutes(app);
 registerOperationsWorkspaceRoutes(app);
 
 function lerEstoqueBaixo() {

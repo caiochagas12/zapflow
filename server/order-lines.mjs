@@ -35,6 +35,20 @@ export function initOrderLinesSchema() {
       updated_at TEXT NOT NULL,
       CHECK (completed_qty + cancelled_qty <= ordered_qty)
     );
+    CREATE TABLE IF NOT EXISTS order_line_exchanges (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL,
+      original_line_id TEXT NOT NULL,
+      replacement_line_id TEXT NOT NULL,
+      original_snapshot_json TEXT NOT NULL,
+      replacement_snapshot_json TEXT NOT NULL,
+      old_total_cents INTEGER NOT NULL CHECK (old_total_cents >= 0),
+      new_total_cents INTEGER NOT NULL CHECK (new_total_cents >= 0),
+      actor TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE(order_id, original_line_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_order_line_exchanges_order ON order_line_exchanges(order_id, created_at, id);
     CREATE INDEX IF NOT EXISTS idx_order_lines_order ON order_lines(order_id, created_at);
     CREATE TABLE IF NOT EXISTS order_line_migration_issues (
       id TEXT PRIMARY KEY,
@@ -80,6 +94,19 @@ export function backfillLegacyOrders() {
 
 export function listOrderLines(orderId) {
   return db.prepare('SELECT * FROM order_lines WHERE order_id = ? ORDER BY created_at, rowid').all(orderId);
+}
+
+export function listOrderLineExchanges(orderId) {
+  return db.prepare('SELECT * FROM order_line_exchanges WHERE order_id = ? ORDER BY created_at, id').all(orderId).map(entry => ({ ...entry, action: entry.original_snapshot_json === 'null' ? 'add' : entry.replacement_snapshot_json === 'null' ? 'remove' : 'replace' }));
+}
+
+export function calculateOrderLineExchange(oldTotalCents, originalCents, replacementCents, netPaidCents) {
+  for (const value of [oldTotalCents, originalCents, replacementCents, netPaidCents]) {
+    if (!Number.isSafeInteger(value) || value < 0) throw new RangeError('Valores em centavos devem ser inteiros seguros não negativos.');
+  }
+  const newTotalCents = oldTotalCents - originalCents + replacementCents;
+  if (!Number.isSafeInteger(newTotalCents) || newTotalCents < 0) throw new RangeError('Total após troca inválido.');
+  return { newTotalCents, amountDueCents: Math.max(newTotalCents - netPaidCents, 0), creditCents: Math.max(netPaidCents - newTotalCents, 0) };
 }
 
 export function ordersWithLines(orders) {

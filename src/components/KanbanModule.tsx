@@ -1,5 +1,6 @@
 import OrderFinancialPanel from './OrderFinancialPanel';
 import OrderTechnicalPanel from './OrderTechnicalPanel';
+import OrderExchangePanel from './OrderExchangePanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from './ui/button';
@@ -138,6 +139,7 @@ export function KanbanModule({
   const [assetUnit, setAssetUnit] = useState(1);
   const assetLine = assetOrder?.items?.find((line) => line.id === assetLineId);
   const [assetBusy, setAssetBusy] = useState(false);
+  const [exchangedLineIds, setExchangedLineIds] = useState<string[]>([]);
   const [productionBusyLine, setProductionBusyLine] = useState<string | null>(null);
   const [orderListOpen, setOrderListOpen] = useState(view === 'pedidos');
   const [orderList, setOrderList] = useState<OrderItem[]>([]);
@@ -175,8 +177,9 @@ export function KanbanModule({
     }
     setAssetOrder(order); setAssetBusy(true);
     try {
-      const [a, p, art, production] = await Promise.all([fetch(`/api/orders/${order.id}/attachments`).then((r) => r.json()), fetch(`/api/orders/${order.id}/personalizations`).then((r) => r.json()), fetch(`/api/orders/${order.id}/artwork`).then((r) => r.json()), fetch(`/api/production/orders/${order.id}`).then((r) => r.json())]);
+      const [a, p, art, production, exchangeData] = await Promise.all([fetch(`/api/orders/${order.id}/attachments`).then((r) => r.json()), fetch(`/api/orders/${order.id}/personalizations`).then((r) => r.json()), fetch(`/api/orders/${order.id}/artwork`).then((r) => r.json()), fetch(`/api/production/orders/${order.id}`).then((r) => r.json()), fetch(`/api/orders/${order.id}/exchanges`).then((r) => r.json())]);
       setAssetState({ attachments: a.attachments || [], personalizations: p.personalizations || [], artwork: art.artwork || [] });
+      setExchangedLineIds((exchangeData.exchanges || []).map((exchange: any) => exchange.original_line_id));
       if (production.ok) setAssetOrder({ ...order, production: production });
     } finally { setAssetBusy(false); }
   };
@@ -1230,6 +1233,10 @@ export function KanbanModule({
                       const fin = byOrderFin[o.id];
                       const finTag = finBadgeLabel(fin?.status);
                       const isDragging = draggingId === o.id;
+                      const cardPendingQty = Number(o.production?.remaining_qty ?? Math.max(0, Number(o.production?.total_qty || 0) - Number(o.production?.finished_qty || 0)));
+                      const reviewStageIndex = operationalStages.findIndex((stage) => ['conferencia', 'pronto', 'entrega', 'concluido'].includes(stage.id) || /confer|pront|entreg|conclu/i.test(stage.label));
+                      const currentStageIndex = operationalStages.findIndex((stage) => stage.id === st.id);
+                      const needsProductionReview = reviewStageIndex >= 0 && currentStageIndex >= reviewStageIndex && cardPendingQty > 0;
                       const showInsertBefore = isDropTarget && dropTarget?.index === cardIdx && draggingId !== o.id;
 
                       return (
@@ -1261,7 +1268,7 @@ export function KanbanModule({
                               setDraggingId(null);
                               setDropTarget(null);
                             }}
-                            className={`lead-card ${isDragging ? 'is-dragging' : ''} ${busyId === o.id ? 'is-busy' : ''}`}
+                            className={`lead-card ${isDragging ? 'is-dragging' : ''} ${busyId === o.id ? 'is-busy' : ''} ${needsProductionReview ? 'has-production-review' : ''}`}
                             tabIndex={0}
                             onClick={() => openOrderAssets(o, lines?.[0]?.id)}
                             onKeyDown={(e) => {
@@ -1286,6 +1293,8 @@ export function KanbanModule({
                             </div>
 
                             {o.notes && <p className="lead-desc">{o.notes}</p>}
+
+                            {needsProductionReview && <div className="kb-production-review-warning" role="status">Revisar com cuidado. Ainda há {cardPendingQty} unidade(s) pendente(s).</div>}
 
                             {o.production && (o.production.total_qty > 0 || o.production.blockers.length > 0) && (
                               <div className="kb-production-meta">
@@ -1388,7 +1397,15 @@ export function KanbanModule({
             {assetBusy && <p className="muted">Atualizando…</p>}
             <section hidden={activeOrderTab !== 'Itens'} className="kb-item-production-overview" aria-label="Detalhes dos itens do pedido">
               <h3>Itens do pedido</h3>
-              {(assetOrder.production?.lines || assetOrder.items || []).map((line: any) => {
+              <OrderExchangePanel order={assetOrder} lines={assetOrder.production?.lines || assetOrder.items || []} products={data.products || []} onSaved={async (updatedOrder) => {
+                const production = await fetch(`/api/production/orders/${assetOrder.id}`).then((r) => r.json());
+                setAssetOrder({ ...assetOrder, ...updatedOrder, production });
+                const exchangeData = await fetch(`/api/orders/${assetOrder.id}/exchanges`).then((r) => r.json());
+                setExchangedLineIds((exchangeData.exchanges || []).map((exchange: any) => exchange.original_line_id));
+                await reloadBootstrap();
+                emitZapFlowSync(['kanban', 'finance', 'catalog', 'dashboard']);
+              }} renderLine={(line, remove) => {
+                if (exchangedLineIds.includes(line.id)) return null;
                 const ordered = Number(line.ordered_qty ?? line.quantity ?? 0);
                 const completed = Number(line.completed_qty ?? 0);
                 const cancelled = Number(line.cancelled_qty ?? 0);
@@ -1396,10 +1413,16 @@ export function KanbanModule({
                 const stageId = assetOrder.production?.mode === 'item' ? line.production_stage : assetOrder.op_stage;
                 const stage = operationalStages.find((item) => item.id === stageId)?.label || stageId;
                 const progress = ordered > 0 ? Math.min(100, Math.round(((completed + cancelled) / ordered) * 100)) : 0;
-                return <article key={line.id}>
-                  <div className="kb-order-line-main"><div><strong>{line.item_name}</strong><span>{ordered} unidades</span></div><span className="kb-order-stage">{stage}</span><div className="kb-order-line-progress"><div className="kb-order-progress" role="progressbar" aria-label={`Progresso de ${line.item_name}`} aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }} /></div><p><strong>Feitos: {completed}</strong><span>Pendentes: {remaining}</span></p></div><small className="kb-order-cancelled">Cancelados: {cancelled}</small></div>
+                const stageIndex = operationalStages.findIndex((item) => item.id === stageId);
+                const reviewStageIndex = operationalStages.findIndex((item) => ['conferencia', 'pronto', 'entrega', 'concluido'].includes(item.id) || /confer|pront|entreg|conclu/i.test(item.label));
+                const itemNeedsReview = remaining > 0 && reviewStageIndex >= 0 && stageIndex >= reviewStageIndex;
+                const wasExchanged = exchangedLineIds.includes(line.id);
+                const isItemCancelled = ordered > 0 && cancelled >= ordered;
+                const isItemComplete = ordered > 0 && remaining === 0 && !wasExchanged && !isItemCancelled;
+                return <article key={line.id} className={itemNeedsReview ? 'has-item-review' : ''}>
+                  <div className={`kb-order-line-main ${itemNeedsReview ? 'needs-review' : ''} ${isItemComplete ? 'is-complete' : ''}`}><div><strong>{line.item_name}</strong><span>{ordered} unidades</span></div><span className={`kb-order-stage ${stageId === 'em_producao' ? 'is-producing' : ''} ${isItemComplete ? 'is-complete' : ''}`}>{isItemCancelled ? 'Cancelado' : isItemComplete ? 'Pronto' : stage}</span><div className={`kb-order-line-progress ${isItemComplete ? 'is-complete' : ''}`}><div className={`kb-order-progress ${isItemComplete ? 'is-complete' : ''}`} role="progressbar" aria-label={`Progresso de ${line.item_name}`} aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }} /></div><p><strong>Feitos: {completed}</strong><span>Pendentes: {remaining}</span></p></div><small className="kb-order-cancelled">Cancelados: {cancelled} {remove}</small>{itemNeedsReview && <div className="kb-order-review-warning" role="status">Revisar com cuidado. Restam {remaining} unidade(s) pendente(s); confirme que o item está pronto ou atualize as quantidades.</div>}</div>
                 </article>;
-              })}
+              }} />
             </section>
             <OrderTechnicalPanel hidden={activeOrderTab !== 'Ficha técnica'} key={`technical-${assetOrder.id}`} order={assetOrder} responsibleLabel={listOperators.find((person) => person.id === assetOrder.responsible_id)?.nome} />
             <section hidden={activeOrderTab !== 'Produção'} className="kb-item-production">
@@ -1408,10 +1431,10 @@ export function KanbanModule({
               {assetOrder.production?.mode !== 'item' && (
                 <button type="button" className="btn" disabled={assetBusy} onClick={setItemProductionMode}>Controlar etapas por item</button>
               )}
-              {assetOrder.production?.lines?.map((line) => (
+              {assetOrder.production?.lines?.filter(line => !exchangedLineIds.includes(line.id)).map((line) => (
                 <div key={line.id}>
-                  <div><strong>{line.item_name}</strong><small>{line.remaining_qty ?? line.ordered_qty} pendentes de {line.ordered_qty}</small></div>
-                  {assetOrder.production?.mode === 'item' && <select aria-label={`Etapa de produção de ${line.item_name}`} value={line.production_stage} disabled={assetBusy || assetOrder.op_stage === 'cancelado' || productionBusyLine === line.id} onChange={(e) => void moveProductionLine(line.id, e.target.value)}>
+                  <div><strong>{line.item_name}</strong><small>{line.ordered_qty > 0 && line.cancelled_qty >= line.ordered_qty ? "Cancelado" : line.ordered_qty > 0 && line.remaining_qty === 0 ? <span className="kb-order-stage is-complete">Pronto</span> : <>{line.remaining_qty ?? line.ordered_qty} pendentes de {line.ordered_qty}</>}</small></div>
+                  {assetOrder.production?.mode === 'item' && (line.remaining_qty ?? (line.ordered_qty - line.completed_qty - line.cancelled_qty)) > 0 && <select title="Etapa no Kanban" aria-label={`Etapa de produção de ${line.item_name}`} value={line.production_stage} disabled={assetBusy || assetOrder.op_stage === 'cancelado' || productionBusyLine === line.id} onChange={(e) => void moveProductionLine(line.id, e.target.value)}>
                     {operationalStages.filter((stage) => stage.id !== 'cancelado' && stage.enabled !== false).map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}
                   </select>}
                   <form className="kb-production-quantity-form" key={`${line.completed_qty}-${line.cancelled_qty}`} onSubmit={(e) => {

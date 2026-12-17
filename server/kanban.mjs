@@ -294,7 +294,7 @@ export function moveKanbanCard({
   }
   const orderStageChanged = fromStage !== toStage;
   const itemLines = cur.production_mode === 'item' && orderStageChanged && fromStage !== 'cancelado' && toStage !== 'cancelado'
-    ? listOrderLines(entityId)
+    ? listOrderLines(entityId).filter((line) => Number(line.cancelled_qty || 0) < Number(line.ordered_qty || 0))
     : [];
   if (itemLines.length && new Set(itemLines.map((line) => line.production_stage || fromStage)).size > 1) {
     const err = new Error('As etapas dos itens divergem. Mova cada item separadamente antes de mover o pedido.');
@@ -392,7 +392,7 @@ export function moveKanbanCard({
       const lines = listOrderLines(entityId);
       if (lines.length) {
         for (const line of lines) {
-          if (line.product_id && line.stock_state !== 'deducted') {
+          if (line.product_id && line.stock_state !== 'deducted' && line.stock_state !== 'canceled' && Number(line.cancelled_qty || 0) < Number(line.ordered_qty || 0)) {
             const sr = applyOrderStockLifecycle({ ...latestForStock, product_id: line.product_id, variant_id: line.variant_id, item_name: line.item_name, quantity: line.ordered_qty, total_amount: line.line_total_cents / 100, stock_state: line.stock_state }, 'confirmed', { actor, skipTransaction: true, lineId: line.id });
             db.prepare('UPDATE order_lines SET stock_state=?, updated_at=? WHERE id=?').run(sr?.stockState || 'deducted', now, line.id);
           }
@@ -420,7 +420,7 @@ export function moveKanbanCard({
       const lines = listOrderLines(entityId);
       if (lines.length) {
         for (const line of lines) {
-          if (line.product_id) {
+          if (line.product_id && Number(line.cancelled_qty || 0) < Number(line.ordered_qty || 0) && line.stock_state !== 'canceled') {
             const sr = applyOrderStockLifecycle({ ...reopened, product_id: line.product_id, variant_id: line.variant_id, item_name: line.item_name, quantity: line.ordered_qty, total_amount: line.line_total_cents / 100, stock_state: line.stock_state }, toStage === 'recebido' ? 'created' : 'confirmed', { actor, skipTransaction: true, lineId: line.id });
             db.prepare('UPDATE order_lines SET stock_state=?, updated_at=? WHERE id=?').run(sr?.stockState || line.stock_state, now, line.id);
           }
