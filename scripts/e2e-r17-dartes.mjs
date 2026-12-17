@@ -143,7 +143,6 @@ try {
   await expect(page.getByText(/Resolva os bloqueios/)).toBeVisible();
   await drawer.getByRole('button', { name: 'Resolver bloqueio' }).click();
   await expect(drawer.getByText('Falta de material', { exact: true })).toHaveCount(0);
-  page.once('dialog', (dialog) => dialog.accept('Conferência antecipada autorizada'));
   await move(caneca, 'conferencia');
   await move(caneca, 'em_producao');
   await move(caneca, 'conferencia');

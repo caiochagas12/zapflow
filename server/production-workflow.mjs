@@ -83,7 +83,7 @@ export function recordProductionEvent({ orderId, lineId = null, fromStage, toSta
   db.prepare(`INSERT INTO kanban_history
     (id, board, entity_id, entity_name, from_stage, to_stage, actor, note, meta_json, created_at)
     VALUES (?, 'operational', ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(uid('kbhp'), orderId, entityName, fromStage || null, toStage, actor, reason || '', JSON.stringify({ production: true, lineId }), new Date().toISOString());
+    .run(uid('kbhp'), orderId, entityName, fromStage || null, toStage, actor, reason || `Etapa produtiva: ${toStage}`, JSON.stringify({ production: true, lineId }), new Date().toISOString());
 }
 
 function lineSummary(orderId) {
