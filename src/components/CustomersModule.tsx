@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useState } from 'react';
 import { MaisItens, useAosPoucos } from './ui/AosPoucos';
 import { CarteiraPainel } from './Carteira';
 import { ComissoesPainel } from './Comissoes';
@@ -179,7 +179,7 @@ export function CustomersModule({
       { id: 'rec', label: 'Recorrentes', desc: 'Dois pedidos ou mais', Icon: Repeat, tone: 'azul', list: rows.filter((r) => r.orders.length >= 2) },
       { id: 'novos', label: 'Novos', desc: 'Entraram nos últimos 30 dias', Icon: Sparkles, tone: 'menta', list: rows.filter((r) => Date.now() - new Date(r.c.created_at).getTime() <= 30 * DAY) },
       { id: 'risco', label: 'Em risco', desc: 'Parcela atrasada, nota baixa, processo atrasado ou recompra passada', Icon: Hourglass, tone: 'coral', list: rows.filter((r) => r.status === 'em_risco') },
-      { id: 'sem', label: 'Ainda sem compra', desc: 'Clientes sem pedidos h� mais de 7 dias', Icon: Target, tone: 'lilas', list: rows.filter((r) => r.status === 'lead' && Date.now() - new Date(r.c.created_at).getTime() > 7 * DAY) },
+      { id: 'sem', label: 'Ainda sem compra', desc: 'Clientes sem pedidos há mais de 7 dias', Icon: Target, tone: 'lilas', list: rows.filter((r) => r.status === 'lead' && Date.now() - new Date(r.c.created_at).getTime() > 7 * DAY) },
       { id: 'pago', label: 'Vieram de anúncio', desc: 'Origem Google Ads ou Meta Ads', Icon: ShoppingBag, tone: 'neutro', list: rows.filter((r) => r.channel === 'google_ads' || r.channel === 'meta_ads') },
     ];
     return defs.map((d) => ({ ...d, revenue: d.list.reduce((s, r) => s + r.revenue, 0) }));

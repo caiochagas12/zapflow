@@ -155,7 +155,7 @@ export function KanbanModule({
   // Estado + Ref de drag para confiabilidade total entre Safari/Chrome/WebKit
   const dragRef = useRef<{ board: 'commercial' | 'operational'; id: string } | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  // Cada coluna desenha 30 cartões e traz mais ao rolar (10 mil leads travavam o Funil).
+  // Cada coluna desenha 30 cartões e traz mais ao rolar (10 mil clientes travavam o Funil).
   const PASSO_RAIA = 30;
   const [limiteRaia, setLimiteRaia] = useState<Record<string, number>>({});
   const maisNaRaia = (id: string) => setLimiteRaia((m) => ({ ...m, [id]: (m[id] || PASSO_RAIA) + PASSO_RAIA }));
