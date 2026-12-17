@@ -40,12 +40,36 @@ try {
   await api(`/api/orders/${production.order.id}/production-exception`, { method: 'POST', body: { reason: 'Fixture em produção' } });
   await api('/api/kanban/move', { method: 'POST', body: { board: 'operational', entityId: production.order.id, toStage: 'preparo' } });
   await api('/api/kanban/move', { method: 'POST', body: { board: 'operational', entityId: production.order.id, toStage: 'em_producao', override: true, overrideReason: 'Fixture em produção' } });
+  const multi = await api('/api/orders', { method: 'POST', body: { customer_name: 'Pedido multitem detalhes R25', items: [
+    { item_name: 'Agenda', quantity: 4, unit_price: 20 },
+    { item_name: 'Caneca', quantity: 2, unit_price: 15 },
+  ] } });
+  await api(`/api/orders/${multi.order.id}/production-exception`, { method: 'POST', body: { reason: 'Fixture multitem' } });
+  await api(`/api/production/orders/${multi.order.id}/progress`, { method: 'POST', body: { lineId: multi.order.items[0].id, completedQty: 1, cancelledQty: 1 } });
+  await api('/api/kanban/move', { method: 'POST', body: { board: 'operational', entityId: multi.order.id, toStage: 'preparo' } });
   const pickup = await makeOrder('Retirada pronta R25', { logistics_state: 'retirada' });
   await api(`/api/orders/${pickup.order.id}/production-exception`, { method: 'POST', body: { reason: 'fixture E2E' } });
   await api(`/api/production/orders/${pickup.order.id}/progress`, { method: 'POST', body: { lineId: pickup.order.items[0].id, completedQty: 1, cancelledQty: 0 } });
   for (const stage of ['preparo', 'conferencia', 'entrega']) await api('/api/kanban/move', { method: 'POST', body: { board: 'operational', entityId: pickup.order.id, toStage: stage, ...(stage !== 'preparo' ? { override: true, overrideReason: 'Fixture validada' } : {}) } });
   const today = new Date().toLocaleDateString('en-CA');
   const page = await session();
+  const multiCard = page.locator('.lead-card').filter({ hasText: 'Pedido multitem detalhes R25' });
+  await expect(multiCard).toBeVisible();
+  await multiCard.click();
+  const itemDetails = page.getByRole('region', { name: 'Detalhes dos itens do pedido' });
+  await expect(itemDetails).toBeVisible();
+  await expect(itemDetails).toContainText('Agenda');
+  await expect(itemDetails).toContainText('4×');
+  await expect(itemDetails).toContainText('1 feitos');
+  await expect(itemDetails).toContainText('1 cancelados');
+  await expect(itemDetails).toContainText('2 pendentes');
+  await expect(itemDetails).toContainText('Caneca');
+  await expect(itemDetails).toContainText('2×');
+  const productionDrawer = page.getByRole('dialog', { name: 'Arquivos e arte do pedido' });
+  const bounds = await productionDrawer.boundingBox();
+  expect(bounds?.x).toBeGreaterThanOrEqual(0);
+  expect((bounds?.x || 0) + (bounds?.width || 0)).toBeLessThanOrEqual(1600);
+  await page.getByRole('button', { name: 'Fechar' }).click();
   await page.getByRole('button', { name: 'Registrar pedido' }).click();
   await page.getByLabel('Nome do cliente').fill(customer);
   await page.getByLabel('Produto do item 1').selectOption({ label: physical });

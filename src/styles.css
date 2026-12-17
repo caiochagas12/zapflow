@@ -5241,6 +5241,12 @@ html.sem-transicao *::after {
   justify-content: flex-end;
   gap: 10px;
 }
+.kb-item-production-overview { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--linha); border-radius: 14px; background: var(--rebaixo); }
+.kb-item-production-overview h3 { margin: 0; color: var(--tinta-1); font-size: 14px; }
+.kb-item-production-overview article { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--linha); }
+.kb-item-production-overview article > div, .kb-item-production-overview article > p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; margin: 0; }
+.kb-item-production-overview article strong { color: var(--tinta-1); }
+.kb-item-production-overview article span { color: var(--tinta-2); font-size: 12px; }
 
 .trk-form-grid {
   display: grid;
