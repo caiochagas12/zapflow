@@ -332,7 +332,7 @@ export async function rodarRegrasDeTempo() {
     if (g.tipo === 'parcela.vencida') {
       const limite = somarCorridos(hoje, -g.dias);
       const parcelas = db
-        .prepare("SELECT id, contact_id, due_date, amount_cents, paid_cents FROM fin_entries WHERE entry_type = 'income' AND contact_id IS NOT NULL AND status NOT IN ('paid','canceled','refunded') AND due_date <= ?")
+        .prepare("SELECT id, contact_id, due_date, amount_cents, paid_cents FROM fin_entries WHERE entry_type = 'income' AND contact_id IS NOT NULL AND status NOT IN ('paid','canceled','refunded') AND due_date <> '' AND due_date <= ?")
         .all(limite);
       for (const p of parcelas) {
         const valor = ((Number(p.amount_cents) - Number(p.paid_cents || 0)) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });

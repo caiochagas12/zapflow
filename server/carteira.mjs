@@ -172,7 +172,7 @@ export function calcularCiclo(c) {
   const riscos = [];
   const xParcela = Number(lerAjuste('carteira.risco_parcela_dias'));
   const vencida = db
-    .prepare("SELECT due_date, amount_cents - discount_cents - paid_cents v FROM fin_entries WHERE contact_id = ? AND entry_type = 'income' AND status IN ('pending','overdue','partial') AND due_date < ? ORDER BY due_date LIMIT 1")
+    .prepare("SELECT due_date, amount_cents - discount_cents - paid_cents v FROM fin_entries WHERE contact_id = ? AND entry_type = 'income' AND status IN ('pending','overdue','partial') AND due_date <> '' AND due_date < ? ORDER BY due_date LIMIT 1")
     .get(c.id, somarCorridos(hoje, -xParcela));
   if (vencida) riscos.push(`parcela de ${reais(vencida.v)} vencida há ${diasEntre(vencida.due_date, hoje)} dia(s)`);
   try {

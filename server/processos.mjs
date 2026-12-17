@@ -843,7 +843,7 @@ export function cabineDoCliente(clienteId, perm) {
       .all(c.id);
     const contratado = db.prepare("SELECT COALESCE(SUM(total_cents),0) s FROM fin_contracts WHERE contact_id = ? AND kind = 'client' AND status != 'canceled'").get(c.id).s;
     const aReceber = parcelas.reduce((s, e) => s + Math.max(0, Number(e.amount_cents) - Number(e.paid_cents)), 0);
-    const vencido = parcelas.filter((e) => e.status !== 'paid' && e.due_date < localDate()).reduce((s, e) => s + Math.max(0, Number(e.amount_cents) - Number(e.paid_cents)), 0);
+    const vencido = parcelas.filter((e) => e.status !== 'paid' && e.due_date && e.due_date < localDate()).reduce((s, e) => s + Math.max(0, Number(e.amount_cents) - Number(e.paid_cents)), 0);
     dinheiro = { contratadoCents: Number(contratado || 0), recebidoCents: parcelas.reduce((s, e) => s + Number(e.paid_cents || 0), 0), aReceberCents: aReceber, vencidoCents: vencido };
   }
   const reunioes = db

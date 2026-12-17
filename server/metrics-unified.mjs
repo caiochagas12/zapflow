@@ -256,11 +256,11 @@ export function computeUnifiedMetrics({
   const systemHealthPct = Math.round((checks.filter(Boolean).length / checks.length) * 100);
 
   const overdueArCount = safeTableCount(
-    "SELECT COUNT(*) as c FROM fin_entries WHERE entry_type = 'income' AND status IN ('overdue','pending','partial') AND due_date < ? AND (amount_cents - paid_cents + refunded_cents) > 0",
+    "SELECT COUNT(*) as c FROM fin_entries WHERE entry_type = 'income' AND status IN ('overdue','pending','partial') AND due_date <> '' AND due_date < ? AND (amount_cents - paid_cents + refunded_cents) > 0",
     today
   );
   const overdueApCount = safeTableCount(
-    "SELECT COUNT(*) as c FROM fin_entries WHERE entry_type = 'expense' AND status IN ('overdue','pending','partial') AND due_date < ? AND (amount_cents - paid_cents + refunded_cents) > 0",
+    "SELECT COUNT(*) as c FROM fin_entries WHERE entry_type = 'expense' AND status IN ('overdue','pending','partial') AND due_date <> '' AND due_date < ? AND (amount_cents - paid_cents + refunded_cents) > 0",
     today
   );
 

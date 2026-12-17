@@ -145,7 +145,7 @@ function contratual({ vendedores = null } = {}) {
     .prepare(
       `SELECT f.contact_id, ct.name, SUM(f.amount_cents - f.discount_cents - f.paid_cents) v, MIN(f.due_date) desde, COUNT(*) n
        FROM fin_entries f LEFT JOIN contacts ct ON ct.id = f.contact_id
-       WHERE f.entry_type = 'income' AND f.status IN ('pending','overdue','partial') AND f.due_date < ? AND f.contact_id IS NOT NULL
+       WHERE f.entry_type = 'income' AND f.status IN ('pending','overdue','partial') AND f.due_date <> '' AND f.due_date < ? AND f.contact_id IS NOT NULL
        GROUP BY f.contact_id ORDER BY v DESC LIMIT 50`
     )
     .all(hoje);
@@ -175,7 +175,7 @@ function financeira() {
   const contratadoCents = q("SELECT COALESCE(SUM(total_cents), 0) v FROM fin_contracts WHERE kind = 'client' AND status IN ('active','expiring')");
   const recebidoMesCents = q("SELECT COALESCE(SUM(paid_cents - refunded_cents), 0) v FROM fin_entries WHERE entry_type = 'income' AND paid_at >= ? AND status != 'canceled'", inicioMes);
   const aReceberCents = q("SELECT COALESCE(SUM(amount_cents - discount_cents - paid_cents), 0) v FROM fin_entries WHERE entry_type = 'income' AND status IN ('pending','partial','overdue','planned')");
-  const vencidoCents = q("SELECT COALESCE(SUM(amount_cents - discount_cents - paid_cents), 0) v FROM fin_entries WHERE entry_type = 'income' AND status IN ('pending','partial','overdue') AND due_date < ?", hoje);
+  const vencidoCents = q("SELECT COALESCE(SUM(amount_cents - discount_cents - paid_cents), 0) v FROM fin_entries WHERE entry_type = 'income' AND status IN ('pending','partial','overdue') AND due_date <> '' AND due_date < ?", hoje);
   const planejadoCents = q("SELECT COALESCE(SUM(amount_cents - discount_cents - paid_cents), 0) v FROM fin_entries WHERE entry_type = 'income' AND status = 'planned'");
   const mrrCents = db
     .prepare("SELECT periodicity, recurring_cents FROM fin_contracts WHERE kind = 'client' AND status IN ('active','expiring') AND periodicity != 'once' AND (end_date = '' OR end_date >= ?)")
