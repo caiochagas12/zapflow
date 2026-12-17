@@ -156,7 +156,7 @@ try {
   await checklist.click();
   await expect(checklist).toBeChecked();
   const progress = async (line, value, remaining) => {
-    await line.getByLabel('Produzidos').fill(String(value));
+    await line.getByLabel('Produzidos', { exact: true }).fill(String(value));
     await line.getByRole('button', { name: 'Salvar quantidades' }).click();
     await expect(line.getByText(`${remaining} pendentes de 2`)).toBeVisible();
   };
@@ -164,7 +164,7 @@ try {
   await progress(second, 1, 1);
   await (await upload(2, 'Bia')).getByRole('button', { name: 'Aprovar' }).waitFor();
   await page.getByRole('tab', { name: 'Produção', exact: true }).click();
-  await second.getByLabel('Produzidos').fill('2');
+  await second.getByLabel('Produzidos', { exact: true }).fill('2');
   await second.getByRole('button', { name: 'Salvar quantidades' }).click();
   await expect(page.getByText(/Aprovação de arte pendente/)).toBeVisible();
   await page.getByRole('tab', { name: 'Arquivos e arte', exact: true }).click();
