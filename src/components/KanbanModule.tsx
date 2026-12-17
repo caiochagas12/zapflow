@@ -1354,10 +1354,10 @@ export function KanbanModule({
 
       {/* Drawer de Histórico de Movimentações do Kanban */}
       {assetOrder && (
-        <div className="zf-drawer-veil" role="presentation" onClick={() => setAssetOrder(null)}>
-          <aside className="zf-drawer" role="dialog" aria-modal="true" aria-label="Arquivos e arte do pedido" onClick={(e) => e.stopPropagation()}>
-            <header className="zf-drawer-head"><div><h3>{assetOrder.customer_name}</h3><p>Detalhes do pedido</p></div><button type="button" className="btn-icon" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></header>
-            <div className="zf-drawer-body">
+        <div className="kb-order-sheet-veil" role="presentation" onClick={() => setAssetOrder(null)}>
+          <section className="kb-order-sheet" role="dialog" aria-modal="true" aria-label="Arquivos e arte do pedido" onClick={(e) => e.stopPropagation()}>
+            <header className="kb-order-sheet-head"><div><span className="kb-order-eyebrow">PEDIDO · {assetOrder.id}</span><h2>{assetOrder.customer_name}</h2><p>Detalhes do pedido</p></div><button type="button" className="btn-icon" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></header>
+            <div className="kb-order-sheet-body">
             {assetBusy && <p className="muted">Atualizando…</p>}
             <section className="kb-item-production-overview" aria-label="Detalhes dos itens do pedido">
               <h3>Itens do pedido</h3>
@@ -1368,9 +1368,11 @@ export function KanbanModule({
                 const remaining = Math.max(0, ordered - completed - cancelled);
                 const stageId = assetOrder.production?.mode === 'item' ? line.production_stage : assetOrder.op_stage;
                 const stage = operationalStages.find((item) => item.id === stageId)?.label || stageId;
+                const progress = ordered > 0 ? Math.min(100, Math.round(((completed + cancelled) / ordered) * 100)) : 0;
                 return <article key={line.id}>
-                  <div><strong>{line.item_name}</strong><span>{ordered}× · {stage}</span></div>
-                  <p><span>Feitos: {completed}</span><span>Cancelados: {cancelled}</span><span>Pendentes: {remaining}</span></p>
+                  <div className="kb-order-line-main"><div><strong>{line.item_name}</strong><span>{ordered} unidades</span></div><span className="kb-order-stage">{stage}</span></div>
+                  <div className="kb-order-progress" role="progressbar" aria-label={`Progresso de ${line.item_name}`} aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }} /></div>
+                  <p><span>Feitos: {completed}</span><span>Pendentes: {remaining}</span><span>Cancelados: {cancelled}</span></p>
                 </article>;
               })}
             </section>
@@ -1447,7 +1449,7 @@ export function KanbanModule({
             {assetState.personalizations.filter((p) => p.order_line_id === assetLineId).map((p) => <p key={p.id}>Unidade {p.unit_index}: {JSON.stringify(p.specs)}</p>)}
             <h4>Histórico de arte</h4>{assetState.artwork.filter((v) => v.order_line_id === assetLineId).map((v) => <div key={v.id} className="card-row"><span>{v.personalization_id ? `Unidade ${assetState.personalizations.find((p) => p.id === v.personalization_id)?.unit_index ?? '?'}` : 'Item inteiro'} / v{v.version_no} · {artworkStatusLabel[v.status] || v.status}</span>{v.status === 'pending' && !assetState.artwork.some((newer) => newer.order_line_id === v.order_line_id && newer.personalization_id === v.personalization_id && newer.version_no > v.version_no) && <div><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'approved' }) }); openOrderAssets(assetOrder); }}>Aprovar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'rejected' }) }); openOrderAssets(assetOrder); }}>Rejeitar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'revision_requested' }) }); openOrderAssets(assetOrder); }}>Pedir revisão</button></div>}</div>)}
             </div>
-          </aside>
+          </section>
         </div>
       )}
 

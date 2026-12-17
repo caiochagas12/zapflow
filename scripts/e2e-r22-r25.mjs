@@ -61,12 +61,12 @@ try {
   const itemDetails = page.getByRole('region', { name: 'Detalhes dos itens do pedido' });
   await expect(itemDetails).toBeVisible();
   await expect(itemDetails).toContainText('Agenda');
-  await expect(itemDetails).toContainText('4×');
+  await expect(itemDetails).toContainText('4 unidades');
   await expect(itemDetails).toContainText('Feitos: 1');
   await expect(itemDetails).toContainText('Cancelados: 1');
   await expect(itemDetails).toContainText('Pendentes: 2');
   await expect(itemDetails).toContainText('Caneca');
-  await expect(itemDetails).toContainText('2×');
+  await expect(itemDetails).toContainText('2 unidades');
   const bounds = await productionDrawer.boundingBox();
   expect(bounds?.x).toBeGreaterThanOrEqual(0);
   expect((bounds?.x || 0) + (bounds?.width || 0)).toBeLessThanOrEqual(1600);
