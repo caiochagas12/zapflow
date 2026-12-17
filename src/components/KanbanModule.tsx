@@ -1394,7 +1394,7 @@ export function KanbanModule({
                   {assetOrder.production?.mode === 'item' && <select aria-label={`Etapa de produção de ${line.item_name}`} value={line.production_stage} disabled={assetBusy || assetOrder.op_stage === 'cancelado' || productionBusyLine === line.id} onChange={(e) => void moveProductionLine(line.id, e.target.value)}>
                     {operationalStages.filter((stage) => stage.id !== 'cancelado' && stage.enabled !== false).map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}
                   </select>}
-                  <form key={`${line.completed_qty}-${line.cancelled_qty}`} onSubmit={(e) => {
+                  <form className="kb-production-quantity-form" key={`${line.completed_qty}-${line.cancelled_qty}`} onSubmit={(e) => {
                     e.preventDefault();
                     const values = new FormData(e.currentTarget);
                     void productionMutation(`/api/production/orders/${assetOrder.id}/progress`, 'POST', {
