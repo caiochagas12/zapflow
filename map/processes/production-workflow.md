@@ -2,8 +2,8 @@
 type: process
 status: verified
 universe: live
-revision: e5535ad4d40d4eb8fb4a2fdd836f0f0b809204c0
-verified: 2026-12-16
+revision: 12a5331b42734597a4c6e2ea028c5c0f0f35a969
+verified: 2026-12-17
 ---
 # Processo: produção
 
@@ -12,7 +12,7 @@ Na R19, a [ficha técnica](../../src/components/OrderTechnicalPanel.tsx) abre pe
 Na R21, o [ensaio em Chromium](../../scripts/e2e-r17-dartes.mjs) usa dados fictícios. O proprietário registra custos e edita a ficha. Produção e atendimento com leitura de pedidos e sem acesso financeiro têm restrições verificadas pelo servidor. O ensaio não cadastra pedidos reais no piloto.
 
 Pedidos percorrem etapas produtivas configuráveis, mantendo compatibilidade com os
-IDs antigos. Saltos exigem motivo e autorização; rework e cancelamento preservam o
+IDs antigos. Saltos exigem autorização, com motivo opcional; rework e cancelamento preservam o
 histórico. A entrega/conclusão é recusada para pedidos acompanhados com quantidades
 pendentes ou bloqueios abertos.
 
@@ -46,4 +46,6 @@ A Bancada conta itens com quantidade pendente nas etapas anteriores a Em produç
 
 O [financeiro do pedido](../../src/components/OrderFinancialPanel.tsx) mostra saldo, custos, margem e histórico a quem tem acesso financeiro e pode ver valores. A [regra financeira](../../server/order-financial-workflow.mjs) registra ator, motivo e data da exceção de sinal. A exceção permite produzir mantendo o saldo do recebível. As respostas de bootstrap, lista e resumo de produção ocultam o custo para perfis sem esse acesso.
 
-No Kanban, pedidos em modo item aparecem uma vez em cada etapa ocupada, com os respectivos produtos e quantidades. O valor integral fica na etapa consolidada. A movimentação por item é feita na ficha, sem arrastar o pedido inteiro. O [ensaio R17](../../scripts/e2e-r17-dartes.mjs) verifica a separação e o reagrupamento dos produtos.
+No Kanban, pedidos em modo item aparecem uma vez em cada etapa ocupada, com os respectivos produtos e quantidades. O valor integral fica na etapa consolidada. A ficha move uma linha e o arraste move o grupo da coluna de origem. O [ensaio R17](../../scripts/e2e-r17-dartes.mjs) verifica a separação e o reagrupamento dos produtos.
+
+R22–R25 permitem produtos sob encomenda sem alerta de estoque baixo, remoção protegida para preservar o histórico, e filtros operacionais no Kanban. R26–R28 refinam os controles de quantidade e os cartões produtivos; pedidos itemizados podem ser movidos em grupo por etapa, mantendo a separação quando os itens estão em colunas distintas. O cartão mostra os produtos e quantidades da etapa; a ficha mostra progresso por linha. Na altera??o local do piloto, ainda fora do SHA acima, uma linha com quantidade positiva e `ordered_qty - completed_qty - cancelled_qty <= 0` é apresentada como Pronto em verde, incluindo quantidades canceladas no saldo concluído. Se a produção avançar para conferência ou etapas posteriores com saldo restante, a ficha e o cartão exibem alerta visual de revisão. Fontes: [KanbanModule](../../src/components/KanbanModule.tsx) · [estilos](../../src/styles.css) · [kanban API](../../server/kanban.mjs).
