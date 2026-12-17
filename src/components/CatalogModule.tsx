@@ -377,7 +377,7 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
         unit: prodForm.unit || 'un',
         track_stock: isServiceOrDigital || isCompositeOrKit ? false : prodForm.track_stock,
         stock: isServiceOrDigital || isCompositeOrKit ? -1 : Number(prodForm.stock || 0),
-        min_stock: isServiceOrDigital || isCompositeOrKit ? 0 : Number(prodForm.min_stock || 0),
+        min_stock: isServiceOrDigital || isCompositeOrKit || !prodForm.track_stock ? 0 : Number(prodForm.min_stock || 0),
         lead_time_days: Number(prodForm.lead_time_days || 2),
         supplier_id: prodForm.supplier_id || null,
         sku: prodForm.sku.trim(),
@@ -1353,6 +1353,11 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
               {/* Campos de estoque SOMENTE para físicos e insumos (nunca obriga serviços!) */}
               {!isServiceOrDigital && !isCompositeOrKit && (
                 <>
+                  <label className="trk-check-row">
+                    <input type="checkbox" checked={prodForm.track_stock} onChange={(e) => setProdForm({ ...prodForm, track_stock: e.target.checked })} />
+                    Controlar estoque deste produto
+                  </label>
+                  {prodForm.track_stock ? <>
                   <div className="sys-form-grid">
                     <label>
                       Estoque atual ({prodForm.unit})
@@ -1378,6 +1383,7 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
                       <input type="number" min="0" className="mono" value={prodForm.lead_time_days} onChange={(e) => setProdForm({ ...prodForm, lead_time_days: e.target.value })} />
                     </label>
                   </div>
+                  </> : <p>Produto sob encomenda: sem saldo de estoque ou alertas de reposição.</p>}
                 </>
               )}
 

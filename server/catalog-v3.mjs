@@ -240,7 +240,7 @@ export function initCatalogV3Schema() {
 
   // Migração não-destrutiva: ajusta itens legados com stock < 0 para service + track_stock=0
   try {
-    db.exec("UPDATE products SET item_type = 'service', track_stock = 0 WHERE stock < 0 AND item_type = 'physical'");
+    db.exec("UPDATE products SET item_type = 'service', track_stock = 0 WHERE stock < 0 AND item_type = 'physical' AND track_stock = 1");
   } catch {}
 
   // Popula catalog_categories a partir das categorias já existentes nos produtos
@@ -571,7 +571,9 @@ export function hydrateProduct(row) {
   let variants = [];
   try { variants = JSON.parse(row.variants_json || '[]'); } catch {}
   const trackStock = Number(row.track_stock ?? (Number(row.stock) < 0 ? 0 : 1)) === 1;
-  const stock = trackStock ? roundQty(Number(row.stock || 0)) : -1;
+  const stock = trackStock || ['physical', 'raw_material'].includes(row.item_type)
+    ? roundQty(Number(row.stock || 0))
+    : -1;
   const reserved = trackStock ? roundQty(Number(row.reserved_stock || 0)) : 0;
   const available = trackStock ? roundQty(stock - reserved) : null;
   const price = roundMoney(Number(row.price || 0));
@@ -655,7 +657,11 @@ export function createCatalogProduct(payload = {}, { actor = 'owner' } = {}) {
 
   const defaultTrack = ['physical', 'raw_material'].includes(itemType) ? 1 : 0;
   const trackStock = payload.track_stock !== undefined ? (payload.track_stock ? 1 : 0) : defaultTrack;
-  const stock = trackStock ? Math.max(0, Number(payload.stock ?? 0)) : -1;
+  const stock = trackStock
+    ? Math.max(0, Number(payload.stock ?? 0))
+    : ['physical', 'raw_material'].includes(itemType)
+      ? Math.max(0, Number(payload.stock ?? 0))
+      : -1;
   const minStock = trackStock ? Math.max(0, Number(payload.min_stock ?? 5)) : 0;
   const price = Math.max(0, roundMoney(Number(payload.price ?? 0)));
   const cost = Math.max(0, roundMoney(Number(payload.cost ?? 0)));
@@ -750,7 +756,11 @@ export function updateCatalogProduct(id, patch = {}) {
   const nextCost = patch.cost !== undefined ? Math.max(0, roundMoney(Number(patch.cost))) : Number(cur.cost);
   const nextMinStock = patch.min_stock !== undefined ? Math.max(0, Number(patch.min_stock)) : Number(cur.min_stock);
   const nextUnit = patch.unit !== undefined ? normalizeUnit(patch.unit) : cur.unit;
-  const nextStock = nextTrack ? (patch.stock !== undefined ? roundQty(Number(patch.stock)) : Number(cur.stock < 0 ? 0 : cur.stock)) : -1;
+  const nextStock = patch.stock !== undefined && Number(patch.stock) >= 0
+    ? roundQty(Number(patch.stock))
+    : ['physical', 'raw_material'].includes(nextType)
+      ? Number(cur.stock < 0 ? 0 : cur.stock)
+      : -1;
   const nextVariants =
     patch.variants !== undefined
       ? JSON.stringify(

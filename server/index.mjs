@@ -95,7 +95,7 @@ import { registerCatalogV3Routes } from './catalog-routes-v3.mjs';
 import { applyOrderStockLifecycle, createCatalogProduct } from './catalog-v3.mjs';
 import { insertOrderLines, listOrderLines, normalizeOrderItems, ordersWithLines, syncLegacyOrderAggregate } from './order-lines.mjs';
 import { instantiateProductionChecklists, productionSummary, registerProductionRoutes, validateProductionCompletion } from './production-workflow.mjs';
-import { assertProductionAuthorized, initializeOrderPaymentTerms, refreshOrderPaymentTerms, orderWithFinancialAccess, registerOrderFinancialRoutes } from './order-financial-workflow.mjs';
+import { assertProductionAuthorized, initializeOrderPaymentTerms, refreshOrderPaymentTerms, orderWithFinancialAccess, canSeeOrderFinance, registerOrderFinancialRoutes } from './order-financial-workflow.mjs';
 import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
 import { fetchGitHubSkill } from './agent-skills.mjs';
@@ -105,6 +105,7 @@ import { getAgentRouting, saveAgentRouting } from './agent-routing.mjs';
 import { getGoogleCalendarStatus, listMeetingsDetailed, registerGoogleCalendarRoutes } from './google-calendar.mjs';
 import { assertProductionAssetsReady, registerOrderAssetRoutes } from './order-assets.mjs';
 import { registerOrderTechnicalRoutes } from './order-technical.mjs';
+import { registerOrderLifecycleRoutes } from './order-lifecycle.mjs';
 import { registerOperationsWorkspaceRoutes } from './operations-workspace.mjs';
 // Por último: os índices precisam de todas as tabelas já criadas pelos módulos acima.
 import './indices.mjs';
@@ -297,6 +298,7 @@ registerProductionRoutes(app);
 registerOrderFinancialRoutes(app);
 registerOrderAssetRoutes(app);
 registerOrderTechnicalRoutes(app);
+registerOrderLifecycleRoutes(app);
 registerOperationsWorkspaceRoutes(app);
 
 function lerEstoqueBaixo() {
@@ -305,7 +307,7 @@ function lerEstoqueBaixo() {
       `SELECT p.*, s.name as supplier_name, s.phone as supplier_phone
        FROM products p
        LEFT JOIN suppliers s ON s.id = p.supplier_id
-       WHERE p.active = 1 AND p.stock >= 0 AND p.stock <= p.min_stock
+       WHERE p.active = 1 AND p.track_stock = 1 AND p.stock >= 0 AND p.stock <= p.min_stock
        ORDER BY p.stock ASC`
     )
     .all();
@@ -336,7 +338,7 @@ function computeDailyClose() {
       `SELECT p.*, s.name as supplier_name, s.phone as supplier_phone
        FROM products p
        LEFT JOIN suppliers s ON s.id = p.supplier_id
-       WHERE p.active = 1 AND p.stock >= 0 AND p.stock <= p.min_stock
+       WHERE p.active = 1 AND p.track_stock = 1 AND p.stock >= 0 AND p.stock <= p.min_stock
        ORDER BY p.stock ASC`
     )
     .all();
@@ -1781,7 +1783,7 @@ app.post('/api/suppliers/:id/order-restock', async (req, res) => {
   const sup = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(req.params.id);
   if (!sup) return res.status(404).json({ error: 'Fornecedor não encontrado.' });
   const items = db
-    .prepare('SELECT * FROM products WHERE supplier_id = ? AND stock >= 0 AND stock <= min_stock')
+    .prepare('SELECT * FROM products WHERE supplier_id = ? AND track_stock = 1 AND stock >= 0 AND stock <= min_stock')
     .all(sup.id);
   const customNote = String(req.body?.note || '').trim();
   const listText =
@@ -1816,10 +1818,15 @@ app.post('/api/orders', (req, res) => {
   try {
     if (resolvedContactId && !db.prepare('SELECT id FROM contacts WHERE id = ?').get(resolvedContactId)) throw Object.assign(new Error('Cliente não encontrado nesta unidade.'), { statusCode: 400 });
     const raw = Array.isArray(req.body?.items) && req.body.items.length ? req.body.items : [req.body || {}];
+    const hasPrivateFinancialInput = raw.some((item) => [item.acquisition_cost_cents, item.unit_cost_cents].some((value) => value !== undefined && value !== null && value !== ''));
+    if (hasPrivateFinancialInput && req.authType === 'session' && !ehDono(req.authUser) && !pode(req.permissoes, 'financeiro', 'criar')) throw Object.assign(new Error('Seu cargo não permite informar custos de aquisição.'), { statusCode: 403 });
     const enriched = raw.map((item) => {
+      const rawAcquisitionCost = item.acquisition_cost_cents ?? item.unit_cost_cents;
+      const acquisitionCost = rawAcquisitionCost == null || rawAcquisitionCost === '' ? null : Number(rawAcquisitionCost);
+      if (acquisitionCost !== null && (!Number.isSafeInteger(acquisitionCost) || acquisitionCost < 0)) throw Object.assign(new Error('Custo de aquisição inválido. Informe centavos inteiros.'), { statusCode: 400 });
       const product = item.product_id ? db.prepare('SELECT * FROM products WHERE id = ?').get(item.product_id) : null;
       if (item.product_id && !product) throw Object.assign(new Error('Produto não encontrado nesta unidade.'), { statusCode: 400 });
-      return { ...item, item_name: item.item_name || product?.name || 'Pedido', unit: item.unit || product?.unit || 'un', product_price: product?.price };
+      return { ...item, unit_cost_cents: acquisitionCost, cost_status: acquisitionCost === null ? 'unknown' : 'confirmed', item_name: item.item_name || product?.name || 'Pedido', unit: item.unit || product?.unit || 'un', product_price: product?.price };
     });
     normalized = normalizeOrderItems({ ...req.body, items: enriched });
   } catch (err) {
@@ -1870,7 +1877,7 @@ app.post('/api/orders', (req, res) => {
     const results = [];
     for (const line of listOrderLines(id)) {
       const lineResult = applyOrderStockLifecycle({ ...insertedOrder, product_id: line.product_id, variant_id: line.variant_id, item_name: line.item_name, quantity: line.ordered_qty, total_amount: line.line_total_cents / 100, stock_state: line.stock_state }, 'created', { actor: 'owner', skipTransaction: true, lineId: line.id });
-      db.prepare('UPDATE order_lines SET stock_state=?, unit_cost_cents=COALESCE(?, unit_cost_cents), cost_status=CASE WHEN ? IS NULL THEN cost_status ELSE \'confirmed\' END, updated_at=? WHERE id=?').run(
+      db.prepare('UPDATE order_lines SET stock_state=?, unit_cost_cents=COALESCE(unit_cost_cents, ?), cost_status=CASE WHEN unit_cost_cents IS NOT NULL OR ? IS NOT NULL THEN \'confirmed\' ELSE cost_status END, updated_at=? WHERE id=?').run(
         lineResult.stockState || 'none',
         lineResult.unitCost === undefined || lineResult.unitCost === null ? null : Math.round(Number(lineResult.unitCost) * 100),
         lineResult.unitCost === undefined || lineResult.unitCost === null ? null : lineResult.unitCost,
@@ -1920,7 +1927,9 @@ app.post('/api/orders', (req, res) => {
     note: 'Pedido registrado na esteira operacional.',
     meta: { totalAmount: finalAmount, quantity: qty, stockState: stockResult?.stockState || 'none' },
   });
-  res.json({ ok: true, order: ordersWithLines([savedOrder])[0], stockState: stockResult?.stockState || 'none', lowStockAlert, lowStockAlerts: stockResult?.lowStockAlerts || [] });
+  const createdOrder = ordersWithLines([savedOrder])[0];
+  const authorizedOrder = orderWithFinancialAccess(req, createdOrder, productionSummary(id));
+  res.json({ ok: true, order: authorizedOrder, stockState: stockResult?.stockState || 'none', lowStockAlert, lowStockAlerts: stockResult?.lowStockAlerts || [] });
 });
 
 app.patch('/api/orders/:id', (req, res) => {

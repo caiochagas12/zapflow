@@ -150,6 +150,7 @@ export function KanbanModule({
   const [deliveryCalendarOpen, setDeliveryCalendarOpen] = useState(view === 'calendario');
   const [deliveryMonth, setDeliveryMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [deliveryOrders, setDeliveryOrders] = useState<OrderItem[]>([]);
+  const [productionWorkspace, setProductionWorkspace] = useState<any>(null);
 
   // Estado + Ref de drag para confiabilidade total entre Safari/Chrome/WebKit
   const dragRef = useRef<{ board: 'commercial' | 'operational'; id: string } | null>(null);
@@ -396,9 +397,27 @@ export function KanbanModule({
   const conversionPct = um?.commercial.conversionRatePct ?? (data.contacts.length > 0 ? Math.round((closedCount / data.contacts.length) * 100) : null);
 
   const validOrders = data.orders.filter((o) => o.op_stage !== 'cancelado');
+  useEffect(() => {
+    let current = true;
+    fetch('/api/operations/workspace').then((response) => response.json()).then((result) => {
+      if (current && result.ok) setProductionWorkspace(result);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [data.orders]);
   const activeOrdersCount = um?.orders.activeCount ?? validOrders.filter((o) => o.op_stage !== 'concluido').length;
   const completedOrdersCount = um?.orders.completedCount ?? validOrders.filter((o) => o.op_stage === 'concluido').length;
   const completionPct = um?.orders.completionRatePct ?? (validOrders.length > 0 ? Math.round((completedOrdersCount / validOrders.length) * 100) : null);
+  const productionCards = [
+    { title: 'Atrasados', filter: 'overdue', count: productionWorkspace?.overdue?.length ?? 0 },
+    { title: 'Entregas de hoje', filter: 'today', count: productionWorkspace?.dueToday?.length ?? 0 },
+    { title: 'Em produção', filter: 'stageSet:em_producao', count: validOrders.filter((o) => boardLines(o)?.some((line) => line.production_stage === 'em_producao') ?? (o.op_stage === 'em_producao')).length },
+    { title: 'Aguardando retirada', filter: 'logistics:retirada', count: productionWorkspace?.awaitingPickup?.length ?? 0 },
+  ];
+  const openProductionCard = (filter: string) => {
+    setOrderListFilter(filter);
+    setOrderListOpen(true);
+    setFunnelMode('operacional');
+  };
 
   const finResult = um?.finance.operatingResultBrl ?? 0;
   const finBalance = um?.finance.accountsBalanceBrl ?? 0;
@@ -532,6 +551,24 @@ export function KanbanModule({
     }
   };
 
+  const deleteIncorrectOrder = async (order: OrderItem) => {
+    const confirmation = window.prompt(`Exclusão definitiva do pedido ${order.id}. Digite EXCLUIR PEDIDO para confirmar.`);
+    if (confirmation !== 'EXCLUIR PEDIDO') return;
+    const reason = window.prompt('Motivo da exclusão (mínimo 8 caracteres)')?.trim() || '';
+    if (reason.length < 8) { toast('Informe um motivo com ao menos 8 caracteres.'); return; }
+    setAssetBusy(true);
+    try {
+      const response = await fetch(`/api/orders/${encodeURIComponent(order.id)}/permanent`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmation, reason }) });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Não foi possível excluir o pedido.');
+      setAssetOrder(null);
+      await reloadBootstrap();
+      emitZapFlowSync(['kanban', 'operations', 'finance', 'dashboard']);
+      toast('Pedido incorreto excluído definitivamente.');
+    } catch (error) { toast(error instanceof Error ? error.message : 'Falha ao excluir o pedido.'); }
+    finally { setAssetBusy(false); }
+  };
+
   const saveStagesList = async (kind: 'commercial' | 'operational', nextList: { id: string; label: string }[], msg: string) => {
     try {
       const extra = kind === 'commercial' && funilExtra;
@@ -614,93 +651,12 @@ export function KanbanModule({
   return (
     <div className="miolo" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       {view === 'kanban' && <>
-      {/* KPIs 100% reais sincronizados com a fonte unificada e Financeiro 3.0 */}
-      <div className="bento-grid-4">
-        <article className="bento-card bento-dark-accent">
-          <div className="bento-head">
-            <div>
-              <div className="bento-title">Negociações ativas</div>
-              <div className="bento-sub">
-                {closedCount} fechada(s) · {data.contacts.length} total
-              </div>
-            </div>
-            <button className="bento-arrow" type="button" onClick={openInbox} aria-label="Abrir conversas">
-              <ArrowUpRight size={15} />
-            </button>
-          </div>
-          <div className="bento-big">{negotiationCount}</div>
-          <div className="bento-meta-row">
-            <div>
-              <span className="bento-meta-k">Taxa fechamento</span>
-              <span className="bento-meta-v mono">{conversionPct !== null ? `${conversionPct}%` : '—'}</span>
-            </div>
-            <div>
-              <span className="bento-meta-k">Aguardando resp.</span>
-              <span className="bento-meta-v mono">{um?.conversations.awaitingReplyCount ?? 0}</span>
-            </div>
-          </div>
-        </article>
-
-        <article className="bento-card">
-          <div className="bento-head">
-            <div>
-              <div className="bento-title">Pipeline em negociação</div>
-              <div className="bento-sub">Etapas abertas (exclui fechados)</div>
-            </div>
-            <button className="bento-arrow" type="button" onClick={() => setFunnelMode('operacional')} aria-label="Ver pedidos">
-              <ArrowUpRight size={15} />
-            </button>
-          </div>
-          <div className="bento-big mono">{fmtMoney(negotiationValue)}</div>
-          <SegmentBlocks
-            filled={Math.min(5, populatedCommercialStages)}
-            total={5}
-            color="var(--azul-eletrico)"
-          />
-        </article>
-
-        <article className="bento-card">
-          <div className="bento-head">
-            <div>
-              <div className="bento-title">Pedidos na esteira</div>
-              <div className="bento-sub">Execução operacional</div>
-            </div>
-            <button className="bento-arrow" type="button" onClick={() => setFunnelMode('operacional')} aria-label="Ver pedidos">
-              <ArrowUpRight size={15} />
-            </button>
-          </div>
-          <div className="bento-main-row">
-            <div className="bento-big">{validOrders.length}</div>
-            <RingGauge
-              percent={completionPct ?? 0}
-              label={completionPct !== null ? `${completionPct}%` : '—'}
-              color="var(--azul-eletrico)"
-            />
-          </div>
-          <div className="bento-meta-row">
-            <div><span className="bento-meta-k">Ativos</span><span className="bento-meta-v">{activeOrdersCount}</span></div>
-            <div><span className="bento-meta-k">Concluídos</span><span className="bento-meta-v">{completedOrdersCount}</span></div>
-          </div>
-        </article>
-
-        <article className="bento-card bento-dark-accent">
-          <div className="bento-head">
-            <div>
-              <div className="bento-title">Resultado gerencial (30d)</div>
-              <div className="bento-sub">Saldo em caixa: {fmtMoney(finBalance)}</div>
-            </div>
-            <button className="bento-arrow" type="button" onClick={openFinance} aria-label="Abrir financeiro">
-              <ArrowUpRight size={15} />
-            </button>
-          </div>
-          <div className="bento-big mono">{fmtMoney(finResult)}</div>
-          <EnergyBar
-            percent={finMarginPct !== null ? Math.max(0, Math.min(100, Math.round(finMarginPct))) : 0}
-            color="var(--lima)"
-          />
-        </article>
+      <div className="bento-grid-4" aria-label="Resumo da produção">
+        {productionCards.map((card) => <button key={card.title} type="button" className="bento-card" onClick={() => openProductionCard(card.filter)} aria-label={`${card.title}: ${card.count}. Abrir pedidos`}>
+          <div className="bento-title">{card.title}</div>
+          <div className="bento-big">{card.count}</div>
+        </button>)}
       </div>
-
       {/* Barra de controle do Kanban */}
       <div className="kb-toolbar">
         <span className="kb-board-label">Pedidos ({validOrders.length})</span>
@@ -1393,6 +1349,7 @@ export function KanbanModule({
             <OrderTechnicalPanel key={`technical-${assetOrder.id}`} order={assetOrder} responsibleLabel={listOperators.find((person) => person.id === assetOrder.responsible_id)?.nome} />
             <section className="kb-item-production">
               <h4>Produção</h4>
+              {assetOrder.op_stage === 'recebido' && <button type="button" className="btn" disabled={assetBusy} onClick={() => void deleteIncorrectOrder(assetOrder)}>Excluir pedido incorreto</button>}
               {assetOrder.production?.mode !== 'item' && (
                 <button type="button" className="btn" disabled={assetBusy} onClick={setItemProductionMode}>Controlar etapas por item</button>
               )}

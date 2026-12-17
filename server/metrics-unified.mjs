@@ -217,9 +217,9 @@ export function computeUnifiedMetrics({
   const canceledMeetings = meetings.filter((m) => m.status === 'canceled');
 
   // 8. Catálogo & Estoque
-  const products = db.prepare('SELECT id, name, stock, min_stock, active, supplier_id FROM products').all();
+  const products = db.prepare('SELECT id, name, stock, min_stock, active, supplier_id, track_stock FROM products').all();
   const activeProducts = products.filter((p) => Number(p.active) === 1);
-  const lowStockProducts = activeProducts.filter((p) => Number(p.stock) >= 0 && Number(p.stock) <= Number(p.min_stock ?? 5));
+  const lowStockProducts = activeProducts.filter((p) => Number(p.track_stock) === 1 && Number(p.stock) >= 0 && Number(p.stock) <= Number(p.min_stock ?? 5));
 
   // 9. Rastreamento
   let trackingHealth = { contactsWithOrigin: 0, totalContacts: contacts.length, sdkActive: false, coveragePct: 0 };
