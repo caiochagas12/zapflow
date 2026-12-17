@@ -5257,6 +5257,11 @@ html.sem-transicao *::after {
 .kb-order-eyebrow { color: var(--tinta-3); font-size: 10px; font-weight: 750; letter-spacing: .12em; }
 .kb-order-sheet-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, .75fr); align-content: start; gap: 16px; overflow: auto; padding: 22px 28px 30px; }
 .kb-order-sheet-body > .kb-item-production-overview { grid-column: 1 / -1; }
+.kb-order-sheet-body [hidden] { display:none !important; }
+.kb-order-tabs { display:flex; gap:6px; overflow-x:auto; padding:10px 26px; border-bottom:1px solid var(--linha); }
+.kb-order-tabs button { flex:none; padding:8px 12px; border:0; border-radius:9px; background:transparent; color:var(--tinta-2); font:inherit; font-size:12px; cursor:pointer; }
+.kb-order-tabs button[aria-selected="true"] { background:var(--info-suave); color:var(--info); font-weight:700; }
+.kb-order-tabs button:focus-visible { outline:2px solid var(--info); outline-offset:2px; }
 .kb-order-sheet-body > .kb-item-production-overview article { padding: 12px 0; }
 .kb-order-line-main { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .kb-order-line-main > div { display: grid; gap: 3px; }

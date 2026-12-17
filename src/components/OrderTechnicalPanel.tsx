@@ -3,7 +3,7 @@ import type { OrderItem } from '../types';
 
 type HistoryEntry = { id: string; field: string; before: string; after: string; created_at: string; item_name?: string };
 
-export default function OrderTechnicalPanel({ order, responsibleLabel }: { order: OrderItem; responsibleLabel?: string }) {
+export default function OrderTechnicalPanel({ order, responsibleLabel, hidden }: { order: OrderItem; responsibleLabel?: string; hidden?: boolean }) {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [specs, setSpecs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -37,7 +37,7 @@ export default function OrderTechnicalPanel({ order, responsibleLabel }: { order
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Falha ao salvar.'); }
     finally { setBusy(false); }
   };
-  return <section className="order-technical-panel" aria-label="Ficha técnica do pedido">
+  return <section hidden={hidden} className="order-technical-panel" aria-label="Ficha técnica do pedido">
     <h4>Ficha técnica</h4>
     <dl className="kb-technical-grid">
       <dt>Prazo</dt><dd>{order.deadline_at?.slice(0, 10) || 'Sem prazo definido'}</dd>

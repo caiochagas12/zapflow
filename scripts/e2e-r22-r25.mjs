@@ -58,6 +58,7 @@ try {
   await multiCard.click();
   const productionDrawer = page.getByRole('dialog', { name: 'Arquivos e arte do pedido' });
   await expect(productionDrawer).toContainText('Detalhes do pedido');
+  await expect(productionDrawer.getByRole('tab', { name: 'Itens' })).toHaveAttribute('aria-selected', 'true');
   const itemDetails = page.getByRole('region', { name: 'Detalhes dos itens do pedido' });
   await expect(itemDetails).toBeVisible();
   await expect(itemDetails).toContainText('Agenda');
@@ -67,6 +68,10 @@ try {
   await expect(itemDetails).toContainText('Pendentes: 2');
   await expect(itemDetails).toContainText('Caneca');
   await expect(itemDetails).toContainText('2 unidades');
+  await productionDrawer.getByRole('tab', { name: 'Produção' }).click();
+  await expect(productionDrawer.getByRole('region', { name: 'Detalhes dos itens do pedido' })).toBeHidden();
+  await expect(productionDrawer.getByText('Controlar etapas por item')).toBeVisible();
+  await productionDrawer.getByRole('tab', { name: 'Itens' }).click();
   for (const viewport of [{ name: 'desktop', width: 1600, height: 1000 }, { name: 'mobile', width: 390, height: 844 }]) {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     const box = await productionDrawer.boundingBox();

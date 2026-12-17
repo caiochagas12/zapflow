@@ -2,6 +2,7 @@
 import OrderTechnicalPanel from './OrderTechnicalPanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { createPortal } from 'react-dom';
 import { MaisItens } from './ui/AosPoucos';
 import { NewOrderForm } from './NewOrderForm';
 import {
@@ -130,6 +131,7 @@ export function KanbanModule({
   const [ordContactId, setOrdContactId] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [assetOrder, setAssetOrder] = useState<OrderItem | null>(null);
+  const [activeOrderTab, setActiveOrderTab] = useState<'Itens' | 'Produção' | 'Ficha técnica' | 'Financeiro' | 'Arquivos e arte'>('Itens');
   const [assetState, setAssetState] = useState<{ attachments: any[]; personalizations: any[]; artwork: any[] }>({ attachments: [], personalizations: [], artwork: [] });
   const [assetLineId, setAssetLineId] = useState('');
   const [assetPersonalizationId, setAssetPersonalizationId] = useState('');
@@ -1358,9 +1360,12 @@ export function KanbanModule({
         <div className="kb-order-sheet-veil" role="presentation" onClick={() => setAssetOrder(null)}>
           <section className="kb-order-sheet" role="dialog" aria-modal="true" aria-label="Arquivos e arte do pedido" onClick={(e) => e.stopPropagation()}>
             <header className="kb-order-sheet-head"><div><span className="kb-order-eyebrow">PEDIDO · {assetOrder.id}</span><h2>{assetOrder.customer_name}</h2><p>Detalhes do pedido</p></div><button type="button" className="kb-order-close" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></header>
+            <nav className="kb-order-tabs" role="tablist" aria-label="Seções do pedido">
+              {(['Itens', 'Produção', 'Ficha técnica', 'Financeiro', 'Arquivos e arte'] as const).map((tab) => <button key={tab} type="button" role="tab" aria-selected={activeOrderTab === tab} onClick={() => setActiveOrderTab(tab)}>{tab}</button>)}
+            </nav>
             <div className="kb-order-sheet-body">
             {assetBusy && <p className="muted">Atualizando…</p>}
-            <section className="kb-item-production-overview" aria-label="Detalhes dos itens do pedido">
+            <section hidden={activeOrderTab !== 'Itens'} className="kb-item-production-overview" aria-label="Detalhes dos itens do pedido">
               <h3>Itens do pedido</h3>
               {(assetOrder.production?.lines || assetOrder.items || []).map((line: any) => {
                 const ordered = Number(line.ordered_qty ?? line.quantity ?? 0);
@@ -1377,8 +1382,8 @@ export function KanbanModule({
                 </article>;
               })}
             </section>
-            <OrderTechnicalPanel key={`technical-${assetOrder.id}`} order={assetOrder} responsibleLabel={listOperators.find((person) => person.id === assetOrder.responsible_id)?.nome} />
-            <section className="kb-item-production">
+            <OrderTechnicalPanel hidden={activeOrderTab !== 'Ficha técnica'} key={`technical-${assetOrder.id}`} order={assetOrder} responsibleLabel={listOperators.find((person) => person.id === assetOrder.responsible_id)?.nome} />
+            <section hidden={activeOrderTab !== 'Produção'} className="kb-item-production">
               <h4>Produção</h4>
               {assetOrder.op_stage === 'recebido' && <button type="button" className="btn" disabled={assetBusy} onClick={() => void deleteIncorrectOrder(assetOrder)}>Excluir pedido incorreto</button>}
               {assetOrder.production?.mode !== 'item' && (
@@ -1419,8 +1424,8 @@ export function KanbanModule({
                 <div key={blocker.id}><span>{blocker.reason}</span> <button type="button" className="btn" disabled={assetBusy} onClick={() => void productionMutation(`/api/production/blockers/${blocker.id}`, 'PATCH', {})}>Resolver bloqueio</button></div>
               ))}
             </section>
-            <OrderFinancialPanel key={assetOrder.id} orderId={assetOrder.id} />
-            <section className="kb-order-assets" aria-label="Arquivos e arte">
+            <div hidden={activeOrderTab !== 'Financeiro'}><OrderFinancialPanel key={assetOrder.id} orderId={assetOrder.id} /></div>
+            <section hidden={activeOrderTab !== 'Arquivos e arte'} className="kb-order-assets" aria-label="Arquivos e arte">
               <h3>Arquivos e arte</h3>
               <div className="kb-order-assets-controls">
             <label>Item <select aria-label="Item dos arquivos" value={assetLineId} onChange={(event) => { setAssetLineId(event.target.value); setAssetPersonalizationId(''); setAssetUnit(1); }}>
