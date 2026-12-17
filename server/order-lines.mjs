@@ -13,11 +13,6 @@ export function initOrderLinesSchema() {
     try { db.exec(sql); } catch {}
   }
   db.exec(`
-    CREATE TABLE IF NOT EXISTS order_line_private_details (
-      order_line_id TEXT PRIMARY KEY REFERENCES order_lines(id) ON DELETE CASCADE,
-      supplier TEXT,
-      created_at TEXT NOT NULL
-    );
     CREATE TABLE IF NOT EXISTS order_lines (
       id TEXT PRIMARY KEY,
       order_id TEXT NOT NULL,
@@ -123,12 +118,10 @@ export function insertOrderLines(orderId, lines, now) {
   return lines.map((line) => {
     const id = uid('oline');
     const specification = String(line.specification || '').trim();
-    const details = line.technical_details && typeof line.technical_details === 'object' ? Object.fromEntries(Object.entries(line.technical_details).map(([key, value]) => [key, String(value || '').trim()]).filter(([, value]) => value)) : {};
-    const composition = specification || Object.keys(details).length || line.personalization_required || line.artwork_approval_required ? JSON.stringify({ specification, ...details, personalizationRequired: Boolean(line.personalization_required), artworkApprovalRequired: Boolean(line.artwork_approval_required) }) : '[]';
+    const composition = specification || line.personalization_required || line.artwork_approval_required ? JSON.stringify({ specification, personalizationRequired: Boolean(line.personalization_required), artworkApprovalRequired: Boolean(line.artwork_approval_required) }) : '[]';
     insert.run(id, orderId, line.product_id || null, line.variant_id || null, line.item_name || 'Pedido', line.quantity,
       line.unit || 'un', line.unit_price_cents, line.line_total_cents, line.unit_cost_cents ?? null,
       line.cost_status || (line.unit_cost_cents !== undefined ? 'confirmed' : 'unknown'), composition, now, now);
-    if (String(line.supplier || '').trim()) db.prepare('INSERT INTO order_line_private_details (order_line_id,supplier,created_at) VALUES (?,?,?)').run(id, String(line.supplier).trim(), now);
     return db.prepare('SELECT * FROM order_lines WHERE id = ?').get(id);
   });
 }

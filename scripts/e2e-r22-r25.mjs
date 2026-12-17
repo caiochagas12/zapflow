@@ -33,7 +33,6 @@ try {
   const physical = `Produto físico R25 ${Date.now()}`;
   const customer = `Cliente R25 ${Date.now()}`;
   const product = await api('/api/products', { method: 'POST', body: { name: physical, price: 80, category: 'Camisetas', item_type: 'physical', track_stock: false } });
-  const physicalProduct = product.product || product;
   const makeOrder = (name, extra = {}) => api('/api/orders', { method: 'POST', body: { customer_name: name, items: [{ item_name: name, quantity: 1, unit_price: 10 }], ...extra } });
   const overdue = await makeOrder('Pedido atrasado R25', { deadline_at: '2020-01-01' });
   const production = await makeOrder('Pedido produção R25');
@@ -50,14 +49,6 @@ try {
   await page.getByLabel('Nome do cliente').fill(customer);
   await page.getByLabel('Produto do item 1').selectOption({ label: physical });
   await page.getByLabel('Preço do item 1').fill('67.50');
-  await page.getByLabel('Especificação').fill('Camisa personalizada para evento');
-  await page.getByLabel('Cor').fill('Azul-marinho');
-  await page.getByLabel('Tamanho').fill('M');
-  await page.getByLabel('Material').fill('Algodão');
-  await page.getByLabel('Estampa').fill('Logo frontal');
-  await page.getByLabel('Personalização').check();
-  await page.getByLabel('Aprovação de arte').check();
-  await page.getByLabel('Prazo combinado').fill(today);
   await page.getByLabel('Recebido agora').fill('33.75');
   const posted = page.waitForResponse((r) => r.url().endsWith('/api/orders') && r.request().method() === 'POST');
   await page.getByRole('button', { name: 'Lançar pedido' }).click();
@@ -83,7 +74,7 @@ try {
     await expect(list.getByRole('row', { name: new RegExp(card.customer) })).toBeVisible();
   }
   assert.deepEqual(errors, []);
-  console.log('R22–R25 physical product order, negotiated price, shirt customization, financial record, and production-card filters: PASS');
+  console.log('R22–R25 order, negotiated price, financial record, and production-card filters: PASS');
 } finally {
   await browser.close();
   t.stop();

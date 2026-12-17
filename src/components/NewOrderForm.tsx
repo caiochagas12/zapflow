@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BuscaCliente } from './ui/BuscaCliente';
 import type { BootstrapData } from '../types';
 
-type Line = { id: string; productId: string; name: string; quantity: string; price: string; specification: string; personalization: boolean; artwork: boolean; color: string; size: string; material: string; print: string; supplier: string; acquisitionCost: string };
-const blankLine = (): Line => ({ id: crypto.randomUUID(), productId: '', name: '', quantity: '1', price: '', specification: '', personalization: false, artwork: false, color: '', size: '', material: '', print: '', supplier: '', acquisitionCost: '' });
+type Line = { id: string; productId: string; name: string; quantity: string; price: string; specification: string; personalization: boolean; artwork: boolean };
+const blankLine = (): Line => ({ id: crypto.randomUUID(), productId: '', name: '', quantity: '1', price: '', specification: '', personalization: false, artwork: false });
 const cents = (value: string) => Math.round(Number(value || 0) * 100);
 const money = (value: number) => (value / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -41,7 +41,6 @@ export function NewOrderForm({ data, initialContactId = '', initialCustomerName 
 
   const subtotal = useMemo(() => lines.reduce((sum, line) => sum + Math.round(cents(line.price) * Number(line.quantity || 0)), 0), [lines]);
   const total = subtotal - cents(discount) + cents(freight);
-  const margin = (line: Line) => line.acquisitionCost !== '' && Number(line.price) > 0 ? (Number(line.price) - Number(line.acquisitionCost)) / Number(line.price) * 100 : null;
   const required = terms === 'upfront_100' ? total : terms === 'delivery_100' ? 0 : terms === 'custom' ? cents(customDeposit) : Math.ceil(total / 2);
   const balance = total - cents(received);
   const selected = data.contacts.find((contact) => contact.id === contactId);
@@ -62,7 +61,7 @@ export function NewOrderForm({ data, initialContactId = '', initialCustomerName 
       const response = await fetch('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
         client_request_id: requestId, contact_id: contactId || null, customer_name: customerName.trim() || selected?.name || 'Cliente balcão',
         new_customer: createCustomer ? { name: customerName.trim(), phone, address: customerAddress, origin } : undefined,
-        customer_origin: origin, items: lines.map((line) => ({ product_id: line.productId || null, item_name: line.name.trim(), quantity: Number(line.quantity), unit_price_cents: cents(line.price), specification: [line.specification.trim(), line.color && "Cor: " + line.color, line.size && "Tamanho: " + line.size, line.material && "Material: " + line.material, line.print && "Estampa: " + line.print].filter(Boolean).join(" · "), supplier: line.supplier, acquisition_cost_cents: line.acquisitionCost === '' ? null : cents(line.acquisitionCost), personalization_required: line.personalization, artwork_approval_required: line.artwork })),
+        customer_origin: origin, items: lines.map((line) => ({ product_id: line.productId || null, item_name: line.name.trim(), quantity: Number(line.quantity), unit_price_cents: cents(line.price), specification: line.specification, personalization_required: line.personalization, artwork_approval_required: line.artwork })),
         discount_cents: cents(discount), freight_cents: cents(freight), payment_terms: terms, custom_deposit_cents: terms === 'custom' ? cents(customDeposit) : 0,
         initial_received_cents: cents(received), payment_method: cents(received) > 0 ? method : undefined,
         deadline_at: deadline || null, event_date: eventDate || null, production_priority: priority, responsible_id: responsibleId || undefined, notes,
@@ -90,9 +89,8 @@ export function NewOrderForm({ data, initialContactId = '', initialCustomerName 
       <label>Produto ou serviço<select className="select" aria-label={`Produto do item ${index + 1}`} value={line.productId} onChange={(event) => { const product = data.products.find((item) => item.id === event.target.value); changeLine(line.id, { productId: event.target.value, name: product?.name || '', price: product ? String(product.price) : '' }); }}><option value="">Serviço personalizado</option>{data.products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
       {!line.productId && <label>Descrição<input className="input" value={line.name} onChange={(event) => changeLine(line.id, { name: event.target.value })} required /></label>}
       <label>Quantidade<input className="input" aria-label={`Quantidade do item ${index + 1}`} type="number" min="0.001" step="any" value={line.quantity} onChange={(event) => changeLine(line.id, { quantity: event.target.value })} required /></label>
-      <label>Preço sugerido<input className="input" aria-label={`Preço do item ${index + 1}`} type="number" min="0" step="0.01" value={line.price} onChange={(event) => changeLine(line.id, { price: event.target.value })} required /></label>
+      <label>Preço negociado<input className="input" aria-label={`Preço do item ${index + 1}`} type="number" min="0" step="0.01" value={line.price} onChange={(event) => changeLine(line.id, { price: event.target.value })} required /></label>
       <label>Especificação<input className="input" aria-label={`Especificação do item ${index + 1}`} value={line.specification} onChange={(event) => changeLine(line.id, { specification: event.target.value })} /></label>
-      <><label>Cor<input className="input" value={line.color} onChange={(event) => changeLine(line.id, { color: event.target.value })} /></label><label>Tamanho<input className="input" value={line.size} onChange={(event) => changeLine(line.id, { size: event.target.value })} /></label><label>Material<input className="input" value={line.material} onChange={(event) => changeLine(line.id, { material: event.target.value })} /></label><label>Estampa<input className="input" value={line.print} onChange={(event) => changeLine(line.id, { print: event.target.value })} /></label><label>Fornecedor<input className="input" value={line.supplier} onChange={(event) => changeLine(line.id, { supplier: event.target.value })} /></label><label>Custo de aquisição unitário<input className="input" type="number" min="0" step="0.01" value={line.acquisitionCost} onChange={(event) => changeLine(line.id, { acquisitionCost: event.target.value })} /></label>{margin(line) !== null && <small>Margem {margin(line)!.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</small>}</>
       <label><input type="checkbox" checked={line.personalization} onChange={(event) => changeLine(line.id, { personalization: event.target.checked })} /> Personalização</label>
       <label><input type="checkbox" checked={line.artwork} onChange={(event) => changeLine(line.id, { artwork: event.target.checked })} /> Aprovação de arte</label>
       <strong>{money(Math.round(cents(line.price) * Number(line.quantity || 0)))}</strong>

@@ -11,7 +11,7 @@ type Finance = {
   canAuthorizeException: boolean;
   productionException: { id: string } | null;
   directCosts: { id: string; title: string; amount_cents: number; actor: string; created_at: string }[];
-  lines: { id: string; item_name: string; ordered_qty: number; product_id: string | null; unit_cost_cents: number | null; cost_status: string; supplier?: string | null }[];
+  lines: { id: string; item_name: string; ordered_qty: number; product_id: string | null; unit_cost_cents: number | null; cost_status: string }[];
   exceptionHistory: { id: string; reason: string; actor: string; created_at: string }[];
 };
 
@@ -86,7 +86,7 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
       <button type="submit" className="btn" disabled={saving}>Lançar custo direto</button>
     </form>}
     {finance.directCosts.map((cost) => <p key={cost.id}>{cost.title} · {money(cost.amount_cents)} · {cost.actor} · {new Date(cost.created_at).toLocaleString('pt-BR')}</p>)}
-    {finance.lines.map((line) => <div key={line.id}><p>{line.item_name} · {line.ordered_qty} un · custo unitário: {line.unit_cost_cents === null ? 'A apurar' : money(line.unit_cost_cents)}{line.supplier ? ` · Fornecedor: ${line.supplier}` : ''}</p>{!line.product_id && finance.canRecordCost && <form onSubmit={(event) => { event.preventDefault(); void saveLineCost(line.id, event.currentTarget); }}><label>Custo unitário (R$) <input name="unitCost" type="number" step="0.01" min="0" required /></label><button type="submit" className="btn" disabled={saving}>Registrar custo</button></form>}</div>)}
+    {finance.lines.filter((line) => !line.product_id).map((line) => <div key={line.id}><p>{line.item_name} · {line.ordered_qty} un · custo unitário: {line.unit_cost_cents === null ? 'A apurar' : money(line.unit_cost_cents)}</p>{finance.canRecordCost && <form onSubmit={(event) => { event.preventDefault(); void saveLineCost(line.id, event.currentTarget); }}><label>Custo unitário (R$) <input name="unitCost" type="number" step="0.01" min="0" required /></label><button type="submit" className="btn" disabled={saving}>Registrar custo</button></form>}</div>)}
     {finance.canAuthorizeException && finance.depositOutstandingCents > 0 && !finance.productionException && <form onSubmit={(event) => {
       event.preventDefault();
       const form = event.currentTarget;

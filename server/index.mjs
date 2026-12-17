@@ -1818,15 +1818,10 @@ app.post('/api/orders', (req, res) => {
   try {
     if (resolvedContactId && !db.prepare('SELECT id FROM contacts WHERE id = ?').get(resolvedContactId)) throw Object.assign(new Error('Cliente não encontrado nesta unidade.'), { statusCode: 400 });
     const raw = Array.isArray(req.body?.items) && req.body.items.length ? req.body.items : [req.body || {}];
-    const hasPrivateFinancialInput = raw.some((item) => [item.acquisition_cost_cents, item.unit_cost_cents].some((value) => value !== undefined && value !== null && value !== ''));
-    if (hasPrivateFinancialInput && req.authType === 'session' && !ehDono(req.authUser) && !pode(req.permissoes, 'financeiro', 'criar')) throw Object.assign(new Error('Seu cargo não permite informar custos de aquisição.'), { statusCode: 403 });
     const enriched = raw.map((item) => {
-      const rawAcquisitionCost = item.acquisition_cost_cents ?? item.unit_cost_cents;
-      const acquisitionCost = rawAcquisitionCost == null || rawAcquisitionCost === '' ? null : Number(rawAcquisitionCost);
-      if (acquisitionCost !== null && (!Number.isSafeInteger(acquisitionCost) || acquisitionCost < 0)) throw Object.assign(new Error('Custo de aquisição inválido. Informe centavos inteiros.'), { statusCode: 400 });
       const product = item.product_id ? db.prepare('SELECT * FROM products WHERE id = ?').get(item.product_id) : null;
       if (item.product_id && !product) throw Object.assign(new Error('Produto não encontrado nesta unidade.'), { statusCode: 400 });
-      return { ...item, unit_cost_cents: acquisitionCost, cost_status: acquisitionCost === null ? 'unknown' : 'confirmed', item_name: item.item_name || product?.name || 'Pedido', unit: item.unit || product?.unit || 'un', product_price: product?.price };
+      return { ...item, item_name: item.item_name || product?.name || 'Pedido', unit: item.unit || product?.unit || 'un', product_price: product?.price };
     });
     normalized = normalizeOrderItems({ ...req.body, items: enriched });
   } catch (err) {
@@ -1877,7 +1872,7 @@ app.post('/api/orders', (req, res) => {
     const results = [];
     for (const line of listOrderLines(id)) {
       const lineResult = applyOrderStockLifecycle({ ...insertedOrder, product_id: line.product_id, variant_id: line.variant_id, item_name: line.item_name, quantity: line.ordered_qty, total_amount: line.line_total_cents / 100, stock_state: line.stock_state }, 'created', { actor: 'owner', skipTransaction: true, lineId: line.id });
-      db.prepare('UPDATE order_lines SET stock_state=?, unit_cost_cents=COALESCE(unit_cost_cents, ?), cost_status=CASE WHEN unit_cost_cents IS NOT NULL OR ? IS NOT NULL THEN \'confirmed\' ELSE cost_status END, updated_at=? WHERE id=?').run(
+      db.prepare('UPDATE order_lines SET stock_state=?, unit_cost_cents=COALESCE(?, unit_cost_cents), cost_status=CASE WHEN ? IS NULL THEN cost_status ELSE \'confirmed\' END, updated_at=? WHERE id=?').run(
         lineResult.stockState || 'none',
         lineResult.unitCost === undefined || lineResult.unitCost === null ? null : Math.round(Number(lineResult.unitCost) * 100),
         lineResult.unitCost === undefined || lineResult.unitCost === null ? null : lineResult.unitCost,

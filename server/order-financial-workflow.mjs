@@ -80,7 +80,7 @@ export function orderFinancialSummary(orderId) {
     orderId, terms: { kind: terms.kind || 'upfront_50', depositRequiredCents: Number(order.deposit_required_cents || terms.depositRequiredCents || 0) },
     receivedCents, outstandingCents: Math.max(0, revenueCents - receivedCents), depositOutstandingCents: Math.max(0, Number(order.deposit_required_cents || 0) - receivedCents),
     paymentHistory: entry ? db.prepare('SELECT * FROM fin_entry_payments WHERE entry_id = ? ORDER BY created_at').all(entry.id) : [], productionException, exceptionHistory,
-    directCosts, lines: db.prepare('SELECT l.id, l.item_name, l.ordered_qty, l.product_id, l.unit_cost_cents, l.cost_status, p.supplier FROM order_lines l LEFT JOIN order_line_private_details p ON p.order_line_id=l.id WHERE l.order_id=? ORDER BY l.created_at').all(orderId), revenueCents, directCostCents: costsKnown ? totalCostCents : null,
+    directCosts, lines: db.prepare('SELECT id, item_name, ordered_qty, product_id, unit_cost_cents, cost_status FROM order_lines WHERE order_id=? ORDER BY created_at').all(orderId), revenueCents, directCostCents: costsKnown ? totalCostCents : null,
     grossProfitCents: costsKnown ? revenueCents - totalCostCents : null,
     grossMarginPct: costsKnown && revenueCents > 0 ? Number((((revenueCents - totalCostCents) / revenueCents) * 100).toFixed(2)) : null,
     costsComplete: costsKnown,
@@ -149,7 +149,7 @@ export function canSeeOrderFinance(req) {
 
 export function maskProductionCosts(req, summary) {
   if (canSeeOrderFinance(req)) return summary;
-  return { ...summary, lines: summary.lines.map(({ supplier, ...line }) => ({ ...line, unit_cost_cents: null, cost_status: 'unknown' })) };
+  return { ...summary, lines: summary.lines.map((line) => ({ ...line, unit_cost_cents: null, cost_status: 'unknown' })) };
 }
 
 export function orderWithFinancialAccess(req, order, production) {
