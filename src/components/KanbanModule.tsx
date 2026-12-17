@@ -1205,6 +1205,7 @@ export function KanbanModule({
                   ) : (
                     list.slice(0, limiteRaia[`op:${st.id}`] || PASSO_RAIA).map((o, cardIdx) => {
                       const lines = boardLines(o)?.filter(line => line.production_stage === st.id);
+                      const allItemLines = o.production?.lines?.length ? o.production.lines : o.items;
                       const fin = byOrderFin[o.id];
                       const finTag = finBadgeLabel(fin?.status);
                       const isDragging = draggingId === o.id;
@@ -1254,7 +1255,7 @@ export function KanbanModule({
                               </span>
                               <div className="lead-ident">
                                 <strong title={o.customer_name}>{o.customer_name}</strong>
-                                {lines ? lines.map(line => (
+                                {allItemLines?.length === 1 ? <span>{allItemLines[0].ordered_qty ?? allItemLines[0].quantity}× {allItemLines[0].item_name}</span> : lines ? lines.map(line => (
                                   <span key={line.id}>{line.ordered_qty}× {line.item_name}</span>
                                 )) : <span>{o.quantity}× {o.item_name}</span>}
                               </div>
