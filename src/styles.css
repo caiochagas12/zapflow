@@ -1,4 +1,11 @@
 /* ZapFlow OS — Design System inspirado em Tasklify, Clarity, Daily Operation, Maham & Active Days */
+.zf-button { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:36px; padding:0 14px; border:1px solid transparent; border-radius:7px; background:#18181b; color:#fafafa; font:inherit; font-size:13px; font-weight:550; line-height:1; white-space:nowrap; cursor:pointer; transition:background-color 140ms ease, box-shadow 140ms ease, transform 140ms ease; }
+.zf-button:hover:not(:disabled) { background:#27272a; }
+.zf-button:focus-visible { outline:2px solid var(--info, #2563eb); outline-offset:2px; }
+.zf-button:disabled { opacity:.5; cursor:not-allowed; }
+[data-theme='dark'] .zf-button { background:#fafafa; color:#18181b; }
+[data-theme='dark'] .zf-button:hover:not(:disabled) { background:#e4e4e7; }
+.topbar-new-order { min-height:38px; padding:0 15px; font-size:13px; }
 
 :root {
   /* Superfícies nítidas (Light Mode editorial SaaS) */

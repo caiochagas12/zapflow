@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BuscaCliente } from './ui/BuscaCliente';
+import { Button } from './ui/button';
 import type { BootstrapData } from '../types';
 
 type Line = { id: string; productId: string; name: string; quantity: string; price: string; specification: string; personalization: boolean; artwork: boolean };
@@ -106,7 +107,7 @@ export function NewOrderForm({ data, initialContactId = '', initialCustomerName 
     <h3>Entrega</h3>
     <div className="r08-fields"><label>Forma<select className="select" value={delivery} onChange={(event) => setDelivery(event.target.value)}><option value="retirada">Retirada presencial</option><option value="entrega">Entrega</option></select></label>{delivery === 'entrega' && <label>Endereço de entrega<input className="input" value={deliveryAddress} onChange={(event) => setDeliveryAddress(event.target.value)} required /></label>}<label>Entrega prevista<input className="input" type="date" value={deliveryDate} onChange={(event) => setDeliveryDate(event.target.value)} /></label><label>Instruções<input className="input" value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} /></label></div>
     {error && <p role="alert">{error}</p>}
-    <div className="r08-actions"><button className="btn btn-acao" type="submit" disabled={busy}>{busy ? 'Salvando…' : 'Lançar pedido'}</button><button className="btn" type="button" onClick={() => setConfirmDiscard(true)}>Cancelar</button></div>
+    <div className="r08-actions"><Button type="submit" disabled={busy}>{busy ? 'Salvando…' : 'Lançar pedido'}</Button><button className="btn" type="button" onClick={() => setConfirmDiscard(true)}>Cancelar</button></div>
     {confirmDiscard && <div role="alertdialog" aria-label="Descartar pedido"><p>Descartar pedido não salvo?</p><button className="btn" type="button" onClick={onCancel}>Descartar</button><button className="btn btn-acao" type="button" onClick={() => setConfirmDiscard(false)}>Continuar editando</button></div>}
   </form>;
 }

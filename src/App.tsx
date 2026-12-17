@@ -75,6 +75,7 @@ import {
   LockKeyhole,
   Heart,
 } from 'lucide-react';
+import { Button } from './components/ui/button';
 import type { AgentSkillItem, BootstrapData, ChatMessage, Contact, OrderItem } from './types';
 import { VoiceMessagePlayer } from './components/VoiceMessagePlayer';
 import { ZapFlowLogo } from './components/ZapFlowLogo';
@@ -2303,14 +2304,12 @@ export default function App() {
             <button className="topbar-circle-btn" type="button" onClick={() => setTab('agents')} title={`${data.customTools.length} APIs conectadas`} aria-label="APIs">
               <Globe size={16} />
             </button>
-            <button
-              className="btn btn-acao"
-              type="button"
-              style={{ minHeight: 38, padding: '6px 15px', fontSize: 13 }}
+            <Button
+              className="topbar-new-order"
               onClick={() => { setTab('kanban'); setShowNewOrder(true); }}
             >
               <Plus size={15} /> Novo pedido
-            </button>
+            </Button>
             <button className="topbar-circle-btn" type="button" onClick={loadBootstrap} title="Atualizar" aria-label="Atualizar">
               <RefreshCw size={15} />
             </button>

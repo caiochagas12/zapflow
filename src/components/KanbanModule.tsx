@@ -2,6 +2,7 @@
 import OrderTechnicalPanel from './OrderTechnicalPanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Button } from './ui/button';
 import { createPortal } from 'react-dom';
 import { MaisItens } from './ui/AosPoucos';
 import { NewOrderForm } from './NewOrderForm';
@@ -724,9 +725,9 @@ export function KanbanModule({
           <button className="btn" type="button" onClick={() => setEditingStages((v) => !v)}>
             <Pencil size={14} /> Editar
           </button>
-          <button className="btn btn-acao" type="button" onClick={() => setShowNewOrder((v) => !v)}>
+          <Button type="button" onClick={() => setShowNewOrder((v) => !v)}>
             <Plus size={15} /> Registrar pedido
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -1417,7 +1418,7 @@ export function KanbanModule({
                       const inputId = `production-${line.id}-${field}`;
                       return <div className="kb-production-quantity-control" key={field}><label htmlFor={inputId}>{label}</label><span className="kb-production-stepper"><button type="button" aria-label={`Diminuir ${label.toLowerCase()} de ${line.item_name}`} disabled={assetBusy || assetOrder.op_stage === 'cancelado'} onClick={(e) => adjust(e.currentTarget, -1)}>−</button><input id={inputId} name={field} type="number" min={0} max={line.ordered_qty} step="any" defaultValue={line[field === 'completed' ? 'completed_qty' : 'cancelled_qty'] ?? 0} required disabled={assetBusy || assetOrder.op_stage === 'cancelado'} /><button type="button" aria-label={`Aumentar ${label.toLowerCase()} de ${line.item_name}`} disabled={assetBusy || assetOrder.op_stage === 'cancelado'} onClick={(e) => adjust(e.currentTarget, 1)}>+</button></span></div>;
                     })}
-                    <button className="btn" disabled={assetBusy || assetOrder.op_stage === 'cancelado'}>Salvar quantidades</button>
+                    <Button type="submit" disabled={assetBusy || assetOrder.op_stage === 'cancelado'}>Salvar quantidades</Button>
                   </form>
                   {line.checklist?.map((checklist) => (
                     <fieldset key={checklist.id}>
