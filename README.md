@@ -19,6 +19,29 @@ The upstream product remains the foundation. The following changes are additive 
 
 The complete integration history is visible in Git; it is not squashed or rewritten.
 
+## Engineering case study
+
+**Problem.** A local business CRM needed predictable agent routing and safe customer-facing behavior when model responses fail or commercial decisions require human authorization.
+
+**Approach.** I scoped an additive integration against the upstream project, separated changes into reviewable commits, and used AI-assisted implementation with human review. The key decisions were to reject truncated outputs, bound retry budgets, invalidate stale responses, and require persistent human authorization for sensitive commercial commitments.
+
+**Validation.** The integration passed 119 test files, type checking, and production build according to the local verification reports. A separate Docker staging environment was used to verify startup, database initialization, routing configuration, and persistence. Backup, restore, and rollback were rehearsed with synthetic data.
+
+**Release outcome.** The integration was subsequently migrated to the local operational installation using an independent restored volume, with the original volume and image retained for recovery. Local access, login, data preservation, and health checks were confirmed. No live WhatsApp transport was active during cutover; live provider behavior remains unverified.
+
+```mermaid
+flowchart LR
+  A[Upstream baseline] --> B[Incremental integration]
+  B --> C[Local tests]
+  C --> D[Isolated staging]
+  D --> E[Backup and restore rehearsal]
+  E --> F[Local cutover]
+  F --> G[Smoke checks]
+  F -. rollback .-> H[Preserved original installation]
+```
+
+**Trade-offs.** Single-process coordination and ambiguous transport delivery remain explicit limitations. The release favors bounded execution and safe recovery rather than claiming exactly-once delivery or distributed readiness.
+
 ## Architecture
 
 ```mermaid
