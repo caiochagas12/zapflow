@@ -159,7 +159,7 @@ export function KanbanModule({
   const [productionWorkspace, setProductionWorkspace] = useState<any>(null);
 
   // Estado + Ref de drag para confiabilidade total entre Safari/Chrome/WebKit
-  const dragRef = useRef<{ board: 'commercial' | 'operational'; id: string } | null>(null);
+  const dragRef = useRef<{ board: 'commercial' | 'operational'; id: string; fromStage?: string; itemMode?: boolean } | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   // Cada coluna desenha 30 cartões e traz mais ao rolar (10 mil clientes travavam o Funil).
   const PASSO_RAIA = 30;
@@ -535,6 +535,23 @@ export function KanbanModule({
     } finally {
       setBusyId(null);
     }
+  };
+
+  const moveItemStageGroup = async (order: OrderItem, fromStage: string, toStage: string) => {
+    setBusyId(order.id);
+    try {
+      const response = await fetch(`/api/production/orders/${order.id}/stage-group`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fromStage, toStage, expectedVersion: order.production?.aggregate_version }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Não foi possível mover os itens.');
+      await reloadBootstrap();
+      emitZapFlowSync(['kanban', 'operations']);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Falha ao mover os itens.');
+      await reloadBootstrap();
+    } finally { setBusyId(null); }
   };
 
   const deleteCustomer = async (contact: Contact) => {
@@ -1177,10 +1194,14 @@ export function KanbanModule({
                     try { id = JSON.parse(payloadRaw).id; } catch { id = payloadRaw; }
                   }
                   const targetIdx = dropTarget?.stageId === st.id ? dropTarget.index : list.length;
+                  const drag = dragRef.current;
                   dragRef.current = null;
                   setDraggingId(null);
                   setDropTarget(null);
-                  if (id) {
+                  if (id && drag?.itemMode && drag.fromStage && drag.fromStage !== st.id) {
+                    const order = data.orders.find((item) => item.id === id);
+                    if (order) void moveItemStageGroup(order, drag.fromStage, st.id);
+                  } else if (id && !drag?.itemMode) {
                     moveCard('operational', id, st.id, targetIdx);
                   }
                 }}
@@ -1218,7 +1239,7 @@ export function KanbanModule({
                             draggable={!lines && busyId !== o.id}
                             data-entity-id={o.id}
                             onDragStart={(e) => {
-                              dragRef.current = { board: 'operational', id: o.id };
+                              dragRef.current = { board: 'operational', id: o.id, fromStage: st.id, itemMode: o.production?.mode === 'item' };
                               setDraggingId(o.id);
                               e.dataTransfer.setData(KANBAN_MIME, JSON.stringify({ board: 'operational', id: o.id }));
                               e.dataTransfer.setData('text/plain', o.id);
