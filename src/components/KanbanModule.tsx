@@ -522,7 +522,7 @@ export function KanbanModule({
       } else {
         const stages = board === 'commercial' ? commercialStages : operationalStages;
         const label = stages.find((s) => s.id === toStage)?.label || (toStage === 'cancelado' ? 'Cancelados' : toStage);
-        toast(board === 'commercial' ? `Lead movido para ${label}` : `Pedido movido para ${label}`);
+        toast(board === 'commercial' ? `Cliente movido para ${label}` : `Pedido movido para ${label}`);
       }
     } catch (err: any) {
       // Reversão visual completa em erro!
@@ -534,18 +534,18 @@ export function KanbanModule({
   };
 
   const deleteLead = async (contact: Contact) => {
-    const name = String(contact.name || 'este lead');
-    if (!window.confirm(`Excluir definitivamente "${name}"? Esta ação remove o lead e seus registros de conversa e não pode ser desfeita.`)) return;
+    const name = String(contact.name || 'este cliente');
+    if (!window.confirm(`Excluir definitivamente "${name}"? Esta ação remove o cliente e seus registros de conversa e não pode ser desfeita.`)) return;
     setBusyId(contact.id);
     try {
       const res = await fetch(`/api/contacts/${encodeURIComponent(contact.id)}`, { method: 'DELETE' });
       const out = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
-      if (!res.ok || !out.ok) throw new Error(out.error || 'Não foi possível excluir o lead.');
+      if (!res.ok || !out.ok) throw new Error(out.error || 'Não foi possível excluir o cliente.');
       await reloadBootstrap();
       emitZapFlowSync(['kanban', 'customers', 'dashboard', 'inbox', 'finance']);
       toast(`Lead "${name}" excluído definitivamente.`);
     } catch (err: any) {
-      toast(err?.message || 'Não foi possível excluir o lead.');
+      toast(err?.message || 'Não foi possível excluir o cliente.');
     } finally {
       setBusyId(null);
     }
@@ -965,7 +965,7 @@ export function KanbanModule({
 
                 <div className="raia-itens">
                   {list.length === 0 ? (
-                    <div className="raia-vazia">Solte um lead aqui</div>
+                    <div className="raia-vazia">Solte um cliente aqui</div>
                   ) : (
                     list.slice(0, limiteRaia[st.id] || PASSO_RAIA).map((c, cardIdx) => {
                       const displayName = c.name.replace(/\s*\(Exemplo\)\s*$/i, '');
@@ -1098,7 +1098,7 @@ export function KanbanModule({
                                 <button
                                   className="lead-btn"
                                   type="button"
-                                  title="Excluir lead definitivamente"
+                                  title="Excluir cliente definitivamente"
                                   aria-label={`Excluir definitivamente ${displayName}`}
                                   disabled={busyId === c.id}
                                   onClick={() => deleteLead(c)}

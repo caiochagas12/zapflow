@@ -393,7 +393,7 @@ export function CustomerSheet360({
             </select>
             <select
               className="cli360-pill-select"
-              aria-label="Temperatura do lead"
+              aria-label="Status do cliente"
               value={d.temperature || 'morno'}
               disabled={saving}
               onChange={(e) => patchCustomer({ temperature: e.target.value }, 'Temperatura atualizada.')}
