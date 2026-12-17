@@ -1239,7 +1239,13 @@ export function KanbanModule({
                               setDropTarget(null);
                             }}
                             className={`lead-card ${isDragging ? 'is-dragging' : ''} ${busyId === o.id ? 'is-busy' : ''}`}
+                            tabIndex={0}
                             onClick={() => openOrderAssets(o, lines?.[0]?.id)}
+                            onKeyDown={(e) => {
+                              if (e.key !== 'Enter' || e.target !== e.currentTarget || (e.target as HTMLElement).closest('button, a, input, select, textarea')) return;
+                              e.preventDefault();
+                              openOrderAssets(o, lines?.[0]?.id);
+                            }}
                           >
                             <div className="lead-card-head">
                               <span className="lead-tile tone-slate" aria-hidden="true">
@@ -1350,10 +1356,9 @@ export function KanbanModule({
       {assetOrder && (
         <div className="zf-drawer-veil" role="presentation" onClick={() => setAssetOrder(null)}>
           <aside className="zf-drawer" role="dialog" aria-modal="true" aria-label="Arquivos e arte do pedido" onClick={(e) => e.stopPropagation()}>
-            <header className="zf-drawer-head"><div><h3>{assetOrder.customer_name}</h3><p>Arquivos, personalização e aprovação de arte</p></div><button type="button" className="btn-icon" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></header>
+            <header className="zf-drawer-head"><div><h3>{assetOrder.customer_name}</h3><p>Detalhes do pedido</p></div><button type="button" className="btn-icon" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></header>
             <div className="zf-drawer-body">
             {assetBusy && <p className="muted">Atualizando…</p>}
-            <OrderTechnicalPanel key={`technical-${assetOrder.id}`} order={assetOrder} responsibleLabel={listOperators.find((person) => person.id === assetOrder.responsible_id)?.nome} />
             <section className="kb-item-production-overview" aria-label="Detalhes dos itens do pedido">
               <h3>Itens do pedido</h3>
               {(assetOrder.production?.lines || assetOrder.items || []).map((line: any) => {
@@ -1361,13 +1366,15 @@ export function KanbanModule({
                 const completed = Number(line.completed_qty ?? 0);
                 const cancelled = Number(line.cancelled_qty ?? 0);
                 const remaining = Math.max(0, ordered - completed - cancelled);
-                const stage = operationalStages.find((item) => item.id === line.production_stage)?.label || line.production_stage || assetOrder.op_stage;
+                const stageId = assetOrder.production?.mode === 'item' ? line.production_stage : assetOrder.op_stage;
+                const stage = operationalStages.find((item) => item.id === stageId)?.label || stageId;
                 return <article key={line.id}>
                   <div><strong>{line.item_name}</strong><span>{ordered}× · {stage}</span></div>
-                  <p><span>{completed} feitos</span><span>{cancelled} cancelados</span><span>{remaining} pendentes</span></p>
+                  <p><span>Feitos: {completed}</span><span>Cancelados: {cancelled}</span><span>Pendentes: {remaining}</span></p>
                 </article>;
               })}
             </section>
+            <OrderTechnicalPanel key={`technical-${assetOrder.id}`} order={assetOrder} responsibleLabel={listOperators.find((person) => person.id === assetOrder.responsible_id)?.nome} />
             <section className="kb-item-production">
               <h4>Produção</h4>
               {assetOrder.op_stage === 'recebido' && <button type="button" className="btn" disabled={assetBusy} onClick={() => void deleteIncorrectOrder(assetOrder)}>Excluir pedido incorreto</button>}
