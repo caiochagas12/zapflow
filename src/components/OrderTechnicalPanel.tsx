@@ -39,7 +39,7 @@ export default function OrderTechnicalPanel({ order, responsibleLabel }: { order
   };
   return <section className="order-technical-panel" aria-label="Ficha técnica do pedido">
     <h4>Ficha técnica</h4>
-    <dl>
+    <dl className="kb-technical-grid">
       <dt>Prazo</dt><dd>{order.deadline_at?.slice(0, 10) || 'Sem prazo definido'}</dd>
       <dt>Evento</dt><dd>{order.event_date?.slice(0, 10) || 'Sem evento informado'}</dd>
       <dt>Responsável</dt><dd>{responsibleLabel || fetchedResponsible || order.responsible_name || 'Sem responsável'}</dd>

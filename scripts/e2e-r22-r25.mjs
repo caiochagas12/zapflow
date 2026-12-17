@@ -67,9 +67,15 @@ try {
   await expect(itemDetails).toContainText('Pendentes: 2');
   await expect(itemDetails).toContainText('Caneca');
   await expect(itemDetails).toContainText('2 unidades');
-  const bounds = await productionDrawer.boundingBox();
-  expect(bounds?.x).toBeGreaterThanOrEqual(0);
-  expect((bounds?.x || 0) + (bounds?.width || 0)).toBeLessThanOrEqual(1600);
+  for (const viewport of [{ name: 'desktop', width: 1600, height: 1000 }, { name: 'mobile', width: 390, height: 844 }]) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    const box = await productionDrawer.boundingBox();
+    const metrics = await productionDrawer.locator('.kb-order-sheet-body').evaluate((el) => ({ clientWidth: el.clientWidth, scrollWidth: el.scrollWidth }));
+    console.log(`${viewport.name}: dialog=${JSON.stringify(box)} body=${JSON.stringify(metrics)}`);
+    if (process.env.TEMP) await page.screenshot({ path: `${process.env.TEMP}/pedido-${viewport.name}.png`, fullPage: true });
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
+  }
+  await page.setViewportSize({ width: 1600, height: 950 });
   await page.getByRole('button', { name: 'Fechar' }).click();
   await page.getByRole('button', { name: 'Registrar pedido' }).click();
   await page.getByLabel('Nome do cliente').fill(customer);

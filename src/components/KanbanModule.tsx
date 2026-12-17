@@ -1,6 +1,7 @@
 ﻿import OrderFinancialPanel from './OrderFinancialPanel';
 import OrderTechnicalPanel from './OrderTechnicalPanel';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MaisItens } from './ui/AosPoucos';
 import { NewOrderForm } from './NewOrderForm';
 import {
@@ -1353,10 +1354,10 @@ export function KanbanModule({
       ))}
 
       {/* Drawer de Histórico de Movimentações do Kanban */}
-      {assetOrder && (
+      {assetOrder && createPortal((
         <div className="kb-order-sheet-veil" role="presentation" onClick={() => setAssetOrder(null)}>
           <section className="kb-order-sheet" role="dialog" aria-modal="true" aria-label="Arquivos e arte do pedido" onClick={(e) => e.stopPropagation()}>
-            <header className="kb-order-sheet-head"><div><span className="kb-order-eyebrow">PEDIDO · {assetOrder.id}</span><h2>{assetOrder.customer_name}</h2><p>Detalhes do pedido</p></div><button type="button" className="btn-icon" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></header>
+            <header className="kb-order-sheet-head"><div><span className="kb-order-eyebrow">PEDIDO · {assetOrder.id}</span><h2>{assetOrder.customer_name}</h2><p>Detalhes do pedido</p></div><button type="button" className="kb-order-close" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></header>
             <div className="kb-order-sheet-body">
             {assetBusy && <p className="muted">Atualizando…</p>}
             <section className="kb-item-production-overview" aria-label="Detalhes dos itens do pedido">
@@ -1419,6 +1420,9 @@ export function KanbanModule({
               ))}
             </section>
             <OrderFinancialPanel key={assetOrder.id} orderId={assetOrder.id} />
+            <section className="kb-order-assets" aria-label="Arquivos e arte">
+              <h3>Arquivos e arte</h3>
+              <div className="kb-order-assets-controls">
             <label>Item <select aria-label="Item dos arquivos" value={assetLineId} onChange={(event) => { setAssetLineId(event.target.value); setAssetPersonalizationId(''); setAssetUnit(1); }}>
               {assetOrder.items?.map((line) => <option key={line.id} value={line.id}>{line.item_name}</option>)}
             </select></label>
@@ -1448,10 +1452,12 @@ export function KanbanModule({
             </form>}
             {assetState.personalizations.filter((p) => p.order_line_id === assetLineId).map((p) => <p key={p.id}>Unidade {p.unit_index}: {JSON.stringify(p.specs)}</p>)}
             <h4>Histórico de arte</h4>{assetState.artwork.filter((v) => v.order_line_id === assetLineId).map((v) => <div key={v.id} className="card-row"><span>{v.personalization_id ? `Unidade ${assetState.personalizations.find((p) => p.id === v.personalization_id)?.unit_index ?? '?'}` : 'Item inteiro'} / v{v.version_no} · {artworkStatusLabel[v.status] || v.status}</span>{v.status === 'pending' && !assetState.artwork.some((newer) => newer.order_line_id === v.order_line_id && newer.personalization_id === v.personalization_id && newer.version_no > v.version_no) && <div><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'approved' }) }); openOrderAssets(assetOrder); }}>Aprovar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'rejected' }) }); openOrderAssets(assetOrder); }}>Rejeitar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'revision_requested' }) }); openOrderAssets(assetOrder); }}>Pedir revisão</button></div>}</div>)}
+              </div>
+            </section>
             </div>
           </section>
         </div>
-      )}
+      ), document.body)}
 
       {/* Drawer de Histórico de Movimentações do Kanban */}
       {historyOpen && (
