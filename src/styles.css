@@ -5296,11 +5296,11 @@ html.sem-transicao *::after {
 .kb-order-sheet-body .kb-production-quantity-control { display:grid; gap:4px; min-width:0; color:var(--tinta-2); font-size:11px; font-weight:650; }
 .kb-order-sheet-body .kb-production-quantity-form input { min-height:34px; padding:6px 9px; font-size:13px; }
 .kb-order-sheet-body .kb-production-quantity-form > button { grid-column:auto; min-height:34px; padding:7px 12px; white-space:nowrap; }
-.kb-order-sheet-body .kb-production-stepper { display:grid; grid-template-columns:28px minmax(54px,74px) 28px; align-items:center; gap:4px; }
-.kb-order-sheet-body .kb-production-stepper button { display:grid; place-items:center; width:28px; height:30px; min-height:30px; padding:0; border:1px solid var(--linha); border-radius:7px; background:var(--rebaixo); color:var(--tinta-1); font-size:16px; line-height:1; cursor:pointer; }
+.kb-order-sheet-body .kb-production-stepper { display:flex; flex-wrap:nowrap; align-items:center; gap:4px; min-width:0; }
+.kb-order-sheet-body .kb-production-stepper button { display:grid; place-items:center; flex:0 0 28px; width:28px; height:30px; min-height:30px; padding:0; border:1px solid var(--linha); border-radius:7px; background:var(--rebaixo); color:var(--tinta-1); font-size:16px; line-height:1; cursor:pointer; }
 .kb-order-sheet-body .kb-production-stepper button:hover:not(:disabled) { border-color:var(--info); color:var(--info); }
 .kb-order-sheet-body .kb-production-stepper button:disabled { opacity:.45; cursor:not-allowed; }
-.kb-order-sheet-body .kb-production-stepper input { min-width:0; text-align:center; }
+.kb-order-sheet-body .kb-production-stepper input { flex:1; width:60px; max-width:74px; min-width:0; padding-inline:3px; text-align:center; }
 .kb-order-sheet-body .kb-item-production > div:has(> .kb-production-quantity-form) { display:grid; grid-template-columns:minmax(150px,1fr) auto minmax(390px,auto); align-items:center; gap:10px 16px; padding:14px 0; border-top:1px solid var(--linha); min-width:0; }
 .kb-order-sheet-body .kb-item-production > div:has(> .kb-production-quantity-form) > .kb-production-quantity-form { grid-column:3; }
 .kb-order-sheet-body .kb-item-production > button { justify-self:start; width:max-content; }
