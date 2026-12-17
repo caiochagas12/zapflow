@@ -57,7 +57,7 @@ try {
   await expect(multiCard).toBeVisible();
   await multiCard.click();
   const productionDrawer = page.getByRole('dialog', { name: 'Arquivos e arte do pedido' });
-  await expect(productionDrawer).toContainText('Detalhes do pedido');
+  await expect(productionDrawer).toContainText('Prazo:');
   await expect(productionDrawer.getByRole('tab', { name: 'Itens' })).toHaveAttribute('aria-selected', 'true');
   const itemDetails = page.getByRole('region', { name: 'Detalhes dos itens do pedido' });
   await expect(itemDetails).toBeVisible();

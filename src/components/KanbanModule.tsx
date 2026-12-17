@@ -167,6 +167,7 @@ export function KanbanModule({
   const maisNaRaia = (id: string) => setLimiteRaia((m) => ({ ...m, [id]: (m[id] || PASSO_RAIA) + PASSO_RAIA }));
   const [dropTarget, setDropTarget] = useState<{ stageId: string; index: number | null } | null>(null);
   const openOrderAssets = async (order: OrderItem, lineId?: string) => {
+    if (assetOrder?.id !== order.id) setActiveOrderTab('Itens');
     if (assetOrder?.id !== order.id) {
       setAssetLineId(lineId || order.items?.[0]?.id || '');
       setAssetPersonalizationId('');
@@ -1359,7 +1360,7 @@ export function KanbanModule({
       {assetOrder && createPortal((
         <div className="kb-order-sheet-veil" role="presentation" onClick={() => setAssetOrder(null)}>
           <section className="kb-order-sheet" role="dialog" aria-modal="true" aria-label="Arquivos e arte do pedido" onClick={(e) => e.stopPropagation()}>
-            <header className="kb-order-sheet-head"><div><span className="kb-order-eyebrow">PEDIDO · {assetOrder.id}</span><h2>{assetOrder.customer_name}</h2><p>Detalhes do pedido</p></div><button type="button" className="kb-order-close" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></header>
+            <header className="kb-order-sheet-head"><div><span className="kb-order-eyebrow">PEDIDO · {assetOrder.id}</span><h2>{assetOrder.customer_name}</h2><p>Prazo: {assetOrder.expected_delivery_at?.slice(0, 10) || assetOrder.deadline_at?.slice(0, 10) || 'Sem prazo'} · {operationalStages.find((stage) => stage.id === assetOrder.op_stage)?.label || assetOrder.op_stage}</p></div><button type="button" className="kb-order-close" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></header>
             <nav className="kb-order-tabs" role="tablist" aria-label="Seções do pedido">
               {(['Itens', 'Produção', 'Ficha técnica', 'Financeiro', 'Arquivos e arte'] as const).map((tab) => <button key={tab} type="button" role="tab" aria-selected={activeOrderTab === tab} onClick={() => setActiveOrderTab(tab)}>{tab}</button>)}
             </nav>
@@ -1376,9 +1377,7 @@ export function KanbanModule({
                 const stage = operationalStages.find((item) => item.id === stageId)?.label || stageId;
                 const progress = ordered > 0 ? Math.min(100, Math.round(((completed + cancelled) / ordered) * 100)) : 0;
                 return <article key={line.id}>
-                  <div className="kb-order-line-main"><div><strong>{line.item_name}</strong><span>{ordered} unidades</span></div><span className="kb-order-stage">{stage}</span></div>
-                  <div className="kb-order-progress" role="progressbar" aria-label={`Progresso de ${line.item_name}`} aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }} /></div>
-                  <p><span>Feitos: {completed}</span><span>Pendentes: {remaining}</span><span>Cancelados: {cancelled}</span></p>
+                  <div className="kb-order-line-main"><div><strong>{line.item_name}</strong><span>{ordered} unidades</span></div><span className="kb-order-stage">{stage}</span><div className="kb-order-line-progress"><div className="kb-order-progress" role="progressbar" aria-label={`Progresso de ${line.item_name}`} aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }} /></div><p><strong>Feitos: {completed}</strong><span>Pendentes: {remaining}</span></p></div><small className="kb-order-cancelled">Cancelados: {cancelled}</small></div>
                 </article>;
               })}
             </section>
