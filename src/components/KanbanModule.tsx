@@ -1401,8 +1401,21 @@ export function KanbanModule({
                       lineId: line.id, completedQty: Number(values.get('completed')), cancelledQty: Number(values.get('cancelled')), expectedVersion: assetOrder.production?.aggregate_version,
                     });
                   }}>
-                    <label>Produzidos <input name="completed" type="number" min={0} max={line.ordered_qty} step="any" defaultValue={line.completed_qty ?? 0} required /></label>
-                    <label>Cancelados <input name="cancelled" type="number" min={0} max={line.ordered_qty} step="any" defaultValue={line.cancelled_qty ?? 0} required /></label>
+                    {(['completed', 'cancelled'] as const).map((field) => {
+                      const label = field === 'completed' ? 'Produzidos' : 'Cancelados';
+                      const other = field === 'completed' ? 'cancelled' : 'completed';
+                      const adjust = (button: HTMLButtonElement, delta: number) => {
+                        const form = button.closest('form');
+                        const input = form?.elements.namedItem(field) as HTMLInputElement | null;
+                        const otherInput = form?.elements.namedItem(other) as HTMLInputElement | null;
+                        if (!input) return;
+                        const max = Math.max(0, Number(line.ordered_qty) - Number(otherInput?.value || 0));
+                        const current = Number(input.value || 0);
+                        input.value = String(Math.max(0, Math.min(max, current + delta)));
+                        input.dispatchEvent(new Event('input', { bubbles: true }));
+                      };
+                      return <label key={field}>{label}<span className="kb-production-stepper"><button type="button" aria-label={`Diminuir ${label.toLowerCase()} de ${line.item_name}`} disabled={assetBusy || assetOrder.op_stage === 'cancelado'} onClick={(e) => adjust(e.currentTarget, -1)}>−</button><input name={field} type="number" min={0} max={line.ordered_qty} step="any" defaultValue={line[field === 'completed' ? 'completed_qty' : 'cancelled_qty'] ?? 0} required disabled={assetBusy || assetOrder.op_stage === 'cancelado'} /><button type="button" aria-label={`Aumentar ${label.toLowerCase()} de ${line.item_name}`} disabled={assetBusy || assetOrder.op_stage === 'cancelado'} onClick={(e) => adjust(e.currentTarget, 1)}>+</button></span></label>;
+                    })}
                     <button className="btn" disabled={assetBusy || assetOrder.op_stage === 'cancelado'}>Salvar quantidades</button>
                   </form>
                   {line.checklist?.map((checklist) => (
