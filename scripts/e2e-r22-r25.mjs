@@ -51,10 +51,6 @@ try {
   await page.getByLabel('Produto do item 1').selectOption({ label: physical });
   await page.getByLabel('Preço do item 1').fill('67.50');
   await page.getByLabel('Especificação').fill('Camisa personalizada para evento');
-  await page.getByLabel('Cor').fill('Azul-marinho');
-  await page.getByLabel('Tamanho').fill('M');
-  await page.getByLabel('Material').fill('Algodão');
-  await page.getByLabel('Estampa').fill('Logo frontal');
   await page.getByLabel('Personalização').check();
   await page.getByLabel('Aprovação de arte').check();
   await page.getByLabel('Prazo combinado').fill(today);
