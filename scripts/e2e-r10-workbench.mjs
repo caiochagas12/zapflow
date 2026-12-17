@@ -108,6 +108,7 @@ try {
   await openIndicator('Atrasados');
   const mixedRow = page.locator('section[aria-label="Lista de pedidos"] tbody tr').filter({ hasText: mixedOrder.id });
   await mixedRow.getByRole('button', { name: 'Abrir' }).click();
+  await page.getByRole('tab', { name: 'Produção', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: 'Arquivos e arte do pedido' });
   const firstStage = drawer.getByLabel('Etapa de produção de E2E item em preparo');
   const secondStage = drawer.getByLabel('Etapa de produção de E2E item recebido');
@@ -120,6 +121,7 @@ try {
   await page.getByRole('button', { name: 'Fechar', exact: true }).click();
   await openIndicator('Atrasados');
   await page.locator('section[aria-label="Lista de pedidos"] tbody tr').filter({ hasText: mixedOrder.id }).getByRole('button', { name: 'Abrir' }).click();
+  await page.getByRole('tab', { name: 'Produção', exact: true }).click();
   assert.equal(await page.getByRole('dialog', { name: 'Arquivos e arte do pedido' }).getByLabel('Etapa de produção de E2E item recebido').inputValue(), 'preparo', 'etapa individual persiste no recarregamento do painel');
   await context.close();
   console.log('R10 workbench indicator navigation: PASS');

@@ -73,6 +73,7 @@ try {
   await row.getByRole('combobox').selectOption('entregue');
   await expect(page.getByText(/Aprovação de arte pendente/)).toBeVisible();
   await row.getByRole('button', { name: 'Abrir', exact: true }).click();
+  await page.getByRole('tab', { name: 'Arquivos e arte', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: 'Arquivos e arte do pedido' });
   const first = drawer.locator('.kb-item-production > div').filter({ has: page.getByText(caneca, { exact: true }) });
   const second = drawer.locator('.kb-item-production > div').filter({ has: page.getByText(camiseta, { exact: true }) });
@@ -168,6 +169,7 @@ try {
   await row.getByRole('combobox').selectOption('entregue');
   await expect(page.getByText(/ainda possui quantidade pendente/)).toBeVisible();
   await row.getByRole('button', { name: 'Abrir', exact: true }).click();
+  await page.getByRole('tab', { name: 'Produção', exact: true }).click();
   await expect(first.getByText('0 pendentes de 2')).toBeVisible();
   await expect(second.getByText('1 pendentes de 2')).toBeVisible();
   await expect(checklist).toBeChecked();
@@ -185,6 +187,7 @@ try {
   const looseSale = await api('/api/orders', { method: 'POST', body: { customer_name: 'Avulso R21', items: [{ item_name: 'Avulso R21', quantity: 1, unit_price_cents: 10000 }] } });
   const looseRow = await openList(page, 'Avulso R21');
   await looseRow.getByRole('button', { name: 'Abrir', exact: true }).click();
+  await page.getByRole('tab', { name: 'Financeiro', exact: true }).click();
   const orderFinance = page.getByRole('heading', { name: 'Financeiro do pedido' }).locator('..');
   await orderFinance.getByLabel('Custo unitário (R$)').fill('0');
   await orderFinance.getByRole('button', { name: 'Registrar custo' }).click();
@@ -192,6 +195,7 @@ try {
   await orderFinance.getByLabel('Valor do custo (R$)').fill('40');
   await orderFinance.getByRole('button', { name: 'Lançar custo direto' }).click();
   await expect(orderFinance.getByText('60%', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Ficha técnica', exact: true }).click();
   const looseTechnical = page.getByRole('region', { name: 'Ficha técnica do pedido' });
   await expect(looseTechnical).toBeVisible();
   await looseTechnical.getByRole('textbox', { name: 'Avulso R21' }).fill('Impressão frente e verso');
@@ -232,6 +236,7 @@ try {
   }
   const restrictedRow = await openList(restrictedPage, customerName);
   await restrictedRow.getByRole('button', { name: 'Abrir', exact: true }).click();
+  await restrictedPage.getByRole('tab', { name: 'Produção', exact: true }).click();
   await expect(restrictedPage.getByText('Conferir acabamento', { exact: true })).toBeVisible();
   await expect(restrictedPage.getByText('Financeiro do pedido', { exact: true })).toHaveCount(0);
   await expect(restrictedPage.getByLabel('Descrição do custo')).toHaveCount(0);

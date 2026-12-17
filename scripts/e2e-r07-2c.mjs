@@ -113,6 +113,7 @@ try {
   await run('E05', async () => {
     await openOrderList(page);
     await page.getByRole('button', { name: 'Abrir', exact: true }).first().click();
+    await page.getByRole('tab', { name: 'Arquivos e arte', exact: true }).click();
     await page.getByRole('dialog', { name: 'Arquivos e arte do pedido' }).getByText('Personalizações', { exact: true }).waitFor();
   });
 
