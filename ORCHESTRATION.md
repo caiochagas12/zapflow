@@ -1,7 +1,5 @@
 # Protocolo de orquestração de projetos
 
-> Padrão reutilizável para os projetos do Caio, inspirado no método da Lauren Tan. Vale quando incluído nas instruções do agente ou referenciado pelo `AGENTS.md` do projeto. Não substitui as regras locais nem concede permissões.
-
 ## 1. Escolha o menor fluxo que funciona
 
 - **Agente único** é o padrão para tarefa curta, clara e reversível. Não delegue só porque pode.
