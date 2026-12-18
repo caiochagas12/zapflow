@@ -123,6 +123,24 @@ export function CustomerSheet360({
   const [transferindo, setTransferindo] = useState(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  async function deleteClient() {
+    const name = liveContact.name;
+    if (deleting || !window.confirm(`Excluir definitivamente "${name}"? O cadastro e o histórico de conversas serão removidos.`)) return;
+    setDeleting(true);
+    try {
+      const response = await fetch(`/api/contacts/${encodeURIComponent(liveContact.id)}`, { method: 'DELETE' });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result?.ok) throw new Error(result?.error || 'Não foi possível excluir o cliente.');
+      onBack();
+      toast('Cliente excluído.');
+      await reload();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Não foi possível excluir o cliente.');
+    } finally {
+      setDeleting(false);
+    }
+  }
   const [printMenuOpen, setPrintMenuOpen] = useState(false);
   const [newTask, setNewTask] = useState('');
 
@@ -422,6 +440,9 @@ export function CustomerSheet360({
           <div className="cli360-actions">
             <button type="button" className="btn" onClick={() => { setTab('dados'); setEditing(true); }}>
               <Pencil size={14} /> Editar cliente
+            </button>
+            <button type="button" className="btn btn-perigo" disabled={deleting || saving} onClick={() => void deleteClient()}>
+              Excluir cliente
             </button>
             <div className="cli360-print-wrap">
               <button
