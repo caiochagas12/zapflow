@@ -2157,6 +2157,19 @@ html.sem-transicao *::after {
   color: var(--tinta-3);
 }
 
+.kb-card-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 54px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  color: var(--tinta-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+.kb-card-items li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .lead-grip {
   color: var(--tinta-3);
   opacity: 0.35;
