@@ -431,6 +431,14 @@ export function KanbanModule({
   const finMarginPct = um?.finance.operatingMarginPct ?? null;
 
   const totalBoardCommercialValue = data.contacts.reduce((sum, c) => sum + (Number(c.deal_value) || 0), 0);
+  const valueStage = (order: OrderItem) => {
+    const lines = boardLines(order);
+    if (!lines?.length) return order.op_stage;
+    const occupied = new Set(lines.map(line => line.production_stage));
+    return occupied.has(order.op_stage) ? order.op_stage :
+      operationalStages.filter(stage => occupied.has(stage.id)).at(-1)?.id ?? order.op_stage;
+  };
+
   const totalBoardOperationalValue = validOrders.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
 
   const loadHistory = async () => {
@@ -1165,7 +1173,7 @@ export function KanbanModule({
               boardLines(o)?.some(line => line.production_stage === st.id) ?? (o.op_stage === st.id)
             ));
             // O valor integral pertence apenas à etapa consolidada do pedido.
-            const total = list.reduce((sum, o) => sum + (o.op_stage === st.id ? Number(o.total_amount) || 0 : 0), 0);
+            const total = list.reduce((sum, o) => sum + (valueStage(o) === st.id ? Number(o.total_amount) || 0 : 0), 0);
             const share = totalBoardOperationalValue > 0 && st.id !== 'cancelado' ? Math.round((total / totalBoardOperationalValue) * 100) : 0;
             const prevOpStage = stageIdx > 0 && operationalStages[stageIdx - 1]?.id !== 'cancelado' ? operationalStages[stageIdx - 1] : null;
             const nextOpStage = operationalStages[stageIdx + 1]?.id !== 'cancelado' ? operationalStages[stageIdx + 1] : null;
@@ -1318,7 +1326,7 @@ export function KanbanModule({
                             )}
 
                             <div className="lead-foot">
-                              {o.op_stage === st.id && <span className="lead-valor">{fmtMoney(o.total_amount || 0)}</span>}
+                              {valueStage(o) === st.id && <span className="lead-valor">{fmtMoney(o.total_amount || 0)}</span>}
                               <div className="lead-acoes">
                                 <button className="lead-btn" type="button" title="Abrir orçamento para impressão" onClick={() => window.open(`/api/orders/${o.id}/documents/quotation`, '_blank', 'noopener,noreferrer')}>
                                   <FileText size={13} />
