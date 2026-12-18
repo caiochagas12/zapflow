@@ -46,3 +46,5 @@ MAC-README.md
 operational-vault/
 zapflow-recovery-baseline*/
 zapflow-source-working-tree.tar.gz
+
+/ORCHESTRATION.md
