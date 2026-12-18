@@ -87,7 +87,7 @@ export function recordProductionEvent({ orderId, lineId = null, fromStage, toSta
 }
 
 function lineSummary(orderId) {
-  const lines = db.prepare('SELECT * FROM order_lines WHERE order_id = ? ORDER BY created_at, rowid').all(orderId);
+  const lines = db.prepare('SELECT * FROM order_lines WHERE order_id = ? AND NOT EXISTS (SELECT 1 FROM order_line_exchanges WHERE order_line_exchanges.order_id = order_lines.order_id AND original_line_id = order_lines.id) ORDER BY created_at, rowid').all(orderId);
   return lines.map((line) => ({
     ...line,
     remaining_qty: Math.max(0, Number(line.ordered_qty) - Number(line.completed_qty || 0) - Number(line.cancelled_qty || 0)),

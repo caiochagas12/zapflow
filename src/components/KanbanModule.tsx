@@ -1283,7 +1283,7 @@ export function KanbanModule({
                               </span>
                               <div className="lead-ident">
                                 <strong title={o.customer_name}>{o.customer_name}</strong>
-                                {allItemLines?.length === 1 ? <span>{allItemLines[0].ordered_qty ?? allItemLines[0].quantity}× {allItemLines[0].item_name}</span> : lines ? lines.map(line => (
+                                {allItemLines?.length === 1 ? <span>{allItemLines[0].ordered_qty ?? allItemLines[0].quantity}× {allItemLines[0].item_name}</span> : (lines ?? o.production?.lines) ? (lines ?? o.production?.lines ?? []).map(line => (
                                   <span key={line.id}>{line.ordered_qty}× {line.item_name}</span>
                                 )) : <span>{o.quantity}× {o.item_name}</span>}
                               </div>
