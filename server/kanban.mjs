@@ -306,7 +306,7 @@ export function moveKanbanCard({
   } else validateProductionTransition({ orderId: entityId, fromStage, toStage, override, overrideReason, actor });
   // Pedidos governados pelo R04 validam o sinal em qualquer entrada produtiva,
   // inclusive pelos IDs legados. Pedidos sem termos permanecem compatíveis.
-  if (toStage !== 'recebido' && toStage !== 'cancelado') assertProductionAuthorized(entityId);
+  assertProductionAuthorized(entityId, toStage);
   assertProductionAssetsReady(entityId, toStage);
   validateProductionCompletion(entityId, toStage);
   const fromPosition = Number(cur.sort_order || 0);

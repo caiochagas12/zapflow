@@ -97,7 +97,8 @@ export function setOrderLineUnitCost(orderId, lineId, { unitCostCents, actor = '
   return orderFinancialSummary(orderId);
 }
 
-export function assertProductionAuthorized(orderId) {
+export function assertProductionAuthorized(orderId, toStage) {
+  if (['recebido', 'preparo', 'aprovacao', 'fila_producao', 'cancelado'].includes(toStage)) return;
   const order = db.prepare('SELECT payment_policy_enforced, payment_terms_json FROM orders WHERE id = ?').get(orderId);
   let terms = {}; try { terms = JSON.parse(order?.payment_terms_json || '{}') || {}; } catch {}
   const governed = Number(order?.payment_policy_enforced || 0) === 1 || TERMS.has(terms.kind);

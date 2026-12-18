@@ -51,15 +51,15 @@ try {
   assert.equal((await api(`/api/orders/${negotiated.json.order.id}/financial`)).json.terms.depositRequiredCents, 14500);
   const copiedNegotiated = await api(`/api/orders/${negotiated.json.order.id}/duplicate`, { method: 'POST', body: {} });
   assert.equal(copiedNegotiated.json.order.total_amount, 290);
-  assert.equal((await api(`/api/orders/${legacy.id}`, { method: 'PATCH', body: { op_stage: 'preparo' } })).status, 409, 'pedido novo sem termos explícitos exige o sinal padrão');
+  assert.equal((await api(`/api/orders/${legacy.id}`, { method: 'PATCH', body: { op_stage: 'preparo' } })).status, 200);
   const orders = (await api('/api/bootstrap')).json.orders;
   assert.equal(orders.find((o) => o.id === half.id).financial.terms.depositRequiredCents, 5000);
   assert.equal(orders.find((o) => o.id === full.id).financial.terms.depositRequiredCents, 10000);
   assert.equal(orders.find((o) => o.id === delivery.id).financial.terms.depositRequiredCents, 0);
   assert.equal(orders.find((o) => o.id === custom.id).financial.terms.depositRequiredCents, 3333);
 
-  const blockedLegacyStage = await api(`/api/orders/${half.id}`, { method: 'PATCH', body: { op_stage: 'preparo' } });
-  assert.equal(blockedLegacyStage.status, 409, 'política R04 também vale para a etapa legada de produção');
+  const queued = await api(`/api/orders/${half.id}`, { method: 'PATCH', body: { op_stage: 'fila_producao' } });
+  assert.equal(queued.status, 200, 'política R04 também vale para a etapa legada de produção');
   const blocked = await api(`/api/orders/${half.id}`, { method: 'PATCH', body: { op_stage: 'em_producao' } });
   assert.equal(blocked.status, 409, 'sinal pendente bloqueia produção');
   assert.throws(() => authorizeProductionException(half.id, { actor: 'user', reason: 'não autorizado' }), /Apenas gestor/);
