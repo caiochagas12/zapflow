@@ -2157,11 +2157,13 @@ html.sem-transicao *::after {
   color: var(--tinta-3);
 }
 
+.raia-editorial .kb-completed-cards { max-height: max(240px, calc(100dvh - 360px)); overflow-y: auto; overscroll-behavior-y: contain; }
+
 .kb-card-items {
   margin: 0;
   padding: 0;
   list-style: none;
-  max-height: 54px;
+  max-height: 90px;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   color: var(--tinta-2);

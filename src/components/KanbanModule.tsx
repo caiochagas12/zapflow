@@ -1231,7 +1231,7 @@ export function KanbanModule({
                   </div>
                 </header>
 
-                <div className="raia-itens">
+                <div className={st.id === 'concluido' ? 'raia-itens kb-completed-cards' : 'raia-itens'} tabIndex={st.id === 'concluido' && list.length ? 0 : undefined} aria-label={st.id === 'concluido' ? 'Pedidos concluídos' : undefined}>
                   {list.length === 0 ? (
                     <div className="raia-vazia">Solte um pedido aqui</div>
                   ) : (
@@ -1292,7 +1292,7 @@ export function KanbanModule({
                               <div className="lead-ident">
                                 <strong title={o.customer_name}>{o.customer_name}</strong>
                                 {allItemLines?.length ? (
-                                  <ul className="kb-card-items" aria-label="Itens do pedido" tabIndex={(lines ?? allItemLines).length > 3 ? 0 : undefined}>
+                                  <ul className="kb-card-items" aria-label="Itens do pedido" tabIndex={(lines ?? allItemLines).length > 5 ? 0 : undefined}>
                                     {(lines ?? allItemLines).map(line => (
                                       <li key={line.id} title={line.item_name}>{line.ordered_qty ?? line.quantity}× {line.item_name}</li>
                                     ))}
