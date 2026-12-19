@@ -62,6 +62,7 @@ try {
   assert.equal(queued.status, 200, 'política R04 também vale para a etapa legada de produção');
   const blocked = await api(`/api/orders/${half.id}`, { method: 'PATCH', body: { op_stage: 'em_producao' } });
   assert.equal(blocked.status, 409, 'sinal pendente bloqueia produção');
+  assert.equal((await api(`/api/orders/${delivery.id}`, { method: 'PATCH', body: { op_stage: 'em_producao' } })).status, 200, 'pagamento na entrega não bloqueia produção');
   assert.throws(() => authorizeProductionException(half.id, { actor: 'user', reason: 'não autorizado' }), /Apenas gestor/);
   const exception = await api(`/api/orders/${half.id}/production-exception`, { method: 'POST', body: { reason: 'Cliente estratégico' } });
   assert.equal(exception.status, 201);

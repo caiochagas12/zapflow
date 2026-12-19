@@ -2,8 +2,8 @@
 type: process
 status: verified
 universe: live
-revision: 80b211fea877b8e664d1b51d837091b2eccf6ee9
-verified: 2026-12-16
+revision: pending
+verified: 2026-12-19
 ---
 # Processo: financeiro do pedido
 
