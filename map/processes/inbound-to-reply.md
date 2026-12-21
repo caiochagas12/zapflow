@@ -15,4 +15,6 @@ verified: 2026-12-15
 
 ## Impacto previsto
 
+Na alteração local, [contexto do pedido para WhatsApp](../../server/customer-order-context.mjs) separa perguntas sobre produção, entrega e pagamento. Em consulta sobre o próprio pedido, usa apenas fatos selecionados de um pedido inequivocamente vinculado ao contato no banco da unidade. Se não houver um único pedido vinculado ou nenhum fato puder ser confirmado, a resposta orienta o cliente a conferir com a equipe, sem chamar o modelo. O modelo não recebe os cards técnicos, identificadores de pedidos, notas, custos, destinatários ou endereços desse contexto. [Verificação isolada](../../scripts/test-customer-order-context.mjs).
+
 Alterar ordem de deduplicação, persistência, debounce, roteamento, aprovação ou envio afeta histórico, pausa, atribuição e risco de mensagens duplicadas. `POST /api/contacts/:id/ai-retry` reusa apenas falha não resolvida e requer autorização. O Single-agent deve seguir no seletor único do turno. Produtos reais e transporte Meta conectado seguem pendentes de produto.

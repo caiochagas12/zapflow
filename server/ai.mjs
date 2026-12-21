@@ -5,6 +5,7 @@ import { queryDataJudProcess, auditLeadWebsite } from './packs.mjs';
 import { attributeFromText } from './tracking.mjs';
 import { listCatalogProducts } from './catalog-v3.mjs';
 import { AGENT_SKILL_INSTRUCTIONS } from './agent-skills.mjs';
+import { customerOrderContext } from './customer-order-context.mjs';
 import {
   approvalPromptContext,
   parseApprovalContract,
@@ -596,6 +597,30 @@ export async function callBYOK({
           outputTokens = Number(data?.usageMetadata?.candidatesTokenCount || 0);
           cacheReadTokens = Number(data?.usageMetadata?.cachedContentTokenCount || 0);
           reasoningTokens = Number(data?.usageMetadata?.thoughtsTokenCount || 0);
+        } else if (provider === 'ollama') {
+          const endpoint = baseUrl
+            ? `${baseUrl.replace(/\/v1(?:\/chat\/completions)?\/?$/i, '').replace(/\/+$/, '')}/api/chat`
+            : 'http://127.0.0.1:11434/api/chat';
+          const res = await withAttemptTimeout(fetchImpl(endpoint, {
+            method: 'POST',
+            signal: currentAttempt.signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model,
+              messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages],
+              stream: false,
+              think: false,
+              options: { temperature, num_predict: maxTokens },
+            }),
+          }), currentAttempt, signal);
+          observeResponse(res);
+          const data = await withAttemptTimeout(res.json(), currentAttempt, signal);
+          if (!res.ok) throw providerError(res, data, provider);
+          text = data?.message?.content || '';
+          usedModel = data?.model || model;
+          inputTokens = Number(data?.prompt_eval_count || 0);
+          outputTokens = Number(data?.eval_count || 0);
+          if (!text.trim()) throw Object.assign(new Error('Resposta vazia do provedor.'), { code: 'EMPTY_RESPONSE' });
         } else {
           // OpenAI-compatible (OpenAI, Grok/xAI, DeepSeek, OpenRouter, Ollama, custom baseUrl)
           let endpoint = baseUrl || PROVIDER_ENDPOINTS[provider] || PROVIDER_ENDPOINTS.openai;
@@ -898,6 +923,10 @@ export async function processIncomingMessage(contactId, text, { live = false, ex
   const combinados = combinadosEmTexto(contact.id);
   const approvalContext = approvalPromptContext(contact.id, approvalId);
   const crmText = `Catálogo:\n${catalogSummary}\nDossiê:\n${JSON.stringify(dossier)}`;
+  const orderSupport = live && !routingError && !approvalId && !approvalContext.pending.length
+    ? customerOrderContext(contact.id, text)
+    : {};
+  const orderContext = orderSupport.prompt;
   const systemPrompt = `${agentPromptText}${companyContextText}${skillPromptText}
 Responda em português do Brasil, de forma curta e humana (2 a 4 linhas, estilo WhatsApp).
 ${nowLine()}
@@ -908,14 +937,14 @@ Catálogo real consultado agora:
 ${catalogSummary || '(Nenhum item ativo no catálogo)'}
 Dossiê atual do cliente: ${JSON.stringify(dossier)}
 ${combinados ? `Combinados da equipe com este cliente (siga sempre; são para você se orientar, não os cite como lista):\n${combinados}\n` : ''}${packInsight ? `Informação externa consultada agora: ${packInsight}` : ''}
-${approvalContext.text}`;
+${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
 
   const aiMessages = history.map((m) => ({
     role: m.sender === 'client' ? 'user' : 'assistant',
     content: m.body,
   }));
 
-  const res = routingError ? { ok: false, error: unavailableAgent } : await callBYOK({
+  const res = orderSupport.reply ? { ok: false, text: orderSupport.reply } : routingError ? { ok: false, error: unavailableAgent } : await callBYOK({
     system: systemPrompt,
     messages: aiMessages,
     maxTokens: 320,
@@ -929,7 +958,7 @@ ${approvalContext.text}`;
       conversationId: contactId,
       contextParts: {
         agent: agentPromptText,
-        crm: crmText,
+        crm: orderContext ? `${crmText}\n${orderContext}` : crmText,
         tools: packInsight,
         history: aiMessages.slice(0, -1).map((m) => m.content).join('\n'),
         user: text,
