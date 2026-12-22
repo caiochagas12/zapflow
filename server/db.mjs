@@ -597,14 +597,23 @@ export function seedDefaults() {
 
   // Clientes, produtos, pedidos e despesas de exemplo só na unidade principal:
   // unidade nova da rede nasce limpa (e não suja o mapa com clientes de mentira).
-  // Prompt rule is additive and idempotent: preserve custom SDR instructions.
-  const customerLanguageMarker = 'LINGUAGEM NATURAL PARA CLIENTES:';
-  const customerLanguageInstruction = `${customerLanguageMarker}\nNão repita títulos internos do catálogo nem frases artificiais do cliente. Use o nome comum do item e fale como numa conversa natural; por exemplo, diga “3 folhas de adesivo”, nunca “3 folhas do produto Folha de Adesivo”. Responda diretamente ao que a pessoa perguntou, sem meta-fala. Se preço e unidade estiverem no catálogo, informe-os e calcule a quantidade pedida; não peça confirmação à equipe para dados já cadastrados.`;
+  // Prompt rule is additive/idempotent and replaces its previous version while
+  // preserving the rest of each unit's custom SDR instructions.
+  const oldCustomerLanguageInstruction = `LINGUAGEM NATURAL PARA CLIENTES:\nNão repita títulos internos do catálogo nem frases artificiais do cliente. Use o nome comum do item e fale como numa conversa natural; por exemplo, diga “3 folhas de adesivo”, nunca “3 folhas do produto Folha de Adesivo”. Responda diretamente ao que a pessoa perguntou, sem meta-fala. Se preço e unidade estiverem no catálogo, informe-os e calcule a quantidade pedida; não peça confirmação à equipe para dados já cadastrados.`;
+  const oldObjectiveLanguageInstruction = `ATENDIMENTO OBJETIVO PARA CLIENTES:\nUse nomes comuns de produtos, nunca títulos internos do catálogo. Ao informar preço, diga somente o total pedido em uma frase curta, sem detalhar o cálculo nem repetir preço unitário; por exemplo: “Ficam R$ 24,00 no total.” Logo depois, pergunte se a arte está pronta. Se estiver, mantenha o produto e o contexto da conversa; informe formas de pagamento e prazo de entrega apenas quando estiverem confirmados no cadastro. Se faltarem dados, diga que vai confirmar com a equipe, sem inventar. Se a arte não estiver pronta, pergunte se a pessoa precisa de ajuda para criá-la. Faça uma pergunta por vez e evite explicações extras.`;
+  const customerLanguageMarker = 'ATENDIMENTO OBJETIVO PARA CLIENTES:';
+  const customerLanguageInstruction = `${customerLanguageMarker}\nUse o nome comum do produto. Para preço, diga apenas o total em uma frase curta e pergunte se a arte está pronta, por exemplo: “Ficam R$ 24,00 no total. Você já tem a arte pronta?” Se estiver pronta, não repita o preço; mencione formas de pagamento e prazo de entrega só com dados confirmados. Sem esses dados, diga: “Vou confirmar as formas de pagamento e o prazo de entrega para você.” Se não estiver pronta, pergunte: “Você precisa de ajuda para criar a arte?”`;
   const sdrAgent = db.prepare("SELECT id, system_prompt FROM agents WHERE id = 'ag_sdr'").get();
-  if (sdrAgent && !String(sdrAgent.system_prompt || '').includes(customerLanguageMarker)) {
+  if (sdrAgent) {
     const existingPrompt = String(sdrAgent.system_prompt || '').trim();
-    const nextPrompt = existingPrompt ? `${existingPrompt}\n\n${customerLanguageInstruction}` : customerLanguageInstruction;
-    db.prepare('UPDATE agents SET system_prompt = ? WHERE id = ?').run(nextPrompt, sdrAgent.id);
+    const priorInstruction = [oldObjectiveLanguageInstruction, oldCustomerLanguageInstruction]
+      .find((instruction) => existingPrompt.includes(instruction));
+    const nextPrompt = priorInstruction
+      ? existingPrompt.replace(priorInstruction, customerLanguageInstruction)
+      : existingPrompt.includes(customerLanguageInstruction)
+        ? existingPrompt
+        : existingPrompt ? `${existingPrompt}\n\n${customerLanguageInstruction}` : customerLanguageInstruction;
+    if (nextPrompt !== existingPrompt) db.prepare('UPDATE agents SET system_prompt = ? WHERE id = ?').run(nextPrompt, sdrAgent.id);
   }
 
   if (process.env.ZAPFLOW_SEED_EXAMPLES === '0' || !ehUnidadePrincipal()) return;

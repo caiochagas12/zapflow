@@ -977,6 +977,20 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const isShortAnswerToQuestion = Boolean(
     clarificationQuestion && previousCustomerTurns.length && followupText.length <= 180 && !followupText.includes('?'),
   );
+  const normalizedFollowup = followupText
+    .toLocaleLowerCase('pt-BR')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .replace(/[^\p{Letter}\p{Number}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  let artFlowReply = '';
+  if (isShortAnswerToQuestion && /arte/i.test(clarificationQuestion)) {
+    const confirmsReady = /\b(?:ja tenho|tenho a arte|arte pronta|esta pronta|sim)\b/.test(normalizedFollowup);
+    const confirmsNotReady = /\b(?:nao tenho|ainda nao|nao esta pronta|nao ta pronta|preciso de ajuda)\b/.test(normalizedFollowup);
+    if (confirmsNotReady) artFlowReply = 'Você precisa de ajuda para criar a arte?';
+    else if (confirmsReady) artFlowReply = 'Perfeito. Vou confirmar as formas de pagamento e o prazo de entrega para você.';
+  }
   const aiMessages = [
     ...priorHistory.map((message) => ({
       role: message.sender === 'client' ? 'user' : 'assistant',
@@ -992,7 +1006,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     { role: 'user', content: text },
   ];
 
-  const directReply = orderSupport.reply;
+  const directReply = orderSupport.reply || artFlowReply;
   const res = directReply ? { ok: false, text: directReply } : routingError ? { ok: false, error: unavailableAgent } : await callBYOK({
     system: systemPrompt,
     messages: aiMessages,
