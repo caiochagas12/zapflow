@@ -1661,11 +1661,11 @@ app.put('/api/settings/agent-routing', (req, res) => {
 
 app.post('/api/agents', (req, res) => {
   const { name, role = 'sdr', niche = 'geral', system_prompt, tools = [], skills = [] } = req.body || {};
-  if (!name || !system_prompt) return res.status(400).json({ error: 'Nome e prompt são obrigatórios.' });
+  if (!name) return res.status(400).json({ error: 'O nome do agente é obrigatório.' });
   const id = uid('ag');
   const now = new Date().toISOString();
   db.prepare('INSERT INTO agents (id, name, role, niche, system_prompt, tools_json, skills_json, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)').run(
-    id, name.trim(), role, niche, system_prompt.trim(), JSON.stringify(tools), JSON.stringify(skills), now
+    id, name.trim(), role, niche, typeof system_prompt === 'string' ? system_prompt.trim() : '', JSON.stringify(tools), JSON.stringify(skills), now
   );
   marcarCriador('agents', id, req);
   res.json({ id, name, role, niche, system_prompt, tools, skills, active: 1, created_at: now, criado_por: req.authUser?.id || null, podeMexer: true, meu: Boolean(req.authUser) });

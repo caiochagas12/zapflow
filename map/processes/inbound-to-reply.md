@@ -15,9 +15,9 @@ verified: 2026-12-15
 
 ## Impacto previsto
 
-Simulação e WhatsApp usam o mesmo contexto em `processIncomingMessage`. O perfil atual da empresa define a identidade e o escopo do atendimento. O histórico ajuda a interpretar a conversa e exclui avisos internos de falha da IA. Se o provedor não produzir texto válido, o sistema registra o aviso para a equipe.
+Simulação e WhatsApp usam o mesmo contexto em `processIncomingMessage`. O perfil da empresa e as instruções de agente entram apenas quando configurados. O histórico ajuda a interpretar a conversa e exclui avisos internos de falha da IA. Se o provedor não produzir texto válido, o sistema registra o aviso para a equipe e não improvisa uma resposta ao cliente.
 
-Perguntas isoladas sobre capitais no perfil D’ARTES recebem redirecionamento direto para o atendimento da gráfica. Consultas de pedido e aprovações mantêm seus fluxos.
+Consultas confirmáveis sobre pedido e aprovações mantêm seus fluxos determinísticos.
 
 Na alteração local, [contexto do pedido para WhatsApp](../../server/customer-order-context.mjs) separa perguntas sobre produção, entrega e pagamento. Em consulta sobre o próprio pedido, usa apenas fatos selecionados de um pedido inequivocamente vinculado ao contato no banco da unidade. Se não houver um único pedido vinculado ou nenhum fato puder ser confirmado, a resposta orienta o cliente a conferir com a equipe, sem chamar o modelo. O modelo não recebe os cards técnicos, identificadores de pedidos, notas, custos, destinatários ou endereços desse contexto. [Verificação isolada](../../scripts/test-customer-order-context.mjs).
 

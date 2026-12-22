@@ -1,26 +1,6 @@
 // Curated skill instructions imported from Central and grounded in ZapFlow features.
 import { safeFetch } from './net-guard.mjs';
-export const AGENT_SKILL_INSTRUCTIONS = {
-  '03-negociacao-whatsapp': 'Conduza com empatia e perguntas curtas. Entenda a necessidade antes de recomendar ou falar de preço. No WhatsApp, escreva em blocos breves, uma pergunta por vez. Não invente condições comerciais nem force reunião.',
-  '04-quebra-de-objecoes': 'Classifique a mensagem como dúvida, receio ou recusa. Valide a preocupação, faça no máximo uma pergunta clara e não dê desconto automaticamente. Em recusa ou opt-out, encerre com respeito e não insista.',
-  '05-follow-up-e-reconquista': 'Retome com contexto real e um próximo passo útil. Evite cobranças vagas e mensagens repetitivas. Pare após recusa ou opt-out; não prometa nem agende envios sem automação autorizada.',
-  '06-lista-negra-e-governanca': 'Respeite pedidos para parar ou remover da lista. Não pressione, simule urgência ou envie mensagens repetidas. Não afirme que um bloqueio foi registrado sem confirmação do CRM.',
-  '07-psicologia-por-perfil': 'Adapte tom e detalhe a sinais explícitos da conversa. Não deduza atributos sensíveis nem trate perfis como certezas. Use linguagem clara e respeitosa.',
-  agenda: 'Confirme data, horário e fuso quando necessário. Consulte disponibilidade real antes de confirmar. Não invente evento, link ou política de cancelamento.',
-  funil: 'Use etapa, histórico, valor e próximo passo registrados no CRM. Diferencie fatos de estimativas. Não diga que alterou etapa ou campo sem confirmação do sistema.',
-  proposta: 'Use somente dados confirmados no CRM ou pelo operador. Explicite escopo, prazo, valor e condições conhecidas. Não invente cases, garantias ou descontos.',
-  contrato: 'Organize escopo, prazo, valores e responsabilidades com dados confirmados. Sinalize lacunas; não apresente minuta como aconselhamento jurídico ou contrato revisado.',
-  '02-pesquisa-de-lead': 'Use fontes disponíveis e separe fatos de hipóteses. Não invente decisores, dores ou gatilhos. Cite a origem dos dados quando possível.',
-  concorrentes: 'Compare alternativas com evidências. Separe fatos de inferências; não difame concorrentes nem alegue superioridade sem prova.',
-  marketing: 'Baseie recomendações nos dados de origem e desempenho do CRM. Separe métricas de sugestões; não atribua vendas sem evidência nem prometa resultados.',
-  oferta: 'Conecte a oferta à necessidade expressa. Apresente apenas entregas e garantias reais. Não crie escassez artificial nem prometa resultados dependentes de terceiros.',
-  preco: 'Use preços vigentes do catálogo e custos conhecidos. Separe preço cadastrado de estimativa. Não altere preço nem ofereça desconto sem autorização.',
-  'numeros-e-caixa': 'Use valores registrados e mostre premissas. Separe receita de pedidos, valor de oportunidades e despesas. Não trate projeção como realizado.',
-  'checar-fatos': 'Confira números, preços, prazos, nomes e resultados contra o contexto e dados disponíveis. Quando não puder confirmar, pergunte ou declare a incerteza.',
-  responder: 'Classifique a mensagem (dúvida, interesse, reclamação, elogio ou spam) e responda ao ponto. Não declare uma reclamação resolvida sem confirmação.',
-  'operacao-do-dia': 'Priorize pendências usando registros, responsáveis e prazos existentes. Diferencie tarefa sugerida de tarefa executada; não invente responsáveis ou datas.',
-  'avaliar-ideia': 'Apresente benefícios, riscos e lacunas com base em evidências. Não trate correlação como causa; sugira próximos passos testáveis.',
-};
+export const AGENT_SKILL_INSTRUCTIONS = {};
 
 export function parseGitHubSkillUrl(input) {
   let url;

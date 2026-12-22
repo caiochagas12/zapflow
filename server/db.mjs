@@ -556,39 +556,35 @@ export function seedDefaults() {
     const defaultAgents = [
       {
         id: 'ag_sdr',
-        name: 'Clara · Triagem & SDR',
+        name: 'Atendimento',
         role: 'sdr',
         niche: 'geral',
-        system_prompt:
-          'Você faz o primeiro atendimento no WhatsApp com empatia e objetividade. Descubra a dor real do cliente, urgência e orçamento com no máximo 1 pergunta por vez. Atualize o dossiê do cliente e indique o melhor produto do catálogo.',
-        tools: ['update_dossier', 'match_product', 'schedule_meet'],
+        system_prompt: '',
+        tools: [],
       },
       {
         id: 'ag_closer',
-        name: 'Marcos · Oferta & Proposta',
+        name: 'Agente 2',
         role: 'closer',
         niche: 'geral',
-        system_prompt:
-          'Você analisa o dossiê do cliente e o catálogo de produtos/estoque, monta uma proposta sob medida explicando como resolve a dor específica dele e conduz para fechamento ou reunião no Meet.',
-        tools: ['match_product', 'create_proposal', 'check_stock'],
+        system_prompt: '',
+        tools: [],
       },
       {
         id: 'ag_followup',
-        name: 'Lia · Follow-up & Marketing',
+        name: 'Agente 3',
         role: 'followup',
         niche: 'geral',
-        system_prompt:
-          'Você faz follow-up inteligente baseado no contexto real do dossiê (nunca mande "oi sumiu"). Traga um dado útil, prova social ou condição especial conectada à necessidade do cliente.',
-        tools: ['read_dossier', 'send_campaign'],
+        system_prompt: '',
+        tools: [],
       },
       {
         id: 'ag_adv',
-        name: 'Dr. IA · Triagem & DataJud',
+        name: 'Agente 4',
         role: 'niche',
         niche: 'advogado',
-        system_prompt:
-          'Você acolhe clientes de escritório de advocacia, organiza os fatos para resumo da causa ao advogado (sem dar parecer definitivo nem prometer ganho de causa) e consulta movimentações no DataJud CNJ traduzindo o juridiquês em 2 linhas simples.',
-        tools: ['datajud_lookup', 'update_dossier'],
+        system_prompt: '',
+        tools: [],
       },
     ];
     const stmt = db.prepare(
@@ -597,38 +593,6 @@ export function seedDefaults() {
     for (const a of defaultAgents) {
       stmt.run(a.id, a.name, a.role, a.niche, a.system_prompt, JSON.stringify(a.tools), now);
     }
-  }
-
-  // Seed default visual workflow (React Flow)
-  const wfCount = db.prepare('SELECT COUNT(*) as c FROM workflows').get().c;
-  if (wfCount === 0) {
-    const nodes = [
-      { id: 'n1', type: 'default', position: { x: 40, y: 150 }, data: { label: 'Gatilho: Nova mensagem WhatsApp', kind: 'trigger', config: 'Qualquer mensagem recebida via Baileys' } },
-      { id: 'n2', type: 'default', position: { x: 310, y: 150 }, data: { label: 'Estudo do Cliente (Dossiê Vivo)', kind: 'dossier', config: 'Extrai dor, orçamento, nicho e intenção' } },
-      { id: 'n3', type: 'default', position: { x: 590, y: 40 }, data: { label: 'Agente Triagem & SDR', kind: 'agent', agentId: 'ag_sdr', config: 'Qualifica e faz match com catálogo' } },
-      { id: 'n4', type: 'default', position: { x: 590, y: 165 }, data: { label: 'Superpoder de Nicho (DataJud / Nutri / Site)', kind: 'pack', config: 'Executa consulta externa conforme o nicho' } },
-      { id: 'n5', type: 'default', position: { x: 590, y: 290 }, data: { label: 'Agente Oferta & Proposta', kind: 'agent', agentId: 'ag_closer', config: 'Gera proposta personalizada + checa estoque' } },
-      { id: 'n6', type: 'default', position: { x: 900, y: 100 }, data: { label: 'Agenda Google Meet', kind: 'meeting', config: 'Sugere horário e gera link da reunião' } },
-      { id: 'n7', type: 'default', position: { x: 900, y: 245 }, data: { label: 'Agente Follow-up (24h)', kind: 'followup', agentId: 'ag_followup', config: 'Retoma conversa com base no dossiê' } },
-    ];
-    const edges = [
-      { id: 'e1-2', source: 'n1', target: 'n2', animated: true },
-      { id: 'e2-3', source: 'n2', target: 'n3', label: 'Lead novo', animated: true },
-      { id: 'e2-4', source: 'n2', target: 'n4', label: 'Nº Processo / URL / Anamnese', animated: true },
-      { id: 'e2-5', source: 'n2', target: 'n5', label: 'Pediu preço / proposta', animated: true },
-      { id: 'e3-6', source: 'n3', target: 'n6', label: 'Qualificado' },
-      { id: 'e5-7', source: 'n5', target: 'n7', label: 'Sem resposta' },
-    ];
-    db.prepare(
-      'INSERT INTO workflows (id, name, description, nodes_json, edges_json, active, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)'
-    ).run(
-      'wf_main',
-      'Fluxo Principal · Atendimento ao Fechamento',
-      'Recebe no WhatsApp, estuda o cliente, aciona o pacote do nicho, envia proposta e agenda Meet.',
-      JSON.stringify(nodes),
-      JSON.stringify(edges),
-      new Date().toISOString()
-    );
   }
 
   // Clientes, produtos, pedidos e despesas de exemplo só na unidade principal:
@@ -681,10 +645,6 @@ export function seedDefaults() {
     db.prepare(
       'INSERT INTO messages (id, contact_id, sender, agent_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)'
     ).run(uid('msg'), c1, 'client', null, 'Oi! Vi seu trabalho e preciso de um site novo pra minha clínica, o meu atual tá muito feio no celular.', now);
-    db.prepare(
-      'INSERT INTO messages (id, contact_id, sender, agent_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(uid('msg'), c1, 'ai', 'Clara · Triagem & SDR', 'Oi Mariana! Perfeito — pra eu já te mandar a proposta certa, você quer focar em agendamento direto no WhatsApp e já tem um prazo ideal pra colocar no ar?', now);
-
     db.prepare(
       'INSERT INTO contacts (id, name, phone, stage, niche, deal_value, dossier_json, recommended_product_id, last_message_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(

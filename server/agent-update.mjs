@@ -14,7 +14,8 @@ export function createAgentUpdateHandler(db) {
       name = COALESCE(?, name), role = COALESCE(?, role), niche = COALESCE(?, niche),
       system_prompt = COALESCE(?, system_prompt), skills_json = COALESCE(?, skills_json)
       WHERE id = ?`).run(
-      name?.trim() || null, role || null, niche?.trim() || null, system_prompt?.trim() || null,
+      name?.trim() || null, role || null, niche?.trim() || null,
+      system_prompt === undefined || system_prompt === null ? null : system_prompt.trim(),
       skills === undefined ? null : JSON.stringify([...new Set(skills)]), req.params.id
     );
     if (!result.changes) return res.status(404).json({ error: 'Agente não encontrado.' });

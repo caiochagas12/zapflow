@@ -3843,12 +3843,12 @@ export default function App() {
                       </div>
                       <div>
                         <label className="rotulo">Instruções do agente</label>
-                        <textarea className="textarea" placeholder="Como este agente conversa, qualifica, consulta APIs e fecha..." value={newAgentPrompt} onChange={(e) => setNewAgentPrompt(e.target.value)} />
+                        <textarea className="textarea" placeholder="Escreva as instruções do agente (opcional)." value={newAgentPrompt} onChange={(e) => setNewAgentPrompt(e.target.value)} />
                       </div>
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <button className="btn btn-acao" type="button" disabled={!newAgentName.trim() || !newAgentPrompt.trim()} onClick={async () => {
+                        <button className="btn btn-acao" type="button" disabled={!newAgentName.trim()} onClick={async () => {
                           const editing = Boolean(editingAgentId);
-                          const recommendedSkills = AGENT_SKILLS.filter((skill) => skill.recommendedFor.includes(newAgentRole)).map((skill) => skill.id);
+                          const recommendedSkills: string[] = [];
                           const response = await fetch(editing ? `/api/agents/${editingAgentId}` : '/api/agents', {
                             method: editing ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ name: newAgentName, role: newAgentRole, niche: newAgentNiche, system_prompt: newAgentPrompt, ...(!editing ? { skills: recommendedSkills } : {}) }),
@@ -3856,7 +3856,7 @@ export default function App() {
                           const result = await response.json();
                           if (!response.ok) return showToast(result.error || 'Não foi possível salvar o agente');
                           setNewAgentName(''); setNewAgentPrompt(''); setNewAgentNiche('geral'); setEditingAgentId(null); setShowNewAgentForm(false);
-                          await loadBootstrap(); showToast(editing ? 'Agente atualizado' : `Agente criado com ${recommendedSkills.length} skills recomendadas`);
+                          await loadBootstrap(); showToast(editing ? 'Agente atualizado' : 'Agente criado');
                         }}>
                           <Check size={15} /> {editingAgentId ? 'Salvar alterações' : 'Criar agente'}
                         </button>
