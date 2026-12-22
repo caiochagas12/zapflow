@@ -597,6 +597,16 @@ export function seedDefaults() {
 
   // Clientes, produtos, pedidos e despesas de exemplo só na unidade principal:
   // unidade nova da rede nasce limpa (e não suja o mapa com clientes de mentira).
+  // Prompt rule is additive and idempotent: preserve custom SDR instructions.
+  const customerLanguageMarker = 'LINGUAGEM NATURAL PARA CLIENTES:';
+  const customerLanguageInstruction = `${customerLanguageMarker}\nNão repita títulos internos do catálogo nem frases artificiais do cliente. Use o nome comum do item e fale como numa conversa natural; por exemplo, diga “3 folhas de adesivo”, nunca “3 folhas do produto Folha de Adesivo”. Responda diretamente ao que a pessoa perguntou, sem meta-fala. Se preço e unidade estiverem no catálogo, informe-os e calcule a quantidade pedida; não peça confirmação à equipe para dados já cadastrados.`;
+  const sdrAgent = db.prepare("SELECT id, system_prompt FROM agents WHERE id = 'ag_sdr'").get();
+  if (sdrAgent && !String(sdrAgent.system_prompt || '').includes(customerLanguageMarker)) {
+    const existingPrompt = String(sdrAgent.system_prompt || '').trim();
+    const nextPrompt = existingPrompt ? `${existingPrompt}\n\n${customerLanguageInstruction}` : customerLanguageInstruction;
+    db.prepare('UPDATE agents SET system_prompt = ? WHERE id = ?').run(nextPrompt, sdrAgent.id);
+  }
+
   if (process.env.ZAPFLOW_SEED_EXAMPLES === '0' || !ehUnidadePrincipal()) return;
 
   // Seed example products (clearly labeled as examples)

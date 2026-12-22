@@ -15,7 +15,7 @@ verified: 2026-12-15
 
 ## Impacto previsto
 
-Simulação e WhatsApp usam o mesmo contexto em `processIncomingMessage`. O perfil da empresa e as instruções de agente entram apenas quando configurados. O modelo recebe apenas mensagens do cliente/equipe desde a última resposta da IA; respostas anteriores da IA e solicitações mais antigas ficam fora, e a mensagem atual entra uma vez. O catálogo e o contexto determinístico do pedido continuam sendo as fontes dos fatos comerciais. Se o provedor não produzir texto válido, o sistema registra o aviso para a equipe e não improvisa uma resposta ao cliente.
+Simulação e WhatsApp usam o mesmo contexto em `processIncomingMessage`. O perfil da empresa e as instruções de agente entram apenas quando configurados. O modelo recebe as mensagens do cliente/equipe desde a resposta anterior e a mensagem atual uma vez. Para uma resposta curta, pode receber a pergunta de esclarecimento anterior e o pedido do cliente que a originou; afirmações anteriores da IA e pedidos mais antigos não entram como fatos. O catálogo e o contexto determinístico do pedido continuam sendo as fontes dos fatos comerciais. Se o provedor não produzir texto válido, o sistema registra o aviso para a equipe e não improvisa uma resposta ao cliente.
 
 Consultas confirmáveis sobre pedido e aprovações mantêm seus fluxos determinísticos.
 
