@@ -826,8 +826,8 @@ export async function processIncomingMessage(contactId, text, { live = false, ex
   const exclusionSql = excluded.length ? ` AND id NOT IN (${excluded.map(() => '?').join(',')})` : '';
   const history = db
     .prepare(`SELECT sender, body FROM messages WHERE contact_id = ?${exclusionSql}
-      AND COALESCE(json_extract(meta_json, '$.aiFailed'), 0) = 0
-      ORDER BY created_at DESC, rowid DESC LIMIT 12`)
+      AND sender IN ('client', 'human', 'ai')
+      ORDER BY created_at DESC, rowid DESC LIMIT 24`)
     .all(contactId, ...excluded)
     .reverse();
 
@@ -941,10 +941,22 @@ Dossiê atual do cliente: ${JSON.stringify(dossier)}
 ${combinados ? `Combinados da equipe com este cliente (siga sempre; são para você se orientar, não os cite como lista):\n${combinados}\n` : ''}${packInsight ? `Informação externa consultada agora: ${packInsight}` : ''}
 ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
 
-  const aiMessages = history.map((m) => ({
-    role: m.sender === 'client' ? 'user' : 'assistant',
-    content: m.body,
-  }));
+  // Keep only customer/operator turns from the current exchange window. Prior
+  // AI replies are excluded as facts, and older customer requests before the
+  // last AI reply cannot leak into an unrelated new topic.
+  const lastAiReplyIndex = history.reduce((lastIndex, message, index) => message.sender === 'ai' ? index : lastIndex, -1);
+  const currentInputParts = new Set(String(text).split(/\r?\n/).map((part) => part.trim()).filter(Boolean));
+  const priorHistory = history
+    .slice(lastAiReplyIndex + 1)
+    .filter((message) => message.sender === 'client' || message.sender === 'human')
+    .filter((message) => !(message.sender === 'client' && currentInputParts.has(String(message.body || '').trim())));
+  const aiMessages = [
+    ...priorHistory.map((message) => ({
+      role: message.sender === 'client' ? 'user' : 'assistant',
+      content: message.body,
+    })),
+    { role: 'user', content: text },
+  ];
 
   const directReply = orderSupport.reply;
   const res = directReply ? { ok: false, text: directReply } : routingError ? { ok: false, error: unavailableAgent } : await callBYOK({
