@@ -3,6 +3,7 @@
 // (palavra-chave, boas-vindas, fora do horário) e, se nada bater, a IA.
 import { db, getSetting, setSetting, uid, unidadeAtualId, naUnidade } from './db.mjs';
 import { processIncomingMessage } from './ai.mjs';
+import { pauseForScopeReview } from './scope-review.mjs';
 import { contatoPorTelefone } from './telefone.mjs';
 import { claimApprovalContinuation, consumeApproval, getApproval, markContinuation, requireApprovalRecovery } from './human-approval.mjs';
 
@@ -469,6 +470,11 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
       console.error('[inbound] aviso de mensagem nova:', err?.message || err);
     }
   }
+
+  // Pause before any interpreter, canned reply, or LLM can answer an out-of-scope message.
+  const scopeReview = pauseForScopeReview(contact.id, body);
+  if (scopeReview?.scopeReview) return { contactId: contact.id, paused: true, scopeReview: true };
+  if (scopeReview?.alreadyPaused) return { contactId: contact.id, paused: true };
 
   // O cliente respondeu algo que o sistema perguntou (aprovação, aceite, nota): registra antes de qualquer automação.
   // Vale mesmo com um atendente na conversa: é a decisão do cliente, não uma conversa.

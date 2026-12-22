@@ -1504,6 +1504,8 @@ export default function App() {
       limparEnviado(para, text);
       await Promise.all([loadMessages(selectedContact.id), loadBootstrap()]);
       if (out.repetida) showToast('Essa mensagem já tinha saído agora há pouco.');
+      else if (out.simulated && out.scopeReview) showToast('IA pausada para revisão humana. Nenhuma resposta foi enviada.');
+      else if (out.simulated && out.paused) showToast('A IA está pausada nesta conversa. Nenhuma resposta foi enviada.');
       else if (out.simulated) showToast(`Respondido por ${out.aiReply?.agentName || 'Agente IA'}`);
       else showToast(out.sentViaWhatsApp ? 'Mensagem enviada no WhatsApp' : 'Salvo na conversa (ligue o QR para envio real)');
     } catch (err) {
@@ -2624,6 +2626,7 @@ export default function App() {
                         {(() => {
                           const until = selectedContact.ai_paused_until;
                           const paused = Boolean(until && Date.parse(until) > Date.now());
+                          const reviewPaused = paused && Date.parse(until!) - Date.now() > 365 * 24 * 3600_000;
                           const toggle = async () => {
                             const r = await fetch(`/api/contacts/${selectedContact.id}/automation`, {
                               method: 'POST',
@@ -2640,10 +2643,10 @@ export default function App() {
                               type="button"
                               style={{ minHeight: 34, padding: '4px 10px', fontSize: 12.5 }}
                               onClick={toggle}
-                              title={paused ? 'Atendente na conversa: a IA não responde até esse horário.' : 'Parar a IA e as respostas automáticas nesta conversa.'}
+                              title={reviewPaused ? 'A IA está pausada até a equipe revisar e retomar esta conversa.' : paused ? 'Atendente na conversa: a IA não responde até esse horário.' : 'Parar a IA e as respostas automáticas nesta conversa.'}
                             >
                               {paused
-                                ? `IA pausada até ${new Date(until!).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · Devolver para IA`
+                                ? reviewPaused ? 'IA pausada para revisão · Retomar IA' : `IA pausada até ${new Date(until!).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · Devolver para IA`
                                 : 'Pausar IA'}
                             </button>
                           );

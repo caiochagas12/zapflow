@@ -15,6 +15,7 @@ import { registerVerComoRoutes, verComoMiddleware } from './ver-como.mjs';
 import { nivelEmpresaMiddleware, registerPadroesRoutes } from './padroes.mjs';
 import { auditoriaMiddleware, registrarAuditoria } from './auditoria.mjs';
 import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, retryFailedAiTurn, continueAfterHumanApproval } from './inbound.mjs';
+import { pauseForScopeReview } from './scope-review.mjs';
 import {
   securityHeadersMiddleware,
   strictCorsMiddleware,
@@ -1404,6 +1405,16 @@ app.post('/api/contacts/:id/send', async (req, res) => {
       cid, contact.id, 'client', text, now
     );
     db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
+    const scopeReview = pauseForScopeReview(contact.id, text);
+    if (scopeReview?.scopeReview) {
+      return res.json({ ok: true, simulated: true, paused: true, scopeReview: true, aiReply: null });
+    }
+    if (scopeReview?.alreadyPaused) {
+      return res.json({ ok: true, simulated: true, paused: true, aiReply: null });
+    }
+    if (contact.ai_paused_until && Date.parse(contact.ai_paused_until) > Date.now()) {
+      return res.json({ ok: true, simulated: true, paused: true, aiReply: null });
+    }
     const aiReply = await processIncomingMessage(contact.id, text);
     return res.json({ ok: true, simulated: true, aiReply });
   }
