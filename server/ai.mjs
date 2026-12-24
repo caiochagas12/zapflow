@@ -1196,10 +1196,12 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const imageConfirmationTurn = imageAlreadyReceived && hasKnownOrderContext && /\b(?:essa mesma|e essa|isso mesmo|e isso|sim,? s[ãa]o)\b/i.test(text);
   const checklistReply = nextOrderChecklistReply({
     currentText: text,
-    customerMessages: fullHistory.filter((message) => message.sender === 'client').map((message) => {
+    customerMessages: fullHistory.flatMap((message, index) => {
+      if (message.sender !== 'client') return [];
       let meta = {};
       try { meta = JSON.parse(message.meta_json || '{}'); } catch {}
-      return { body: message.body, hasImage: Boolean(meta.imageUrl) };
+      const previous = fullHistory[index - 1];
+      return [{ body: message.body, hasImage: Boolean(meta.imageUrl), answersQuantity: previous?.sender === 'ai' && previous.body === 'Qual quantidade você precisa?' }];
     }),
     aiMessages: fullHistory.filter((message) => message.sender === 'ai'),
     products,

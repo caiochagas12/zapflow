@@ -1,0 +1,216 @@
+const normalize = (value) => String(value || '').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^\p{Letter}\p{Number}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+
+const PRODUCT_WORDS = new Set(['personalizada', 'personalizado', 'personalizadas', 'personalizados', 'customizada', 'customizado', 'unidade', 'unidades', 'com', 'para', 'de', 'da', 'do', 'folha', 'folhas']);
+const FIELD_PROMPTS = {
+  quantidade: 'Qual quantidade você precisa?',
+  arte: 'Pode nos enviar a arte quando desejar.',
+  pagamento: 'Qual forma de pagamento você prefere?',
+  especificacoes: 'Quais detalhes você quer definir para esse produto?',
+};
+
+function aliasesFor(product) {
+  const tokens = normalize(product?.name).split(' ').filter((token) => token.length > 2 && !PRODUCT_WORDS.has(token));
+  return tokens.flatMap((token) => [token, token.endsWith('s') ? token : `${token}s`]);
+}
+
+function productMentions(text, product) {
+  const words = normalize(text).split(' ');
+  const productWords = normalize(product?.name).split(' ').filter((token) => token.length > 2 && !PRODUCT_WORDS.has(token));
+  return productWords.length > 0 && productWords.every((token) => words.includes(token) || words.includes(token.endsWith('s') ? token : `${token}s`));
+}
+
+function quantityForProduct(customerMessages, product) {
+  const aliases = aliasesFor(product).map((alias) => alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const aliasesPattern = aliases.length ? `(?:${aliases.join('|')})` : '';
+  for (const message of [...customerMessages].reverse()) {
+    const body = normalize(typeof message === 'object' ? message?.body : message);
+    const match = body.match(new RegExp(`\\b(\\d{1,3})\\s*(?:unidades?\\s+de\\s+|de\\s+)?${aliasesPattern}\\b`, 'i'));
+    if (match) return Number(match[1]);
+  }
+  return null;
+}
+
+function rulesChecklist(product, serviceRules) {
+  const rules = String(serviceRules || '').normalize('NFD').replace(/\p{Diacritic}/gu, '');
+  const words = aliasesFor(product).filter((word) => word.length > 3);
+  const heading = words.find((word) => new RegExp(`(?:^|\\b)${word}s?\\s*:\\s*checklist`, 'i').test(rules));
+  const section = heading
+    ? rules.match(new RegExp(`(?:^|\\b)${heading}s?\\s*:\\s*checklist\\s*:\\s*([^\\n.;]+)`, 'i'))?.[1] || ''
+    : '';
+  const normalized = normalize(section);
+  const fields = ['quantidade', 'arte', 'pagamento', 'especificacoes'].filter((field) => {
+    if (field === 'especificacoes') return /especificacao|tamanho|cor|material|modelo/.test(normalized);
+    return normalized.includes(field);
+  });
+  // Entrega/retirada é etapa posterior. O fechamento inicial exige arte, quantidade e pagamento.
+  return fields.length ? fields : ['quantidade', 'arte', 'pagamento'];
+}
+
+function paymentMethodFromTexts(texts) {
+  for (const raw of [...texts].reverse()) {
+    const original = String(typeof raw === 'object' ? raw?.body : raw || '');
+    if (original.includes('?')) continue;
+    const text = normalize(original);
+    if (/\b(?:pix|por pix|no pix mesmo)\b/.test(text)) return 'PIX';
+    if (/\b(?:cartao|debito|credito)\b/.test(text)) return 'cartão';
+    if (/\b(?:dinheiro|transferencia)\b/.test(text)) return text.includes('transferencia') ? 'transferência' : 'dinheiro';
+  }
+  return null;
+}
+
+function customerHasArt(texts, hasImage) {
+  return Boolean(hasImage || texts.some((message) => typeof message === 'object' && message?.hasImage));
+}
+
+function configuredPixDiscount(profile) {
+  const percent = Number(profile?.pixDiscountPercent ?? profile?.pix_discount_percent);
+  if (Number.isFinite(percent) && percent > 0 && percent <= 100) return { type: 'percent', value: percent };
+  const fixed = Number(profile?.pixDiscountAmount ?? profile?.pix_discount_amount);
+  if (Number.isFinite(fixed) && fixed > 0) return { type: 'fixed', value: Math.round(fixed * 100) };
+  const rules = String(profile?.serviceRules || '').normalize('NFD').replace(/\p{Diacritic}/gu, '');
+  const line = rules.split(/[\n.;]+/).find((part) => /pix/i.test(part) && /desconto/i.test(part));
+  if (!line) return null;
+  const percentMatch = line.match(/(\d{1,2}(?:[,.]\d+)?)\s*%/);
+  if (percentMatch) {
+    const configuredPercent = Number(percentMatch[1].replace(',', '.'));
+    if (configuredPercent > 0 && configuredPercent <= 100) return { type: 'percent', value: configuredPercent };
+  }
+  const fixedMatch = line.match(/r\$\s*(\d+(?:[,.]\d{1,2})?)/i);
+  if (fixedMatch) {
+    const amount = Number(fixedMatch[1].replace(',', '.'));
+    if (amount > 0) return { type: 'fixed', value: Math.round(amount * 100) };
+  }
+  return null;
+}
+
+function money(cents) {
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100).replace(/\u00a0/g, ' ');
+}
+
+function orderConfirmation(products, customerTexts, profile) {
+  const allText = customerTexts.map((message) => typeof message === 'object' ? message?.body : message).join(' ');
+  const matches = products.filter((product) => productMentions(allText, product));
+  if (!matches.length) return 'Preciso confirmar o produto e o valor com a equipe antes de fechar o pedido.';
+  const payment = paymentMethodFromTexts(customerTexts);
+  let totalCents = 0;
+  const summary = [];
+  for (const product of matches) {
+    const quantity = quantityForProduct(customerTexts, product);
+    const activeVariants = (product.variants || []).filter((variant) => variant.active !== false);
+    const normalizedTexts = normalize(allText);
+    const selectedVariant = activeVariants.find((variant) => normalize(variant.name) && normalizedTexts.includes(normalize(variant.name)));
+    const price = Number(selectedVariant?.price ?? product.price);
+    if (!quantity || !Number.isFinite(price) || price <= 0 || (activeVariants.length > 0 && !selectedVariant)) {
+      return 'Preciso confirmar a variação e o preço do produto com a equipe antes de fechar o valor.';
+    }
+    totalCents += Math.round(price * 100) * quantity;
+    summary.push(`${quantity} ${quantity === 1 ? 'unidade' : 'unidades'} de ${product.name}`);
+  }
+  let discountedCents = totalCents;
+  let discountText = '';
+  if (payment === 'PIX') {
+    const discount = configuredPixDiscount(profile);
+    if (discount) {
+      const discountCents = discount.type === 'percent'
+        ? Math.min(totalCents, Math.round(totalCents * discount.value / 100))
+        : Math.min(totalCents, discount.value);
+      discountedCents -= discountCents;
+      discountText = ` com desconto de ${money(discountCents)} no PIX`;
+    }
+  }
+  const depositCents = Math.ceil(discountedCents / 2);
+  return `Confirmando: ${summary.join(', ')}; pagamento via ${payment || 'a combinar'}. Total${discountText}: ${money(discountedCents)}. Sinal de 50%: ${money(depositCents)}. Está correto?`;
+}
+
+function isConfirmationReply(text) {
+  return /^(?:sim|(?:sim )?(?:confirmo|confirmado|correto|isso (?:mesmo|msm)|pode seguir|pode fazer|fechado|esta certo|pode confirmar))$/.test(normalize(text));
+}
+
+function isRejectionReply(text) {
+  return /^(?:n[aã]o|est[aá] errado|corrige|precisa corrigir|muda)(?:\b|[.!\s])/i.test(String(text || '').trim());
+}
+
+export function catalogPriceReply({ currentText = '', products = [], companyProfile = {} } = {}) {
+  const text = String(currentText || '');
+  const normalized = normalize(text);
+  const asksPrice = /\bquanto\s+(?:fica|ficam|custa|custam|sai|saem|da|dao)\b|\b(?:fica|ficam|custa|custam|sai|saem|da|dao)\s+quanto\b|\b(?:qual|quais)\s+(?:e\s+)?(?:o\s+)?(?:preco|valor|total)\b|\b(?:me\s+passa|me\s+diz|manda)\s+(?:o\s+)?(?:preco|valor|total)\b/.test(normalized);
+  if (!asksPrice) return '';
+  const matches = products.filter((product) => productMentions(text, product));
+  if (!matches.length) return '';
+  let totalCents = 0;
+  for (const product of matches) {
+    const quantity = quantityForProduct([text], product);
+    const activeVariants = (product.variants || []).filter((variant) => variant.active !== false);
+    const selectedVariant = activeVariants.find((variant) => normalize(variant.name) && normalized.includes(normalize(variant.name)));
+    const price = Number(selectedVariant?.price ?? product.price);
+    if (!quantity || !Number.isFinite(price) || price <= 0 || (activeVariants.length > 0 && !selectedVariant)) return '';
+    totalCents += Math.round(price * 100) * quantity;
+  }
+  if (/\bpix\b/.test(normalized)) {
+    const discount = configuredPixDiscount(companyProfile);
+    if (discount) {
+      const discountCents = discount.type === 'percent'
+        ? Math.min(totalCents, Math.round(totalCents * discount.value / 100))
+        : Math.min(totalCents, discount.value);
+      totalCents -= discountCents;
+    }
+    return `No PIX, ficam ${money(totalCents)} no total.`;
+  }
+  return `Ficam ${money(totalCents)} no total.`;
+}
+
+/** Advances the order checklist from actual uploaded artwork, quantity, and an explicit payment choice. */
+export function nextOrderChecklistReply({ currentText = '', customerMessages = [], aiMessages = [], products = [], companyProfile = {}, hasCurrentImage = false, allowUnquantifiedProduct = false, checklistOrder = null } = {}) {
+  const customers = [...customerMessages, currentText]
+    .map((message) => typeof message === 'object' ? message : { body: message, hasImage: false })
+    .filter((message) => message?.body || message?.hasImage);
+  const assistant = Array.isArray(aiMessages) ? aiMessages : [];
+  const lastAi = String(assistant.at(-1)?.body || assistant.at(-1)?.content || '');
+  const normalizedLastAi = normalize(lastAi);
+  const asksForMore = /precisa de mais alguma coisa|mais alguma coisa voce precisa|precisa de mais algo/.test(normalizedLastAi);
+  const awaitingConfirmation = /confirmando/.test(normalizedLastAi) && /esta correto/.test(normalizedLastAi);
+  const checklistQuestion = /forma de pagamento|pode nos enviar a arte|pode enviar a arte|qual quantidade voce precisa|detalhes.*produto|confirmando/.test(normalizedLastAi);
+  const selectedProducts = products.filter((product) => productMentions(customers.map((message) => message.body).join(' '), product));
+  const quantityAnswer = selectedProducts.length === 1 && normalizedLastAi === normalize(FIELD_PROMPTS.quantidade)
+    && /^[1-9]\d{0,2}$/.test(String(currentText).trim());
+  if (quantityAnswer) customers.push({ body: `${String(currentText).trim()} ${selectedProducts[0].name}` });
+  if (selectedProducts.length === 1) {
+    for (const message of customers) {
+      if (message.answersQuantity && /^[1-9]\d{0,2}$/.test(String(message.body).trim())) {
+        const index = customers.indexOf(message);
+        customers[index] = { ...message, body: `${message.body.trim()} ${selectedProducts[0].name}` };
+      }
+    }
+  }
+  const hasOrderStart = selectedProducts.length > 0 && (allowUnquantifiedProduct || selectedProducts.some((product) => quantityForProduct(customers, product)));
+  if (!hasOrderStart) return '';
+
+  if (awaitingConfirmation) {
+    if (isConfirmationReply(currentText)) return 'Pedido confirmado. Vou passar para a equipe continuar.';
+    if (isRejectionReply(currentText)) return 'Sem problema. O que precisa ser ajustado?';
+    return 'Você confirma os dados do pedido ou quer ajustar algo?';
+  }
+  if (asksForMore) {
+    const current = normalize(currentText);
+    if (/\b(?:sim|preciso|quero|mais um|tambem)\b/.test(current)) return 'O que mais você precisa?';
+    if (/\b(?:nao|so isso|por enquanto nao)\b/.test(current)) return orderConfirmation(selectedProducts, customers, companyProfile);
+    return '';
+  }
+  if (String(currentText).includes('?') && !checklistQuestion) return '';
+  const anyImage = hasCurrentImage || customers.some((message) => message.hasImage);
+  const checklist = Array.isArray(checklistOrder) ? checklistOrder : rulesChecklist(selectedProducts[0], companyProfile?.serviceRules);
+  const states = {
+    quantidade: selectedProducts.every((product) => quantityForProduct(customers, product)),
+    arte: customerHasArt(customers, anyImage),
+    pagamento: Boolean(paymentMethodFromTexts(customers)),
+    especificacoes: customers.some((message) => /\b(?:tamanho|cor|material|modelo|acabamento|medida)\b/i.test(message.body)),
+  };
+  const next = checklist.find((field) => !states[field]);
+  if (!next) return orderConfirmation(selectedProducts, customers, companyProfile);
+  const nextReply = FIELD_PROMPTS[next];
+  if (quantityAnswer && next === 'pagamento') {
+    const quote = catalogPriceReply({ currentText: `Quanto custa ${currentText} ${selectedProducts[0].name}?`, products: selectedProducts, companyProfile });
+    if (quote) return `${quote} ${nextReply}`;
+  }
+  return hasCurrentImage ? `Recebi a arte, obrigado. ${nextReply}` : nextReply;
+}
