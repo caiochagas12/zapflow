@@ -20,7 +20,7 @@ FROM node:24-bookworm-slim AS runtime
 # python3: motor de propostas e contratos (só biblioteca padrão)
 # poppler-utils: pdftotext, para importar relatórios de anúncios em PDF
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 poppler-utils \
+    && apt-get install -y --no-install-recommends python3 poppler-utils tesseract-ocr tesseract-ocr-por tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \

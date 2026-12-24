@@ -14,8 +14,9 @@ import { registerPerfilRoutes } from './perfil.mjs';
 import { registerVerComoRoutes, verComoMiddleware } from './ver-como.mjs';
 import { nivelEmpresaMiddleware, registerPadroesRoutes } from './padroes.mjs';
 import { auditoriaMiddleware, registrarAuditoria } from './auditoria.mjs';
-import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, retryFailedAiTurn, continueAfterHumanApproval } from './inbound.mjs';
-import { pauseForScopeReview } from './scope-review.mjs';
+import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, resumePendingAutomation, retryFailedAiTurn, recoverDueAiTurns, continueAfterHumanApproval } from './inbound.mjs';
+import { reviewInbound } from './scope-review.mjs';
+import { inspectSecurity } from './security-guard.mjs';
 import {
   securityHeadersMiddleware,
   strictCorsMiddleware,
@@ -1401,11 +1402,11 @@ app.post('/api/contacts/:id/send', async (req, res) => {
   const now = new Date().toISOString();
   if (mode === 'simulate_client') {
     const cid = uid('msg');
-    db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, created_at) VALUES (?, ?, ?, NULL, ?, ?)').run(
-      cid, contact.id, 'client', text, now
+    db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?)').run(
+      cid, contact.id, 'client', text, JSON.stringify({ simulated: true }), now
     );
     db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
-    const scopeReview = pauseForScopeReview(contact.id, text);
+    const scopeReview = await reviewInbound(contact.id, text, cid);
     if (scopeReview?.scopeReview) {
       return res.json({ ok: true, simulated: true, paused: true, scopeReview: true, aiReply: null });
     }
@@ -1416,7 +1417,10 @@ app.post('/api/contacts/:id/send', async (req, res) => {
       return res.json({ ok: true, simulated: true, paused: true, aiReply: null });
     }
     const aiReply = await processIncomingMessage(contact.id, text);
-    return res.json({ ok: true, simulated: true, aiReply });
+    const updatedContact = aiReply?.handoffToHuman
+      ? db.prepare('SELECT ai_paused_until FROM contacts WHERE id = ?').get(contact.id)
+      : null;
+    return res.json({ ok: true, simulated: true, aiReply, paused: Boolean(aiReply?.handoffToHuman), aiPausedUntil: updatedContact?.ai_paused_until || null });
   }
 
   // Quem escreveu fica na mensagem. Número com "assinar" manda o nome do atendente em cima.
@@ -1447,22 +1451,32 @@ app.post('/api/contacts/:id/send', async (req, res) => {
 });
 
 // Pausar ou devolver a conversa para a automação (botão na conversa).
-app.post('/api/contacts/:id/automation', (req, res) => {
-  const contact = db.prepare('SELECT id FROM contacts WHERE id = ?').get(req.params.id);
+app.post('/api/contacts/:id/automation', async (req, res) => {
+  const contact = db.prepare('SELECT id, ai_paused_until FROM contacts WHERE id = ?').get(req.params.id);
   if (!contact) return res.status(404).json({ ok: false, error: 'Contato não encontrado' });
   if (req.body?.paused) {
     const until = pauseAutomation(contact.id, req.body?.hours ?? (getAutoReplyConfig().humanPauseHours || 12));
     return res.json({ ok: true, aiPausedUntil: until });
   }
-  resumeAutomation(contact.id);
-  res.json({ ok: true, aiPausedUntil: null });
+  const resumed = resumeAutomation(contact.id);
+  if (resumed.scopeReviewBlocked) {
+    return res.json({ ok: true, aiPausedUntil: contact.ai_paused_until, resumedTurn: false, scopeReviewBlocked: true, scopeReviewReason: resumed.reason });
+  }
+  let continuation = null;
+  if (resumed.pendingText) {
+    continuation = await resumePendingAutomation(contact.id, resumed, async (text) => {
+      const result = await sendWhatsAppText(contact.phone, text, { typing: false });
+      return { ...result, sent: Boolean(result.sent ?? result.sentViaWhatsApp) };
+    });
+  }
+  res.json({ ok: true, aiPausedUntil: null, resumedTurn: Boolean(continuation?.resumed), simulated: Boolean(continuation?.simulated), aiFailed: continuation?.aiFailed || null });
 });
 
 app.post('/api/contacts/:id/ai-retry', async (req, res) => {
   const contact = db.prepare('SELECT id, phone FROM contacts WHERE id = ?').get(req.params.id);
   if (!contact) return res.status(404).json({ ok: false, error: 'Contato não encontrado' });
-  const result = await retryFailedAiTurn(contact.id, String(req.body?.messageId || ''), async (text) => {
-    const wa = await sendWhatsAppText(contact.phone, text, { typing: false });
+  const result = await retryFailedAiTurn(contact.id, String(req.body?.messageId || ''), async (text, _contact, numeroId) => {
+    const wa = await sendWhatsAppText(contact.phone, text, { typing: false, numeroId });
     return { ...wa, sent: Boolean(wa.sent ?? wa.sentViaWhatsApp) };
   });
   if (!result.ok) return res.status(result.busy || result.stale ? 409 : 400).json(result);
@@ -1504,6 +1518,9 @@ app.post('/api/contacts/:id/audio-upload', async (req, res) => {
 
 // --- Upload e reconhecimento de FOTO (Visão IA) ---
 async function analyzeImageWithVision(dataUrl, caption = '') {
+  const screened = await inspectSecurity({ text: caption, imageDataUrl: dataUrl });
+  if (screened.blocked) return { ok: false, summary: '', provider: 'security-review' };
+  caption = screened.text;
   const aiCfg = getSetting('ai_config', {});
   const prompt = `Analise esta imagem enviada em um atendimento comercial no WhatsApp (pode ser comprovante Pix, produto, documento, print de erro ou orçamento). Responda em português de forma objetiva em 2 a 4 linhas: o que aparece na imagem e qual ação sugerida.${caption ? `\nLegenda do cliente: ${caption}` : ''}`;
 
@@ -1587,15 +1604,32 @@ app.post('/api/contacts/:id/image-upload', async (req, res) => {
   const imageUrl = `/api/media/${file}`;
   const now = new Date().toISOString();
   const sender = mode === 'simulate_client' ? 'client' : 'human';
-  const vision = await analyzeImageWithVision(dataUrl, caption);
-
+  const useOllamaVision = getSetting('ai_config', {}).provider === 'ollama';
   const mid = uid('msg');
-  const meta = { imageUrl, caption, visionSummary: vision.summary, visionProvider: vision.provider };
-  db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+  if (sender === 'client') {
+    db.prepare("INSERT INTO messages (id,contact_id,sender,body,meta_json,created_at) VALUES (?,?,'client',?,?,?)")
+      .run(mid, contact.id, caption || 'Foto enviada', JSON.stringify({ imageUrl, caption, simulated: true }), now);
+    const review = await reviewInbound(contact.id, caption, mid, dataUrl);
+    if (review || Date.parse(contact.ai_paused_until) > Date.now()) {
+      return res.json({ ok: true, simulated: true, paused: true, scopeReview: Boolean(review), messageId: mid, imageUrl });
+    }
+  }
+  const vision = useOllamaVision
+    ? { ok: true, summary: '', provider: 'ollama-vision' }
+    : await analyzeImageWithVision(dataUrl, caption);
+
+  const meta = { imageUrl, caption, visionSummary: vision.summary, visionProvider: vision.provider, simulated: sender === 'client' };
+  if (sender === 'client') db.prepare('UPDATE messages SET meta_json=? WHERE id=?').run(JSON.stringify(meta), mid);
+  else db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     mid, contact.id, sender, sender === 'human' ? 'Você' : contact.name, caption || 'Foto enviada', JSON.stringify(meta), now
   );
 
   // Se o cliente mandou a foto, a IA já responde automaticamente com a leitura da imagem
+  if (sender === 'client' && useOllamaVision) {
+    const reply = await processIncomingMessage(contact.id, caption || 'O cliente enviou uma imagem.', { imageDataUrl: dataUrl });
+    db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(new Date().toISOString(), contact.id);
+    return res.json({ ok: true, messageId: mid, imageUrl, vision, reply: reply?.replyText || null, aiFailed: reply?.aiFailed || null });
+  }
   if (sender === 'client') {
     const aiTime = new Date(Date.now() + 300).toISOString();
     db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
@@ -2264,6 +2298,21 @@ app.listen(PORT, HOST, () => {
   // O número por QR é da unidade principal: a reconexão roda dentro dela.
   // Cada número por QR de cada unidade volta no próprio processo.
   if (process.env.NODE_ENV !== 'test') {
+    let recovering = false;
+    setInterval(async () => {
+      if (recovering) return;
+      recovering = true;
+      try {
+        for (const unitId of idsDasUnidadesAtivas()) {
+          await naUnidade(unitId, () => recoverDueAiTurns((text, contact, numeroId) =>
+            sendWhatsAppText(contact.phone, text, { typing: false, numeroId })));
+        }
+      } catch (err) {
+        console.error('[IA] falha na recuperação automática:', err?.message);
+      } finally {
+        recovering = false;
+      }
+    }, 10000).unref();
     for (const unidadeId of idsDasUnidadesAtivas()) {
       try {
         retomarNumerosDaUnidade(unidadeId);
