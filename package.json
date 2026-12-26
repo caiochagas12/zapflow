@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "start": "node server/index.mjs",
     "test": "node scripts/run-tests.mjs",
+    "test:clara-eval": "node scripts/eval-clara-50.mjs",
     "e2e:r07.2a": "node scripts/e2e-r07-2a.mjs",
     "e2e:r07.2c": "node scripts/e2e-r07-2c.mjs",
     "migration:r07.3": "node scripts/migration-r07-3.mjs",
