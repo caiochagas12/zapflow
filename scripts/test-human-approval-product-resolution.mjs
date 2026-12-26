@@ -58,8 +58,8 @@ let turn = 0;
 const ai = ligarIaSimulada({ resposta: (body) => {
   turn += 1;
   assert.match(body.system, new RegExp(`\\[productId: ${product.id}\\]`));
-  if (turn === 1) return 'As 10 canecas personalizadas ficam por R$ 22 a unidade.';
-  assert.match(JSON.stringify(body.messages), /10 canecas personalizadas ficam por R\$ 22/);
+  assert.equal(turn, 1, 'a cotação do catálogo não chama o modelo; ele só é chamado para o pedido de desconto');
+  assert.match(JSON.stringify(body.messages), /Ficam R\$ 220,00 no total\./);
   return JSON.stringify({
     kind: 'approval_request',
     category: 'discount',
@@ -75,7 +75,7 @@ const ai = ligarIaSimulada({ resposta: (body) => {
 try {
   clientMessage('Quanto ficam 10 canecas personalizadas?', 0);
   const identification = await processIncomingMessage(contactId, 'Quanto ficam 10 canecas personalizadas?', { live: true });
-  assert.match(identification.replyText, /10 canecas personalizadas.*R\$ 22/i);
+  assert.equal(identification.replyText, 'Ficam R$ 220,00 no total.', 'usa somente o produto citado; não soma a variação premium nem acrescenta detalhes ao preço');
 
   clientMessage('Consegue um desconto para as 10?', 2_000);
   const discount = await processIncomingMessage(contactId, 'Consegue um desconto para as 10?', { live: true });
@@ -90,7 +90,7 @@ try {
   assert.equal(approval.requested.productId, product.id);
   assert.equal(approval.original.amount, 22);
   assert.equal(approval.requested.amount, 20);
-  assert.equal(ai.chamadas.length, 2);
+  assert.equal(ai.chamadas.length, 1, 'preço vindo do catálogo não chama o LLM; só o pedido de desconto usa o modelo');
   assert.equal(leaksInternalPrompt(`Use o produto ${product.id}`, null, [product.id]), true);
 
   const invented = validateApprovalRequest({
@@ -124,6 +124,7 @@ try {
   assert.equal(staleRequest.ok, true);
   db.prepare('UPDATE products SET price = ? WHERE id = ?').run(45, staleProduct.id);
   assert.throws(() => decideApproval({ contactId: staleContact, approvalId: staleRequest.approval.id, action: 'approve', expectedVersion: staleRequest.approval.version, body: {}, req: ownerReq }), (error) => error.code === 'CATALOGO_OBSOLETO');
+  assert.deepEqual(getApproval(staleRequest.approval.id), staleRequest.approval, 'rejeição de catálogo obsoleto não modifica a decisão pendente');
 
   const disabledProduct = createCatalogProduct({ name: 'Produto desativado após pedido', category: 'Teste', description: 'Fictício', price: 30, cost: 8, stock: 10, track_stock: true, item_type: 'physical', unit: 'un' });
   const disabledContact = uid('cnt');
@@ -132,6 +133,7 @@ try {
   const disabledRequest = registerApprovalRequest({ contactId: disabledContact, agent, products: listCatalogProducts(), contract: { kind: 'approval_request', category: 'discount', summary: 'Cliente pediu desconto para produto desativado.', productId: disabledProduct.id, original: {}, requested: { amount: 25 } } });
   db.prepare('UPDATE products SET active = 0 WHERE id = ?').run(disabledProduct.id);
   assert.throws(() => decideApproval({ contactId: disabledContact, approvalId: disabledRequest.approval.id, action: 'approve', expectedVersion: disabledRequest.approval.version, body: {}, req: ownerReq }), (error) => error.code === 'CATALOGO_OBSOLETO');
+  assert.deepEqual(getApproval(disabledRequest.approval.id), disabledRequest.approval, 'rejeição de catálogo obsoleto não modifica a decisão pendente');
 
   const removedProduct = createCatalogProduct({ name: 'Produto removido após pedido', category: 'Teste', description: 'Fictício', price: 28, cost: 7, stock: 10, track_stock: true, item_type: 'physical', unit: 'un' });
   const removedContact = uid('cnt');
@@ -140,6 +142,7 @@ try {
   const removedRequest = registerApprovalRequest({ contactId: removedContact, agent, products: listCatalogProducts(), contract: { kind: 'approval_request', category: 'discount', summary: 'Cliente pediu desconto para produto removido.', productId: removedProduct.id, original: {}, requested: { amount: 23 } } });
   db.prepare('DELETE FROM products WHERE id = ?').run(removedProduct.id);
   assert.throws(() => decideApproval({ contactId: removedContact, approvalId: removedRequest.approval.id, action: 'approve', expectedVersion: removedRequest.approval.version, body: {}, req: ownerReq }), (error) => error.code === 'CATALOGO_OBSOLETO');
+  assert.deepEqual(getApproval(removedRequest.approval.id), removedRequest.approval, 'rejeição de catálogo obsoleto não modifica a decisão pendente');
 
   const continuedProduct = createCatalogProduct({ name: 'Produto alterado após aprovação', category: 'Teste', description: 'Fictício', price: 50, cost: 12, stock: 10, track_stock: true, item_type: 'physical', unit: 'un' });
   const continuedContact = uid('cnt');
@@ -148,8 +151,29 @@ try {
   const continuedRequest = registerApprovalRequest({ contactId: continuedContact, agent, products: listCatalogProducts(), contract: { kind: 'approval_request', category: 'discount', summary: 'Cliente pediu desconto para produto alterado.', productId: continuedProduct.id, original: {}, requested: { amount: 45 } } });
   const continuedApproval = decideApproval({ contactId: continuedContact, approvalId: continuedRequest.approval.id, action: 'approve', expectedVersion: continuedRequest.approval.version, body: {}, req: ownerReq });
   db.prepare('UPDATE products SET price = ? WHERE id = ?').run(55, continuedProduct.id);
-  const continuation = await continueAfterHumanApproval(continuedApproval.id, async () => { throw new Error('não deveria chamar o transporte'); });
-  assert.equal(continuation.stale, true);
+  const approvedMessages = db.prepare('SELECT COUNT(*) n FROM messages WHERE contact_id=?').get(continuedContact).n;
+  const approvedCalls = ai.chamadas.length;
+  let transportCalls = 0;
+  const transport = async () => { transportCalls++; return { sent: true }; };
+  const assertStale = async () => {
+    const continuation = await continueAfterHumanApproval(continuedApproval.id, transport);
+    assert.equal(continuation.stale, true);
+    assert.equal(continuation.ok, false);
+    assert.equal(transportCalls, 0, 'oferta obsoleta não chega ao transporte');
+    assert.equal(ai.chamadas.length, approvedCalls, 'oferta obsoleta não gera novo turno no modelo');
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM messages WHERE contact_id=?').get(continuedContact).n, approvedMessages);
+    const state = getApproval(continuedApproval.id);
+    assert.equal(state.status, 'approved');
+    assert.equal(state.continuationStatus, 'stale');
+    assert.equal(state.version, continuedApproval.version);
+    assert.deepEqual(state.decision, continuedApproval.decision);
+    assert.equal(state.consumedAt, null);
+    assert.equal(state.continuationAttempts, continuedApproval.continuationAttempts);
+  };
+  await assertStale();
+  await assertStale();
+  db.prepare('UPDATE products SET price = ? WHERE id = ?').run(50, continuedProduct.id);
+  await assertStale();
 } finally {
   ai.desligar();
 }

@@ -7,7 +7,7 @@ verified: 2026-12-15
 ---
 # Aprovação humana comercial
 
-`server/human-approval.mjs` instala e migra a tabela `human_approvals` por unidade. Cada registro liga contato, turno, agente, categoria, termos originais/solicitados, versão, decisão e estado de continuação. O fingerprint único deduplica solicitações pendentes; `consumed_at`/`consumed_message_id` garantem consumo único.
+`server/human-approval.mjs` instala e migra a tabela `human_approvals` por unidade. Cada registro liga contato, turno, agente, categoria, termos originais/solicitados, versão, decisão e estado de continuação. O fingerprint único deduplica solicitações pendentes; `consumed_at`/`consumed_message_id` garantem consumo único. Uma continuação consumida permanece `sent`: uma nova tentativa (inclusive após mudança de catálogo, turno ou pausa) não altera estado/mensagem de entrega nem chama IA ou transporte. A atualização de estado só alcança registros não consumidos; a recuperação tardia de um envio confirmado não cria alerta de entrega incerta. [EVAL de replay](../../../scripts/test-human-approval.mjs).
 
 ## Contrato efetivo
 
@@ -16,3 +16,6 @@ As cinco categorias são `discount`, `deadline`, `availability`, `payment` e `ou
 O módulo preserva recuperação após reinício e entrega ambígua: estados `generating`/`generated` sem mensagem exigem retomada; envio incerto gera `recovery_required` e aviso interno, bloqueando reenvio inseguro.
 
 **Privacidade e escopo.** IDs são contexto interno: `leaksInternalPrompt` bloqueia sua saída e as mensagens de cliente não os incluem. Não há resolução aproximada por nome; nomes semelhantes exigem que o modelo selecione um ID exato listado. A superfície visual está em `src/App.tsx` e os testes em `scripts/test-human-approval*.mjs`.
+
+
+O contexto do modelo distingue instruções do contrato e dados selecionados de pendências/decisões. Os dados são transferidos em `serverApprovalData`, no contexto de mensagens, e não concedem autoridade. Sem uma decisão vigente vinculada ao contato, um contrato `authorized_reply` é recusado mesmo que tenha formato válido. A validação determinística e a geração do texto autorizado continuam no servidor. [EVAL de segurança](../../../scripts/test-security-indirect-context.mjs) e [EVAL de aprovação legítima](../../../scripts/test-human-approval.mjs).

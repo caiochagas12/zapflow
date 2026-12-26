@@ -1443,8 +1443,8 @@ export function KanbanModule({
               )}
               {assetOrder.production?.lines?.filter(line => !exchangedLineIds.includes(line.id)).map((line) => (
                 <div key={line.id}>
-                  <div><strong>{line.item_name}</strong><small>{line.ordered_qty > 0 && line.cancelled_qty >= line.ordered_qty ? "Cancelado" : line.ordered_qty > 0 && line.remaining_qty === 0 ? <span className="kb-order-stage is-complete">Pronto</span> : <>{line.remaining_qty ?? line.ordered_qty} pendentes de {line.ordered_qty}</>}</small></div>
-                  {assetOrder.production?.mode === 'item' && (line.remaining_qty ?? (line.ordered_qty - line.completed_qty - line.cancelled_qty)) > 0 && <select title="Etapa no Kanban" aria-label={`Etapa de produção de ${line.item_name}`} value={line.production_stage} disabled={assetBusy || assetOrder.op_stage === 'cancelado' || productionBusyLine === line.id} onChange={(e) => void moveProductionLine(line.id, e.target.value)}>
+                  <div><strong>{line.item_name}</strong><small>{line.ordered_qty > 0 && (line.cancelled_qty ?? 0) >= line.ordered_qty ? "Cancelado" : line.ordered_qty > 0 && line.remaining_qty === 0 ? <span className="kb-order-stage is-complete">Pronto</span> : <>{line.remaining_qty ?? line.ordered_qty} pendentes de {line.ordered_qty}</>}</small></div>
+                  {assetOrder.production?.mode === 'item' && (line.remaining_qty ?? (line.ordered_qty - (line.completed_qty ?? 0) - (line.cancelled_qty ?? 0))) > 0 && <select title="Etapa no Kanban" aria-label={`Etapa de produção de ${line.item_name}`} value={line.production_stage} disabled={assetBusy || assetOrder.op_stage === 'cancelado' || productionBusyLine === line.id} onChange={(e) => void moveProductionLine(line.id, e.target.value)}>
                     {operationalStages.filter((stage) => stage.id !== 'cancelado' && stage.enabled !== false).map((stage) => <option key={stage.id} value={stage.id}>{stage.label}</option>)}
                   </select>}
                   <form className="kb-production-quantity-form" key={`${line.completed_qty}-${line.cancelled_qty}`} onSubmit={(e) => {

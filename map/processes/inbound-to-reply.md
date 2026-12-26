@@ -33,10 +33,44 @@ Imagem verificada recebida do cliente entra no turno da Clara, inclusive sem leg
 
 Travas operacionais usam `guardrails_config` do ConnectionsHub. Sem configuração salva, o comportamento permanece antigo. Ao salvar uma trava pela primeira vez, somente a trava editada passa a valer; valores legados não ativam atrasos ou limites sem escolha da equipe. O envio automático valida pausa, telefone normalizado, horário/dias, limites de envio e IA, espaçamento e teto antes do callback; IA também confere antes de gerar. Reservas SQLite serializam cotas concorrentes e são removidas após o resultado. Falha/bloqueio gera motivo interno visível na conversa. Simulação não reserva nem consome cotas. O teto consulta custos estimados/confirmados registrados em `ai_usage_events`; custos indisponíveis não podem ser atribuídos ao teto. [implementação](../../server/operational-guardrails.mjs) · [EVAL](../../scripts/test-operational-guardrails.mjs).
 
-No fechamento, `nextOrderChecklistReply` exige quantidade, upload real de arte e forma de pagamento. “Já tenho a arte” não equivale a anexo e não avança para entrega/retirada; a Clara pede que envie o arquivo. Só confirma recebimento no turno de upload validado. Preço perguntado com produto e quantidade é calculado pelo catálogo, inclusive em formas como “me passa o valor”, “fica quanto?”, “quanto dá?” e “20 caneca no Pix”; uma pergunta de preço no PIX não conta como escolha de pagamento. Ao obter arte, quantidade e forma de pagamento, calcula o total, aplica o desconto PIX configurado e calcula o sinal de 50% sobre o total já descontado; apresenta o resumo e pede confirmação. Só após confirmação explícita pausa o contato e deixa nota para a equipe assumir. Sem taxa ou preço/variação identificável, não inventa valores. [Implementação](../../server/ai-order-checklist.mjs) · [EVAL de fechamento](../../scripts/test-ai-order-closing-checklist.mjs) · [EVAL de linguagem de preço](../../scripts/test-clara-eval-50.mjs)
+No fechamento, `nextOrderChecklistReply` exige quantidade, upload real de arte e forma de pagamento. “Já tenho a arte” não equivale a anexo e não avança para entrega/retirada; a Clara pede que envie o arquivo. Só confirma recebimento no turno de upload validado. Preço perguntado com produto e quantidade é calculado pelo catálogo, inclusive em formas como “me passa o valor”, “fica quanto?”, “quanto dá?” e “20 caneca no Pix”; uma pergunta de preço no PIX não conta como escolha de pagamento. Ao obter arte, quantidade e forma de pagamento, calcula o total, aplica o desconto PIX configurado e calcula o sinal de 50% sobre o total já descontado; apresenta o resumo e pede confirmação. Só após confirmação explícita pausa o contato e deixa nota para a equipe assumir. Sem taxa ou preço/variação identificável, não inventa valores. [Implementação](../../server/ai-order-checklist.mjs) · [EVAL de fechamento](../../scripts/test-ai-order-closing-checklist.mjs) · [EVAL comportamental manual](../../scripts/eval-clara-50.mjs) (não executado nesta reconciliação)
 
 Perguntas de prazo para canecas usam a faixa cadastrada apenas para calcular a resposta da quantidade informada. O cliente recebe somente “São {horas}h após o pagamento do sinal, que é 50% do valor.”; a Clara não lista os intervalos internos. Sem quantidade no histórico e na mensagem, pede a quantidade. Prazo solicitado igual ou posterior ao mínimo continua respondido com `Sim.`. [Implementação](../../server/ai.mjs) · [EVAL](../../scripts/test-clara-confirmed-service-facts.mjs)
 
 ## Filtro de segurança local
 
 O fluxo real e a simulação passam por reviewInbound antes de automações. server/security-guard.mjs envia dados via stdin ao filtro local server/security_guard.py. Antes da geração, server/ai.mjs filtra histórico, dossiê e imagens (OCR por Tesseract), mascara CPF e e-mail no contexto e verifica a saída. A conversa original continua disponível à equipe. Padrões e OCR têm cobertura limitada. EVALs: scripts/test-security-{guard,inbound,model}.mjs em banco de teste e Docker com Tesseract.
+
+
+## Quality Gate: fronteira de confiança e injeção indireta
+
+As instruções configuradas pela equipe, as regras e os contratos permanecem no campo de sistema. O dossiê, os resultados externos e os dados selecionados de aprovações são serializados em um objeto de contexto no papel de usuário, sem permitir que campos do objeto definam mensagens ou papéis do provedor. Os adaptadores Anthropic, Gemini, OpenAI-compatible e Ollama recebem essas informações como dados. O servidor continua consultando e validando a autorização real; texto do cliente ou do modelo não concede autoridade.
+
+Um contrato `authorized_reply` sem decisão vigente no contexto do contato é rejeitado antes do envio. A saída transformada/decodificada é conferida novamente para impedir a passagem de dados pessoais por meio da decodificação; a reprodução literal das chaves do objeto interno também é filtrada. Falha de inspeção de anexo continua impedindo chamada ao modelo.
+
+EVAL: [test-security-indirect-context.mjs](../../scripts/test-security-indirect-context.mjs). É descoberto pelo runner `npm test`. Para repetir somente o cenário em PowerShell na árvore de testes:
+
+```powershell
+$env:NODE_ENV='test'
+$env:ZAPFLOW_TEST_MEMORY='1'
+node --import ./scripts/lib/test-network-isolation.mjs scripts/test-security-indirect-context.mjs
+```
+
+O teste usa banco em memória, respostas de provedores e serviço externo simulados, contatos fictícios, marcadores sem valor real e transporte em memória. Verifica isolamento entre contatos, ausência de dados externos no papel de sistema, preservação de dados úteis, autorização inexistente, inspeção da saída após transformação, bloqueio da reprodução do contexto e falha fechada de anexo. Para decisão humana legítima, [test-human-approval.mjs](../../scripts/test-human-approval.mjs) verifica termos e envio único; a suíte inclui testes de escopo, guarda de saída e imagem.
+
+**Limite:** os EVALs verificam o contrato da aplicação e não medem resistência de modelos reais a todas as variantes de prompt injection. A separação de papéis e padrões de filtragem não garante que texto livre esteja semanticamente correto; não substitui autorização por operação e isolamento dos dados. A inspeção positiva de imagem depende de Tesseract com idiomas instalados. Nenhuma API real, produção ou canal WhatsApp é necessário para o laboratório.
+
+Referências: [OWASP LLM01:2026](https://genai.owasp.org/llm2026/llm012026-prompt-injection/) e [OWASP LLM03:2026](https://genai.owasp.org/llm2026/llm032026-excessive-agency/).
+
+
+## Reconciliação dos EVALs de atendimento (2026-12-26)
+
+- [Retomada segura](../../scripts/test-scope-review-resume.mjs): EVAL integral recuperado; confirma pausa, exclusão das entradas sinalizadas e retomada apenas com intenção comercial posterior.
+- [Fatos comerciais da base](../../scripts/test-clara-confirmed-service-facts.mjs): cobertura determinística recuperada para pagamento, prazo, arte, contexto confiável e migração idempotente da regra gerenciada do perfil. Não substitui todos os cenários pendentes.
+- [EVAL completo de fatos comerciais — pendente](../../scripts/eval-clara-confirmed-service-facts-pending.mjs): preservado integralmente do trabalho local anterior. A base consolidada reproduziu uma falha no preço contextual; alguns cenários dependem de funções ainda não integradas (contexto de arte, disponibilidade no catálogo e cálculo contextual). Não executado automaticamente nem contabilizado como aprovado. Deve ser retomado após reconciliação explícita dessas regras, sem misturar criação automática de pedidos.
+- [EVAL comportamental manual de modelo](../../scripts/eval-clara-50.mjs): a execução com um modelo real exige indicação explícita de modelo e endpoint local autorizado. Sem modelo, falha com estado inconclusivo antes de consultar o provedor. A suíte automática só executa [a prova de isolamento](../../scripts/test-clara-eval-isolation.mjs), que verifica a negativa sem rede real. O EVAL manual usa banco em memória e dados temporários próprios.
+- [Laboratório de segurança](../../scripts/test-security-indirect-context.mjs): permanece na suíte automática com respostas simuladas.
+
+Comando **manual**, somente após autorização para usar o modelo local: `npm run test:clara-eval -- --model=<modelo-local>`. Não é pré-requisito para os testes determinísticos da CI. O nome histórico “EVAL 50” não é uma contagem garantida; os totais são calculados na execução.
+
+A reconciliação inicial não importa persistência automática de pedidos, mudanças de estoque, financeiro ou interface. Nenhum atendimento real é necessário.

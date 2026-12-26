@@ -12,7 +12,9 @@ try {
   assert.equal((await financial(first.json.order.id)).terms.depositRequiredCents, 15000);
   assert.equal((await financial(first.json.order.id)).receivedCents, 0);
   assert.equal((await financial(first.json.order.id)).outstandingCents, 30000);
-  assert.equal((await api(`/api/orders/${first.json.order.id}`, { method: 'PATCH', body: { op_stage: 'preparo' } })).status, 409);
+  assert.equal((await api(`/api/orders/${first.json.order.id}`, { method: 'PATCH', body: { op_stage: 'preparo' } })).status, 200);
+  assert.equal((await api(`/api/orders/${first.json.order.id}`, { method: 'PATCH', body: { op_stage: 'fila_producao' } })).status, 200);
+  assert.equal((await api(`/api/orders/${first.json.order.id}`, { method: 'PATCH', body: { op_stage: 'em_producao' } })).status, 409);
   console.log('R08-01 PASS');
 
   const multi = await create({ customer_name: 'R08-02', discount_cents: 2000, freight_cents: 1000, items: [
@@ -61,7 +63,7 @@ try {
   assert.equal(exception.json.productionException.reason, 'Autorização registrada R08');
   assert.ok(exception.json.productionException.actor && exception.json.productionException.created_at);
   assert.equal((await financial(first.json.order.id)).receivedCents, 0);
-  assert.equal((await api(`/api/orders/${first.json.order.id}`, { method: 'PATCH', body: { op_stage: 'preparo' } })).status, 200);
+  assert.equal((await api(`/api/orders/${first.json.order.id}`, { method: 'PATCH', body: { op_stage: 'em_producao' } })).status, 200);
   console.log('R08-07 PASS');
 
   const count = (await api('/api/bootstrap')).json.orders.length;

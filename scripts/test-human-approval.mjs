@@ -9,13 +9,16 @@ const {
   approvalPromptContext,
   approvalsAsMessages,
   canDecideApproval,
+  claimApprovalContinuation,
   decideApproval,
   getApproval,
   markPendingReviewed,
+  markContinuation,
   parseApprovalContract,
   pendingApprovals,
   registerApprovalRequest,
   registerHumanApprovalRoutes,
+  requireApprovalRecovery,
   validateApprovalReply,
 } = await import('../server/human-approval.mjs');
 const { processIncomingMessage } = await import('../server/ai.mjs');
@@ -157,6 +160,8 @@ clientMessage(pendingContact);
 const pending = request(pendingContact).approval;
 const pendingContext = approvalPromptContext(pendingContact);
 assert.match(pendingContext.text, /PENDÊNCIAS VERIFICADAS/);
+assert.ok(!pendingContext.text.includes(pending.id));
+assert.deepEqual(pendingContext.promptData.pending.map(item => item.id), [pending.id]);
 assert.deepEqual(validateApprovalReply({ kind: 'reply', text: 'Posso explicar os materiais enquanto isso.', approvalState: 'unchanged', commercialCommitment: false }, pendingContext), { ok: true, text: 'Posso explicar os materiais enquanto isso.' });
 assert.equal(validateApprovalReply({ kind: 'reply', text: 'Fechado.', approvalState: 'unchanged', commercialCommitment: true }, pendingContext).ok, false, 'compromisso comercial declarado é bloqueado');
 assert.equal(validateApprovalReply(null, pendingContext).ok, false, 'texto livre é bloqueado durante pendência');
@@ -167,7 +172,14 @@ clientMessage(aiContact, 'Consegue fazer mais barato?');
 let continuationId = null;
 let continuationTerms = null;
 const ai = ligarIaSimulada({ resposta: (body) => {
-  if (continuationId) return JSON.stringify({ kind: 'authorized_reply', approvalId: continuationId, terms: continuationTerms, nextAction: 'confirm' });
+  if (continuationId) {
+    assert.ok(!body.system.includes(continuationId), 'authorization data must not be interpolated into system instructions');
+    const contextMessage = body.messages.find(message => message.role === 'user' && message.content.includes('serverApprovalData'));
+    assert.ok(contextMessage, 'verified decision is available in data context');
+    assert.ok(contextMessage.content.includes(continuationId));
+    assert.ok(contextMessage.content.includes(JSON.stringify(continuationTerms)));
+    return JSON.stringify({ kind: 'authorized_reply', approvalId: continuationId, terms: continuationTerms, nextAction: 'confirm' });
+  }
   return JSON.stringify(contract());
 } });
 const generated = await processIncomingMessage(aiContact, 'Consegue fazer mais barato?', { live: true });
@@ -182,6 +194,39 @@ const continuation = await continueAfterHumanApproval(continuationId, async (tex
 assert.equal(continuation.ok, true);
 assert.match(sent[0], /valor de R\$/i);
 assert.equal(getApproval(continuationId).continuationStatus, 'sent');
+const consumed = getApproval(continuationId);
+assert.ok(consumed.consumedAt);
+assert.equal(markContinuation(continuationId, 'stale'), false, 'nenhum escritor pode reclassificar autorização consumida');
+assert.deepEqual(getApproval(continuationId), consumed);
+const recoveryKey = `human-approval-recovery:${unitId}:${continuationId}`;
+assert.equal(db.prepare('SELECT COUNT(*) n FROM avisos WHERE chave=?').get(recoveryKey).n, 0);
+assert.equal(requireApprovalRecovery(continuationId, consumed.consumedMessageId), false, 'recuperação tardia de entrega confirmada é recusada');
+assert.equal(db.prepare('SELECT COUNT(*) n FROM avisos WHERE chave=?').get(recoveryKey).n, 0, 'replay de recuperação não cria alerta indevido');
+assert.deepEqual(getApproval(continuationId), consumed, 'recuperação tardia preserva registro enviado');
+assert.equal(consumed.consumedMessageId, continuation.messageId);
+assert.equal(sent.length, 1);
+const modelCallsAfterSend = ai.chamadas.length;
+const replay = async () => {
+  const messagesBefore = db.prepare('SELECT COUNT(*) n FROM messages WHERE contact_id=?').get(aiContact).n;
+  let replaySends = 0;
+  const repeated = await continueAfterHumanApproval(continuationId, async () => { replaySends++; return { sent: true }; });
+  assert.equal(repeated.ok, false);
+  assert.equal(replaySends, 0, 'autorização consumida não envia nova mensagem');
+  assert.equal(ai.chamadas.length, modelCallsAfterSend, 'autorização consumida não chama o modelo');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM messages WHERE contact_id=?').get(aiContact).n, messagesBefore);
+  assert.deepEqual(getApproval(continuationId), consumed, 'replay não altera o histórico de entrega consumida');
+};
+await replay();
+db.prepare('UPDATE products SET price = ? WHERE id = ?').run(catalogBefore + 1, product.id);
+try {
+  await replay();
+  assert.equal(claimApprovalContinuation(continuationId), false);
+  assert.deepEqual(getApproval(continuationId), consumed, 'claim direto não reclassifica entrega consumida como obsoleta');
+} finally { db.prepare('UPDATE products SET price = ? WHERE id = ?').run(catalogBefore, product.id); }
+clientMessage(aiContact, 'Tenho outro pedido.');
+await replay();
+db.prepare('UPDATE contacts SET ai_paused_until=? WHERE id=?').run('9999-12-31T23:59:59.999Z', aiContact);
+await replay();
 assert.equal(db.prepare('SELECT price FROM products WHERE id = ?').get(product.id).price, catalogBefore, 'autorização não altera catálogo');
 ai.desligar();
 

@@ -167,6 +167,19 @@ try {
   assert.equal(cart.ciclo, 'ativo', 'contrato vigente = ativo');
 
   // ── Atendente sem "clientes › editar" não troca dono ──
+  // A new contract must not start with an installment already overdue when
+  // its fixed due day has passed in the start month.
+  const cli3 = await ok('/api/contacts', { method: 'POST', body: { name: 'Carla Novo Contrato', phone: '5531977775555' } });
+  const futureDue = await ok('/api/finance/v3/contracts', { method: 'POST', body: {
+    title: 'Novo contrato com vencimento dia 1', contact_id: cli3.id,
+    recurring_cents: 10000, installments: 3, periodicity: 'monthly',
+    start_date: hoje, due_day: 1,
+  } });
+  assert.equal(futureDue.generatedEntries.length, 3);
+  assert.ok(futureDue.generatedEntries.every((entry) => entry.due_date >= hoje && entry.status === 'pending'), 'installments start at the next applicable future due date');
+  assert.equal(new Set(futureDue.generatedEntries.map((entry) => entry.due_date)).size, 3, 'monthly installments keep distinct due dates');
+  assert.equal((await ok(`/api/contacts/${cli3.id}/carteira`)).ciclo, 'ativo', 'new contract does not mark its customer at risk from a stale first due date');
+
   const at = await pessoa('At', 'at@t.local', 'Atendente');
   const r = await at(`/api/contacts/${cli2.id}/vendedor`, { method: 'POST', body: { vendedor_id: vera.id } });
   assert.ok([200, 403].includes(r.status));

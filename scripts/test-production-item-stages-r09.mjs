@@ -21,8 +21,13 @@ try {
   assert.deepEqual(production.lines.map((line) => line.production_stage), ['recebido', 'recebido']);
   let a = production.lines.find((line) => line.item_name === 'Produto A');
   let b = production.lines.find((line) => line.item_name === 'Produto B');
-  const depositBlocked = await api(`/api/production/orders/${orderId}/lines/${a.id}/stage`, { method: 'PATCH', body: { toStage: 'preparo', expectedVersion: production.aggregate_version } });
-  assert.equal(depositBlocked.status, 409, 'line progression still requires the agreed deposit or an authorized exception');
+  const guardOrder = ok(await api('/api/orders', { method: 'POST', body: { customer_name: 'R09 deposit guard', items: [{ item_name: 'Guardado', quantity: 1, unit_price_cents: 1000 }] } })).order;
+  let guardProduction = ok(await api(`/api/production/orders/${guardOrder.id}/mode`, { method: 'PATCH', body: { mode: 'item', expectedVersion: guardOrder.aggregate_version } }));
+  const guardLine = guardProduction.lines[0];
+  guardProduction = ok(await api(`/api/production/orders/${guardOrder.id}/lines/${guardLine.id}/stage`, { method: 'PATCH', body: { toStage: 'preparo', expectedVersion: guardProduction.aggregate_version } }));
+  guardProduction = ok(await api(`/api/production/orders/${guardOrder.id}/lines/${guardLine.id}/stage`, { method: 'PATCH', body: { toStage: 'fila_producao', expectedVersion: guardProduction.aggregate_version } }));
+  const depositBlocked = await api(`/api/production/orders/${guardOrder.id}/lines/${guardLine.id}/stage`, { method: 'PATCH', body: { toStage: 'em_producao', expectedVersion: guardProduction.aggregate_version } });
+  assert.equal(depositBlocked.status, 409, 'the agreed deposit is required before production proper');
   const exception = await api(`/api/orders/${orderId}/production-exception`, { method: 'POST', body: { reason: 'R09 test fixture' } });
   ok(exception, 201);
 
@@ -120,13 +125,15 @@ try {
 
   const legacySeed = await api('/api/orders', { method: 'POST', body: { customer_name: 'R09 legacy order', items: [{ item_name: 'Legacy line', quantity: 1, unit_price_cents: 100 }] } });
   const legacy = ok(legacySeed).order;
-  assert.equal((await api(`/api/orders/${legacy.id}`, { method: 'PATCH', body: { op_stage: 'preparo' } })).status, 409, 'legacy order flow still enforces the payment deposit');
+  ok(await api(`/api/orders/${legacy.id}`, { method: 'PATCH', body: { op_stage: 'preparo' } }));
+  ok(await api(`/api/orders/${legacy.id}`, { method: 'PATCH', body: { op_stage: 'fila_producao' } }));
+  assert.equal((await api(`/api/orders/${legacy.id}`, { method: 'PATCH', body: { op_stage: 'em_producao' } })).status, 409, 'legacy flow requires the deposit before production proper');
   const legacyException = await api(`/api/orders/${legacy.id}/production-exception`, { method: 'POST', body: { reason: 'R09 legacy fixture' } });
   ok(legacyException, 201);
-  ok(await api(`/api/orders/${legacy.id}`, { method: 'PATCH', body: { op_stage: 'preparo' } }));
+  ok(await api(`/api/orders/${legacy.id}`, { method: 'PATCH', body: { op_stage: 'em_producao' } }));
   const legacyDetail = (await api(`/api/production/orders/${legacy.id}`)).json;
   assert.equal(legacyDetail.mode, 'order', 'orders without item control keep legacy mode');
-  assert.equal(legacyDetail.lines[0].production_stage, 'preparo');
+  assert.equal(legacyDetail.lines[0].production_stage, 'em_producao');
 
   const singleSeed = await api('/api/orders', { method: 'POST', body: { customer_name: 'R09 single item', items: [{ item_name: 'Single pending line', quantity: 1, unit_price_cents: 100 }] } });
   const single = ok(singleSeed).order;

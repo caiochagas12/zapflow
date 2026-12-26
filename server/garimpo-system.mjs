@@ -680,14 +680,18 @@ export function readSystemConfig() {
   };
 }
 
-function readGuardrails() {
-  const saved = getSetting('guardrails_config', null);
-  if (!saved) return structuredClone(DEFAULT_GUARDRAILS);
+export function readGuardrails() {
+  const saved = getSetting('guardrails_config', null) || {};
   const merged = structuredClone(DEFAULT_GUARDRAILS);
   for (const k of Object.keys(merged)) {
+    merged[k].ligado = false;
     if (saved[k] && typeof saved[k] === 'object') {
       merged[k] = { ...merged[k], ...saved[k] };
+      if (Array.isArray(saved._configured) && !saved._configured.includes(k)) merged[k].ligado = false;
     }
+  }
+  if (Array.isArray(saved._configured)) {
+    for (const k of Object.keys(merged)) if (!saved._configured.includes(k)) merged[k].ligado = false;
   }
   return merged;
 }
@@ -1151,8 +1155,8 @@ export function registerSystemRoutes(app, deps) {
   // --- Travas Operacionais (Garimpo /travas) ---
   app.get('/api/system/guardrails', (_req, res) => {
     const desde = inicioDoDiaLocal();
-    const sentToday = db.prepare("SELECT COUNT(*) as c FROM messages WHERE sender IN ('ai','human') AND created_at >= ?").get(desde)?.c || 0;
-    const aiToday = db.prepare("SELECT COUNT(*) as c FROM messages WHERE sender = 'ai' AND created_at >= ?").get(desde)?.c || 0;
+    const sentToday = db.prepare("SELECT COUNT(*) as c FROM messages WHERE sender IN ('ai','human') AND created_at >= ? AND json_extract(meta_json, '$.sent') = 1 AND COALESCE(json_extract(meta_json, '$.simulated'), 0) = 0").get(desde)?.c || 0;
+    const aiToday = db.prepare("SELECT COUNT(*) as c FROM messages WHERE sender = 'ai' AND created_at >= ? AND json_extract(meta_json, '$.sent') = 1 AND COALESCE(json_extract(meta_json, '$.simulated'), 0) = 0").get(desde)?.c || 0;
     res.json({
       ok: true,
       guardrails: readGuardrails(),
@@ -1166,8 +1170,16 @@ export function registerSystemRoutes(app, deps) {
     if (!current[id]) return res.status(404).json({ ok: false, error: 'Trava não encontrada.' });
     const patch = req.body || {};
     current[id] = { ...current[id], ...patch };
+    const previous = getSetting('guardrails_config', null);
+    const knownIds = Object.keys(DEFAULT_GUARDRAILS);
+    const configuredBefore = Array.isArray(previous?._configured)
+      ? previous._configured
+      : Object.keys(previous || {}).filter(key => knownIds.includes(key));
+    current._configured = [...new Set([...configuredBefore, id])];
     setSetting('guardrails_config', current);
-    res.json({ ok: true, guardrails: current });
+    const guardrails = { ...current };
+    delete guardrails._configured;
+    res.json({ ok: true, guardrails });
   });
 
   // --- Onboarding (Garimpo /instalar) ---

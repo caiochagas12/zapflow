@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type { ProductItem } from '../types';
 
-type Line = { id: string; item_name: string; ordered_qty: number; completed_qty?: number; cancelled_qty?: number; remaining_qty?: number; unit?: string; unit_price_cents?: number; line_total_cents?: number; product_id?: string | null; variant_id?: string | null; production_stage?: string | null };
+type Line = { id: string; item_name: string; ordered_qty: number; quantity?: number; completed_qty?: number; cancelled_qty?: number; remaining_qty?: number; unit?: string; unit_price_cents?: number; line_total_cents?: number; product_id?: string | null; variant_id?: string | null; production_stage?: string | null };
 type Entry = { id: string; action?: string; original_line_id?: string; original_snapshot_json?: string | null; replacement_snapshot_json?: string | null; removed_snapshot_json?: string | null; created_at: string; old_total_cents?: number; new_total_cents?: number };
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const money = (cents: number) => currency.format(cents / 100);

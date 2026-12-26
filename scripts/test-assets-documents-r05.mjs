@@ -24,7 +24,7 @@ try {
   assert.equal(over.status, 400);
   const art = await t.api(`/api/orders/${order.id}/lines/${line.id}/artwork-versions`, { method: 'POST', body: { personalizationId: pers.json.personalization.id, observations: 'v1' } });
   assert.equal(art.status, 201, JSON.stringify(art));
-  const blocked = await t.api('/api/kanban/move', { method: 'POST', body: { board: 'operational', entityId: order.id, toStage: 'preparo' } });
+  const blocked = await t.api('/api/kanban/move', { method: 'POST', body: { board: 'operational', entityId: order.id, toStage: 'em_producao' } });
   assert.equal(blocked.status, 409);
   const reviewed = await t.api(`/api/orders/${order.id}/artwork/${art.json.artwork.id}/review`, { method: 'POST', body: { action: 'approved', observations: 'ok' } });
   assert.equal(reviewed.status, 200, JSON.stringify(reviewed));
