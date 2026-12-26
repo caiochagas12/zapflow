@@ -10,8 +10,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         node: [22, 24]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -26,11 +28,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends python3 poppler-utils tesseract-ocr tesseract-ocr-por tesseract-ocr-eng
       - run: npm ci
       - run: npm run typecheck
+        if: matrix.shard == 1
       - run: npm run build
       - name: Install locked Playwright Chromium
         run: node node_modules/playwright/cli.js install --with-deps --only-shell chromium
-      - run: npm test --if-present
+      - run: npm test --if-present -- --shard=${{ matrix.shard }}/4
       - name: Scan repository for secrets
+        if: matrix.shard == 1
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

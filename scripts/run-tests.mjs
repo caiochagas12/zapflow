@@ -4,11 +4,14 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { selectTestFiles } from './lib/test-shards.mjs';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 // Têm casos que dependem de dados de uma base local (o contato "Fernanda"); a base em memória não tem.
 const SKIP = new Set(['test-consult-2.1.mjs', 'test-consult-3.0.mjs']);
-const files = readdirSync(dir).filter((f) => /^test-.+\.mjs$/.test(f) && !SKIP.has(f)).sort();
+const all = readdirSync(dir).filter((f) => /^test-.+\.mjs$/.test(f) && !SKIP.has(f)).sort();
+const { files, list } = selectTestFiles(all, process.argv.slice(2));
+if (list) { console.log(JSON.stringify(files)); process.exit(0); }
 // Evita herdar credenciais, proxies e opções do Node no processo de teste e nos servidores filhos.
 const inherited = [
   'PATH', 'PATHEXT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP',
