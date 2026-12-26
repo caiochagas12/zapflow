@@ -7,6 +7,8 @@ import { classifyScopeReview, reviewInbound, scopeReviewContinuation } from './s
 import { contatoPorTelefone } from './telefone.mjs';
 import { claimApprovalContinuation, consumeApproval, getApproval, markContinuation, requireApprovalRecovery } from './human-approval.mjs';
 import { finishOperationalSend, operationalGuardrailBlock, reserveOperationalSend, waitOperationalSpacing } from './operational-guardrails.mjs';
+import { listCatalogProducts } from './catalog-v3.mjs';
+import { nextOrderChecklistReply } from './ai-order-checklist.mjs';
 
 const FUSO = 'America/Sao_Paulo';
 
@@ -284,6 +286,49 @@ const aiTurn = new Map();
 const aiRetryInFlight = new Set();
 const aiGenerationInFlight = new Set();
 const aiPending = new Map();
+const checklistFollowups = new Map();
+
+export function scheduleChecklistFollowup(contactId, send, { simulated = false } = {}) {
+  const key = `${unidadeAtualId()}:${contactId}`;
+  clearTimeout(checklistFollowups.get(key)?.timer);
+  const clients = db.prepare("SELECT rowid, body, meta_json FROM messages WHERE contact_id = ? AND sender = 'client' ORDER BY rowid").all(contactId);
+  const customerMessages = clients.map((message) => {
+    let meta = {}; try { meta = JSON.parse(message.meta_json || '{}'); } catch {}
+    return { body: message.body, hasImage: Boolean(meta.imageUrl), messageId: message.rowid };
+  });
+  if (!customerMessages.at(-1)?.hasImage) return;
+  const aiMessages = db.prepare("SELECT body FROM messages WHERE contact_id = ? AND sender = 'ai' ORDER BY rowid").all(contactId);
+  const acknowledgement = String(aiMessages.at(-1)?.body || '');
+  if (!/\b(?:recebi|recebemos)\b/i.test(acknowledgement) || acknowledgement.includes('?')) return;
+  const question = nextOrderChecklistReply({
+    customerMessages, aiMessages, products: listCatalogProducts(), companyProfile: getSetting('company_profile', {}), allowUnquantifiedProduct: true,
+    checklistOrder: ['quantidade', 'pagamento', 'arte'],
+  });
+  if (!question || !/^(?:Qual quantidade voc[eê] precisa\?|Qual forma de pagamento voc[eê] prefere\?|Pode nos enviar a arte quando desejar\.)$/i.test(question)) return;
+  const anchor = latestMessageRow(contactId);
+  const timer = setTimeout(async () => {
+    if (checklistFollowups.get(key)?.anchor !== anchor) return;
+    checklistFollowups.delete(key);
+    const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
+    if (!contact || latestMessageRow(contactId) !== anchor || isAutomationPaused(contact)) return;
+    if (db.prepare("SELECT 1 FROM messages WHERE contact_id = ? AND rowid > ? AND sender IN ('client', 'human', 'ai') LIMIT 1").get(contactId, anchor)) return;
+    const id = uid('msg');
+    const now = new Date().toISOString();
+    db.prepare("INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'ai', 'Clara', ?, ?, ?)")
+      .run(id, contactId, question, JSON.stringify({ checklistFollowup: true, simulated }), now);
+    const followupRow = latestMessageRow(contactId);
+    let result = { sent: false, simulated: true };
+    if (!simulated) {
+      const delayedBlock = await waitOperationalSpacing(contact, { ai: true });
+      const refreshed = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
+      if (delayedBlock) result = (recordGuardrailBlock(contactId, delayedBlock, id), { sent: false, reason: delayedBlock.message, blockedBy: delayedBlock.id });
+      else if (latestMessageRow(contactId) !== followupRow || isAutomationPaused(refreshed)) result = { sent: false, reason: 'Follow-up cancelado: a conversa mudou ou foi pausada.', blockedBy: 'stale' };
+      else result = await sendSafely(send, question, refreshed, { ai: true, messageId: id });
+    }
+    if (!simulated) recordSendResult(id, result);
+  }, 12_000);
+  checklistFollowups.set(key, { timer, anchor });
+}
 
 function latestMessageRow(contactId) {
   return db.prepare('SELECT rowid FROM messages WHERE contact_id = ? ORDER BY rowid DESC LIMIT 1').get(contactId)?.rowid || 0;
@@ -311,18 +356,19 @@ async function replyWithAi(contactId, text, send, options = {}) {
     const approvalId = options.approvalId || null;
     const inputText = options.resumeText || pendingClientText(contactId) || text;
     const reply = await processIncomingMessage(contactId, inputText, { live: true, isCurrent: current, approvalId, contextFromRowid: options.contextFromRowid, excludeMessageIds: options.excludeMessageIds, imageDataUrl: options.imageDataUrl });
-    const finalHandoffIsCurrent = reply?.handoffToHuman
+    const finalHandoffIsCurrent = () => reply?.handoffToHuman
       && (aiTurn.get(key) || 0) === ticket
       && !updatedSince(contactId, anchor);
-    if (reply?.replyText && (current() || finalHandoffIsCurrent)) {
+    if (reply?.replyText && (current() || finalHandoffIsCurrent())) {
       if (approvalId) markContinuation(approvalId, 'generated', reply.messageId);
       const delayedBlock = await waitOperationalSpacing(contact, { ai: true });
       const sent = delayedBlock
         ? (recordGuardrailBlock(contactId, delayedBlock, reply.messageId), { sent: false, reason: delayedBlock.message, blockedBy: delayedBlock.id })
-        : !current()
+        : !current() && !finalHandoffIsCurrent()
           ? (recordGuardrailBlock(contactId, { id: 'stale', message: 'Resposta descartada: conversa atualizada antes do envio.' }, reply.messageId), { sent: false, reason: 'Resposta obsoleta.', blockedBy: 'stale' })
           : await sendSafely(send, reply.replyText, contact, { ai: true, simulated: options.simulated === true, messageId: reply.messageId });
       recordSendResult(reply.messageId, sent);
+      if (Boolean(sent.sent ?? sent.sentViaWhatsApp) && !reply?.handoffToHuman) scheduleChecklistFollowup(contactId, send, { simulated: options.simulated === true });
       if (approvalId) {
         if (Boolean(sent.sent ?? sent.sentViaWhatsApp)) consumeApproval(approvalId, reply.messageId);
         else if (sent.ambiguous) {
@@ -390,6 +436,8 @@ export async function retryFailedAiTurn(contactId, failureMessageId, send, { aut
   const key = `${unidadeAtualId()}:${contactId}`;
   if (aiGenerationInFlight.has(key)) return { ok: false, busy: true, error: 'Uma resposta automática está em andamento.' };
   if (aiRetryInFlight.has(key)) return { ok: false, busy: true, error: 'Uma nova tentativa já está em andamento.' };
+  aiRetryInFlight.add(key);
+  try {
   const failure = db.prepare("SELECT rowid, * FROM messages WHERE id = ? AND contact_id = ? AND sender = 'ai'").get(failureMessageId, contactId);
   if (!failure) return { ok: false, error: 'Aviso de falha não encontrado.' };
   const meta = JSON.parse(failure.meta_json || '{}');
@@ -427,8 +475,6 @@ export async function retryFailedAiTurn(contactId, failureMessageId, send, { aut
   db.prepare("UPDATE messages SET meta_json = json_patch(json_remove(meta_json, '$.retryAt'), ?) WHERE id = ?")
     .run(JSON.stringify({ retryAttempts: attempt, ...(attempt < 3 && meta.retryAt ? { retryAt: Date.now() + 30000 * attempt } : {}) }), failure.id);
   aiTurn.set(key, (aiTurn.get(key) || 0) + 1);
-  aiRetryInFlight.add(key);
-  try {
     const current = () => !updatedSince(contactId, anchor) && !isAutomationPaused(db.prepare('SELECT ai_paused_until FROM contacts WHERE id = ?').get(contactId));
     if (approvalId && !claimApprovalContinuation(approvalId)) return { ok: false, stale: true, error: 'A autorização já foi usada ou está sendo processada.' };
     if (approvalId && meta.approvalDeliveryFailed) {

@@ -772,12 +772,14 @@ export function generateContractEntries(contractId, { actor = 'owner' } = {}) {
   const remCents = useRecurring ? 0 : ctr.total_cents - baseCents * n;
   const now = new Date().toISOString();
   const today = localDate();
+  const startDay = Number(String(ctr.start_date || '').slice(8, 10));
+  const firstDueOffset = startDay > Number(ctr.due_day || 0) ? 1 : 0;
   const groupId = n > 1 ? uid('cgrp') : null;
   const created = [];
 
   for (let i = 0; i < n; i++) {
     const monthsOffset = ctr.periodicity === 'yearly' ? i * 12 : ctr.periodicity === 'quarterly' ? i * 3 : i;
-    const dueDate = addMonths(ctr.start_date, monthsOffset, ctr.due_day);
+    const dueDate = addMonths(ctr.start_date, monthsOffset + firstDueOffset, ctr.due_day);
     const parcelCents = baseCents + (i === 0 ? remCents : 0);
     const id = uid('fent');
     const status = dueDate < today ? 'overdue' : 'pending';

@@ -18,12 +18,9 @@ async function bodyFor(provider, model) {
     return {
       ok: true,
       status: 200,
-      json: async () => ({
-        id: 'x',
-        model,
-        choices: [{ message: { content: 'ok' } }],
-        usage: { prompt_tokens: 1, completion_tokens: 1 },
-      }),
+      json: async () => provider === 'ollama'
+        ? { model, message: { content: 'ok' }, prompt_eval_count: 1, eval_count: 1 }
+        : { id: 'x', model, choices: [{ message: { content: 'ok' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } },
     };
   };
   const res = await callBYOK({
@@ -66,6 +63,11 @@ const antigos = [
 ];
 for (const [p, m] of antigos) {
   const b = await bodyFor(p, m);
+  if (p === 'ollama') {
+    assert.ok(Number.isInteger(b.options?.num_predict), 'Ollama usa options.num_predict');
+    assert.ok(!('max_tokens' in b) && !('max_completion_tokens' in b), 'Ollama usa o contrato de /api/chat');
+    continue;
+  }
   assert.ok('max_tokens' in b, `${m}: deveria usar max_tokens`);
   assert.ok('temperature' in b, `${m}: deveria mandar temperature`);
   assert.ok(!('max_completion_tokens' in b), `${m}: não deveria mandar max_completion_tokens`);

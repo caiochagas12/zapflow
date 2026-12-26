@@ -14,7 +14,10 @@ try {
   const calendar = await t.api('/api/operations/orders?from=2099-01-01&to=2099-01-31'); assert.equal(calendar.status, 200); assert.ok(calendar.json.orders.some((x) => x.id === id), 'calendar range includes scheduled order');
   const pickup = await t.api('/api/operations/orders?logistics=retirada'); assert.equal(pickup.status, 200); assert.ok(!pickup.json.orders.some((x) => x.id === id), 'pickup filter excludes order without completed production and quality check');
   const dup = await t.api(`/api/orders/${id}/duplicate`, { method: 'POST', body: {} }); assert.equal(dup.status, 201, JSON.stringify(dup)); assert.notEqual(dup.json.order.id, id);
-  await t.api(`/api/production/orders/${id}/progress`, { method: 'POST', body: { lineId: created.json.order.items[0].id, completedQty: 3, cancelledQty: 0 } });
+  const productionException = await t.api(`/api/orders/${id}/production-exception`, { method: 'POST', body: { reason: 'Autorização isolada R06 para validar logística' } }); assert.equal(productionException.status, 201, JSON.stringify(productionException));
+  const progress = await t.api(`/api/production/orders/${id}/progress`, { method: 'POST', body: { lineId: created.json.order.items[0].id, completedQty: 3, cancelledQty: 0 } }); assert.equal(progress.status, 200, JSON.stringify(progress));
+  const movedToPrep = await t.api('/api/kanban/move', { method: 'POST', body: { board: 'operational', entityId: id, toStage: 'preparo', expectedVersion: progress.json.aggregate_version } }); assert.equal(movedToPrep.status, 200, JSON.stringify(movedToPrep));
+  const movedToQuality = await t.api('/api/kanban/move', { method: 'POST', body: { board: 'operational', entityId: id, toStage: 'conferencia', expectedVersion: movedToPrep.json.entity.aggregate_version, override: true, overrideReason: 'Conferência de retirada R06' } }); assert.equal(movedToQuality.status, 200, JSON.stringify(movedToQuality));
   const delivered = await t.api(`/api/orders/${id}/logistics`, { method: 'PATCH', body: { state: 'entregue', actualDeliveryAt: '2099-01-03', recipient: 'Cliente R06' } }); assert.equal(delivered.status, 200, JSON.stringify(delivered));
   console.log('R06 operations workspace: PASS');
 } finally { t.stop(); }

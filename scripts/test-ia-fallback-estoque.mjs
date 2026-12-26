@@ -21,8 +21,10 @@ const contactId = uid('cnt');
 db.prepare("INSERT INTO contacts (id, name, phone, created_at) VALUES (?, 'Carla Souza', '5566900000002', ?)").run(contactId, new Date().toISOString());
 
 const out = await processIncomingMessage(contactId, 'qual o preço?');
-assert.ok(out?.replyText, 'há resposta automática');
-assert.doesNotMatch(out.replyText, /Bolo Esgotado/, 'não oferece item sem estoque');
-assert.match(out.replyText, /Torta Disponível/, 'oferece o item que tem estoque');
+assert.equal(out?.replyText, null, 'sem LLM nÃ£o envia fallback comercial improvisado');
+assert.match(out?.aiFailed || '', /chave|provedor|IA/i);
+const failure = db.prepare("SELECT body, meta_json FROM messages WHERE contact_id = ? AND sender = 'ai' ORDER BY rowid DESC LIMIT 1").get(contactId);
+assert.match(failure.body, /nenhuma chave de IA configurada/);
+assert.equal(JSON.parse(failure.meta_json).sent, false);
 
-console.log('✅ Resposta sem chave de IA não oferece item sem estoque.');
+console.log('OK: sem chave, atendimento ao vivo falha de forma segura sem oferecer produto.');

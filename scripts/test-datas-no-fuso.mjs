@@ -82,7 +82,8 @@ function appFalso() {
 db.prepare('DELETE FROM messages').run(); // o banco de teste já traz mensagens de exemplo criadas "agora"
 const contato = db.prepare("INSERT INTO contacts (id, name, phone, created_at) VALUES ('c_fuso', 'Fulano', '5511999990000', ?)");
 contato.run(ONTEM_NOITE);
-const msg = db.prepare("INSERT INTO messages (id, contact_id, sender, body, created_at) VALUES (?, 'c_fuso', ?, 'oi', ?)");
+const msg = db.prepare("INSERT INTO messages (id, contact_id, sender, body, created_at, meta_json) VALUES (?, 'c_fuso', ?, 'oi', ?, json_object('sent', 1))");
+db.prepare("INSERT INTO messages (id, contact_id, sender, body, created_at, meta_json) VALUES ('sim_fuso', 'c_fuso', 'ai', 'oi', ?, json_object('sent', 1, 'simulated', 1))").run(HOJE_MANHA);
 msg.run('m1', 'ai', HOJE_NOITE);
 msg.run('m2', 'human', HOJE_NOITE);
 msg.run('m3', 'ai', ONTEM_NOITE);

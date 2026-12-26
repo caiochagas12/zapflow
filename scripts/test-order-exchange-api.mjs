@@ -90,7 +90,8 @@ try {
   assert.equal(JSON.parse(removalHistory[0].replacement_snapshot_json), null);
   assert.notEqual(removalHistory[0].replacement_line_id, removedLine.id);
   const afterRemoval = await req(`/api/production/orders/${removeOrder.order.id}`);
-  assert.equal(afterRemoval.lines.find((line) => line.id === removedLine.id).cancelled_qty, 1);
+  // Removed lines remain in exchange history, but productionSummary exposes only active lines.
+  assert.equal(afterRemoval.lines.some((line) => line.id === removedLine.id), false);
   assert.equal(afterRemoval.lines.filter((line) => line.cancelled_qty < line.ordered_qty).length, 1);
   assert.equal((await req('/api/catalog/v3/products')).products.find((p) => p.id === removableProduct.id).available_stock, 2);
 

@@ -18,10 +18,11 @@ for (const examples of [false, true]) {
     if (examples) {
       const messages = await api('/api/contacts/cnt_demo1/messages');
       assert.equal(messages.status, 200);
-      assert.equal(messages.json?.length, 2);
+      assert.equal(messages.json?.length, 1, 'the demo conversation contains no hard-coded AI reply');
     }
     assert.ok(json.agents.some(({ id }) => id === 'ag_sdr'));
-    assert.ok(json.workflows.some(({ id }) => id === 'wf_main'));
+    assert.ok(Array.isArray(json.workflows));
+    assert.equal(json.workflows.some(({ id }) => id === 'wf_main'), false, 'legacy multi-agent workflow remains removed');
     assert.equal(json.commercialStages.length, 5);
     assert.ok(json.operationalStages.some(({ id }) => id === 'concluido'));
     assert.equal(json.activePacks.length, 6);
