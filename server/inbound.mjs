@@ -542,6 +542,7 @@ export async function retryFailedAiTurn(contactId, failureMessageId, send, { aut
 export async function continueAfterHumanApproval(approvalId, send) {
   const approval = getApproval(approvalId);
   if (!approval || !['approved', 'rejected', 'countered'].includes(approval.status)) return { ok: false, error: 'Decisão de aprovação inválida.' };
+  if (approval.consumedAt) return { ok: false, stale: true, error: 'A autorização já foi usada ou está sendo processada.' };
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(approval.contactId);
   if (!contact) return { ok: false, error: 'Contato não encontrado.' };
   if (isAutomationPaused(contact)) { markContinuation(approval.id, 'blocked'); return { ok: false, blocked: true, error: 'A automação foi pausada por atendimento humano.' }; }

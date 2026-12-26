@@ -7,7 +7,7 @@ verified: 2026-12-15
 ---
 # Aprovação humana comercial
 
-`server/human-approval.mjs` instala e migra a tabela `human_approvals` por unidade. Cada registro liga contato, turno, agente, categoria, termos originais/solicitados, versão, decisão e estado de continuação. O fingerprint único deduplica solicitações pendentes; `consumed_at`/`consumed_message_id` garantem consumo único.
+`server/human-approval.mjs` instala e migra a tabela `human_approvals` por unidade. Cada registro liga contato, turno, agente, categoria, termos originais/solicitados, versão, decisão e estado de continuação. O fingerprint único deduplica solicitações pendentes; `consumed_at`/`consumed_message_id` garantem consumo único. Uma continuação consumida permanece `sent`: uma nova tentativa (inclusive após mudança de catálogo, turno ou pausa) não altera estado/mensagem de entrega nem chama IA ou transporte. A atualização de estado só alcança registros não consumidos; a recuperação tardia de um envio confirmado não cria alerta de entrega incerta. [EVAL de replay](../../../scripts/test-human-approval.mjs).
 
 ## Contrato efetivo
 

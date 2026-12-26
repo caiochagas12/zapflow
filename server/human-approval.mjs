@@ -352,12 +352,13 @@ export function validateApprovalReply(contract, context) {
 export function markContinuation(approvalId, status, messageId = null) {
   const allowed = new Set(['pending', 'generating', 'generated', 'sent', 'failed', 'delivery_failed', 'recovery_required', 'stale', 'blocked']);
   if (!allowed.has(status)) return false;
-  return db.prepare('UPDATE human_approvals SET continuation_status = ?, continuation_message_id = COALESCE(?, continuation_message_id), updated_at = ? WHERE id = ?').run(status, messageId, new Date().toISOString(), approvalId).changes > 0;
+  return db.prepare('UPDATE human_approvals SET continuation_status = ?, continuation_message_id = COALESCE(?, continuation_message_id), updated_at = ? WHERE id = ? AND consumed_at IS NULL').run(status, messageId, new Date().toISOString(), approvalId).changes > 0;
 }
 
 export function claimApprovalContinuation(approvalId) {
   const currentApproval = getApproval(approvalId);
-  if (currentApproval && currentApproval.status !== 'rejected' && !approvalCatalogIsCurrent(currentApproval)) {
+  if (!currentApproval || currentApproval.consumedAt) return false;
+  if (currentApproval.status !== 'rejected' && !approvalCatalogIsCurrent(currentApproval)) {
     markContinuation(approvalId, 'stale');
     return false;
   }
@@ -382,7 +383,7 @@ export function consumeApproval(approvalId, messageId) {
 export function requireApprovalRecovery(approvalId, messageId = null) {
   const approval = getApproval(approvalId);
   if (!approval) return false;
-  markContinuation(approvalId, 'recovery_required', messageId);
+  if (!markContinuation(approvalId, 'recovery_required', messageId)) return false;
   criarAviso({
     chave: `human-approval-recovery:${approval.unitId}:${approval.id}`,
     tipo: 'aprovacao_humana',
