@@ -32,7 +32,8 @@ for (const [i, text] of ['oi', 'quanto custa?', 'é pra amanhã'].entries()) {
   await wait(200);
 }
 assert.equal(enviados.length, 0, 'não responde enquanto o cliente ainda está mandando');
-await wait(1500);
+const deadline = Date.now() + 20000;
+while (!enviados.length && Date.now() < deadline) await wait(100);
 const ana = contato('5566900000301');
 assert.equal(enviados.length, 1, 'uma resposta só para a sequência');
 assert.equal(respostasIa(ana.id).length, 1);

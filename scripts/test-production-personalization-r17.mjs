@@ -97,6 +97,7 @@ try {
     customer_name: 'Personalização sem arte',
     items: [{ item_name: 'Camiseta avulsa', quantity: 1, unit_price_cents: 5000, personalization_required: true }],
   }));
+  await ok(send(`/api/orders/${withoutArt.id}/payment`, 'POST', { amount_cents: 2500, method: 'pix' }));
   const withoutArtLine = (await ok(api(`/api/production/orders/${withoutArt.id}`))).lines[0].id;
   const withoutArtProgress = () => send(`/api/production/orders/${withoutArt.id}/progress`, 'POST', { lineId: withoutArtLine, completedQty: 1 });
   await blocked(withoutArtProgress(), /0 de 1 preenchidos/);

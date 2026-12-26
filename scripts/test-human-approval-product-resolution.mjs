@@ -58,8 +58,8 @@ let turn = 0;
 const ai = ligarIaSimulada({ resposta: (body) => {
   turn += 1;
   assert.match(body.system, new RegExp(`\\[productId: ${product.id}\\]`));
-  if (turn === 1) return 'As 10 canecas personalizadas ficam por R$ 22 a unidade.';
-  assert.match(JSON.stringify(body.messages), /10 canecas personalizadas ficam por R\$ 22/);
+  assert.equal(turn, 1, 'a cotação do catálogo não chama o modelo; ele só é chamado para o pedido de desconto');
+  assert.match(JSON.stringify(body.messages), /Ficam R\$ 220,00 no total\./);
   return JSON.stringify({
     kind: 'approval_request',
     category: 'discount',
@@ -75,7 +75,7 @@ const ai = ligarIaSimulada({ resposta: (body) => {
 try {
   clientMessage('Quanto ficam 10 canecas personalizadas?', 0);
   const identification = await processIncomingMessage(contactId, 'Quanto ficam 10 canecas personalizadas?', { live: true });
-  assert.match(identification.replyText, /10 canecas personalizadas.*R\$ 22/i);
+  assert.equal(identification.replyText, 'Ficam R$ 220,00 no total.', 'usa somente o produto citado; não soma a variação premium nem acrescenta detalhes ao preço');
 
   clientMessage('Consegue um desconto para as 10?', 2_000);
   const discount = await processIncomingMessage(contactId, 'Consegue um desconto para as 10?', { live: true });
@@ -90,7 +90,7 @@ try {
   assert.equal(approval.requested.productId, product.id);
   assert.equal(approval.original.amount, 22);
   assert.equal(approval.requested.amount, 20);
-  assert.equal(ai.chamadas.length, 2);
+  assert.equal(ai.chamadas.length, 1, 'preço vindo do catálogo não chama o LLM; só o pedido de desconto usa o modelo');
   assert.equal(leaksInternalPrompt(`Use o produto ${product.id}`, null, [product.id]), true);
 
   const invented = validateApprovalRequest({

@@ -22,7 +22,7 @@ modelo. Comercial, financeiro e estoque continuam fontes independentes.
 
 Em R08, todo pedido novo entra com política de pagamento explícita. A produção
 consulta o sinal recebido no livro financeiro ou uma exceção autorizada com ator,
-motivo e data. Uma exceção permite o avanço sem reduzir a dívida. Pedidos legados
+motivo e data. Uma exceção permite o avanço sem reduzir a dívida. As etapas anteriores ao trabalho produtivo (recebido, preparo, aprovação e fila de produção) não exigem o sinal; o primeiro avanço para em_producao exige sinal ou exceção, tanto por pedido quanto por item. Pedidos legados
 sem política persistida mantêm o comportamento anterior.
 
 Fontes: [production-workflow](../../server/production-workflow.mjs) · [kanban](../../server/kanban.mjs) · [KanbanModule](../../src/components/KanbanModule.tsx)

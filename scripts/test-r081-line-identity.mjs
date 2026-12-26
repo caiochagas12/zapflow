@@ -9,7 +9,7 @@ const order = async (id) => (await api('/api/bootstrap')).json.orders.find((row)
 const linePayload = (line) => ({ id: line.id, item_name: line.item_name, product_id: line.product_id, variant_id: line.variant_id, quantity: line.ordered_qty, unit: line.unit, unit_price_cents: line.unit_price_cents });
 const create = (name, items) => api('/api/orders', { method: 'POST', body: { customer_name: name, items } });
 try {
-  const created = await api('/api/orders', { method: 'POST', body: { customer_name: 'R08.1A synthetic', items: [
+  const created = await api('/api/orders', { method: 'POST', body: { customer_name: 'R08.1A synthetic', initial_received_cents: 2900, payment_method: 'pix', items: [
     { item_name: 'Line with operations', product_id: 'prod_site', quantity: 2, unit_price_cents: 1200, unit: 'un' },
     { item_name: 'Line with operations', product_id: 'prod_site', quantity: 1, unit_price_cents: 900, unit: 'un' },
     { item_name: 'Line to reprice', quantity: 1, unit_price_cents: 2500, unit: 'un' },

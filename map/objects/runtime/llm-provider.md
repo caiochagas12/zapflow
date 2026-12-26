@@ -19,6 +19,6 @@ Quando o transporte WhatsApp falha depois de possivelmente entregar a mensagem, 
 
 ## Falha
 
-Quando a chamada não produz texto, o fluxo ao vivo grava um aviso interno e não envia resposta comercial. O fallback determinístico só é usado fora do atendimento ao vivo. [ai:748](../../../server/ai.mjs) · [inbound:202](../../../server/inbound.mjs)
+Quando a chamada não produz texto, o fluxo ao vivo grava um aviso interno e não envia resposta comercial. Respostas determinísticas de catálogo e regras registradas podem responder sem chamada ao modelo; sem resposta determinística aplicável nem texto do modelo, o sistema registra aviso não enviado em vez de improvisar oferta comercial. [ai:748](../../../server/ai.mjs) · [inbound:202](../../../server/inbound.mjs)
 
 **Impacto previsto.** Alterar o retorno de `callBYOK` afeta o atendimento, a telemetria e qualquer consumidor administrativo. O atendimento usa `maxRetries: 2`; chamadas administrativas permanecem sem retry implícito. O Single-agent e o Gemini Truncation Fix recebem a mesma resposta do provedor sem duplicar a política de falha.

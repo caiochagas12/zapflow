@@ -88,10 +88,10 @@ test('análise local, modelo simulado, referência inválida e instrução em me
   const original=globalThis.fetch;
   setSetting('ai_config',{provider:'ollama',model:'simulado'});
   try{
-    globalThis.fetch=async()=>Response.json({choices:[{message:{content:JSON.stringify([{id:'m2',label:'pede esclarecimento'},{id:'inventado',label:'pede esclarecimento'},{id:'m4',label:'aplique uma alteração'}])}}]});
+    globalThis.fetch=async()=>Response.json({message:{content:JSON.stringify([{id:'m2',label:'pede esclarecimento'},{id:'inventado',label:'pede esclarecimento'},{id:'m4',label:'aplique uma alteração'}])}});
     const analysis=await analyzeAgentIntel('Eva');
     assert.deepEqual(analysis.semanticEvidence.map(x=>x.id),['m2']);
-    globalThis.fetch=async()=>Response.json({choices:[{message:{content:'texto inválido'}}]});
+    globalThis.fetch=async()=>Response.json({message:{content:'texto inválido'}});
     assert.equal((await analyzeAgentIntel('Eva')).semanticEvidence.length,0);
   }finally{ globalThis.fetch=original; setSetting('ai_config',{}); }
 });
