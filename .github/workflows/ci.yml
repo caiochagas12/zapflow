@@ -25,6 +25,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+      - name: Install locked Playwright Chromium
+        run: node node_modules/playwright/cli.js install --with-deps --only-shell chromium
       - run: npm test --if-present
       - name: Scan repository for secrets
         uses: gitleaks/gitleaks-action@v2
