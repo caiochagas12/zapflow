@@ -18,6 +18,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      - name: Install runtime test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3 poppler-utils tesseract-ocr tesseract-ocr-por tesseract-ocr-eng
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
