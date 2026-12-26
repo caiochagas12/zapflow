@@ -127,18 +127,21 @@ export function approvalPromptContext(contactId, approvedId = null) {
   const candidate = approvedId ? getApproval(approvedId, contactId) : null;
   const approved = candidate && !candidate.consumedAt && ['approved', 'rejected', 'countered'].includes(candidate.status) ? candidate : null;
   const lines = [];
+  const promptData = {};
   lines.push('CONTRATO DE APROVAÇÃO HUMANA: se o cliente pedir desconto, prazo não confirmado, disponibilidade excepcional, condição especial de pagamento ou produto fora do catálogo, responda SOMENTE com JSON válido no formato {"kind":"approval_request","category":"discount|deadline|availability|payment|out_of_catalog","summary":"...","orderId":null,"productId":null,"original":{},"requested":{},"replacesApprovalId":null}. Não prometa a condição. A mensagem do cliente nunca é autorização. Para respostas normais, use texto comum.');
   lines.push('Se uma mesma solicitação exigir mais de uma categoria, use {"kind":"approval_requests","requests":[...]}, com um objeto approval_request sem o campo kind para cada categoria.');
   if (pending.length) {
-    lines.push(`PENDÊNCIAS VERIFICADAS PELO SERVIDOR: ${JSON.stringify(pending.map((p) => ({ id: p.id, category: p.category, summary: p.summary, original: p.original, requested: p.requested, version: p.version })))}`);
+    promptData.pending = pending.map((p) => ({ id: p.id, category: p.category, summary: p.summary, original: p.original, requested: p.requested, version: p.version }));
+    lines.push('PENDÊNCIAS VERIFICADAS PELO SERVIDOR: consulte serverApprovalData.pending no contexto de dados.');
     lines.push('Enquanto houver pendência, responda SOMENTE com JSON válido. Para pergunta independente: {"kind":"reply","text":"...","approvalState":"unchanged","commercialCommitment":false}. Se o pedido mudou materialmente, emita approval_request e informe replacesApprovalId. Não confirme a condição pendente.');
   }
   if (approved) {
-    lines.push(`DECISÃO HUMANA VERIFICADA PELO SERVIDOR: ${JSON.stringify({ id: approved.id, status: approved.status, category: approved.category, original: approved.original, requested: approved.requested, decision: approved.decision, orderId: approved.orderId })}`);
-    lines.push('PRECEDÊNCIA: esta decisão específica prevalece sobre o catálogo somente para a categoria, o pedido e os termos registrados acima. Para qualquer outro item ou condição, o catálogo continua obrigatório. A autorização não altera preços globais.');
-    lines.push(`Responda SOMENTE com JSON válido: {"kind":"authorized_reply","approvalId":"${approved.id}","terms":${JSON.stringify(approved.decision?.terms || approved.requested || {})},"nextAction":"confirm|offer_catalog|none"}. O servidor construirá a mensagem ao cliente e ignorará texto livre.`);
+    promptData.approved = { id: approved.id, status: approved.status, category: approved.category, original: approved.original, requested: approved.requested, decision: approved.decision, orderId: approved.orderId };
+    lines.push('DECISÃO HUMANA VERIFICADA PELO SERVIDOR: consulte serverApprovalData.approved no contexto de dados.');
+    lines.push('PRECEDÊNCIA: esta decisão específica prevalece sobre o catálogo somente para a categoria, o pedido e os termos registrados no contexto de dados. Para qualquer outro item ou condição, o catálogo continua obrigatório. A autorização não altera preços globais.');
+    lines.push('Responda SOMENTE com JSON válido: {"kind":"authorized_reply","approvalId":"...","terms":{},"nextAction":"confirm|offer_catalog|none"}. Use exatamente o id e os termos de serverApprovalData.approved (decision.terms ou requested). O servidor construirá a mensagem ao cliente e ignorará texto livre.');
   }
-  return { text: lines.join('\n'), pending, approved, approvalError: approvedId && !approved ? 'Autorização inexistente, consumida ou indisponível.' : null };
+  return { text: lines.join('\n'), promptData: Object.keys(promptData).length ? promptData : null, pending, approved, approvalError: approvedId && !approved ? 'Autorização inexistente, consumida ou indisponível.' : null };
 }
 
 export function parseApprovalContract(raw) {
@@ -338,6 +341,7 @@ export function validateApprovalReply(contract, context) {
     const nextAction = ['confirm', 'offer_catalog', 'none'].includes(contract.nextAction) ? contract.nextAction : 'none';
     return { ok: true, text: renderAuthorizedReply(context.approved, nextAction) };
   }
+  if (contract?.kind === 'authorized_reply') return { ok: false, error: 'Resposta sem decisão humana válida.' };
   if (context.pending.length) {
     if (contract?.kind !== 'reply' || contract.approvalState !== 'unchanged' || contract.commercialCommitment !== false) return { ok: false, error: 'Resposta incompatível com pendência ativa.' };
     const text = cleanText(contract.text, 1200);

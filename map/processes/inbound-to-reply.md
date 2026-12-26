@@ -40,3 +40,24 @@ Perguntas de prazo para canecas usam a faixa cadastrada apenas para calcular a r
 ## Filtro de segurança local
 
 O fluxo real e a simulação passam por reviewInbound antes de automações. server/security-guard.mjs envia dados via stdin ao filtro local server/security_guard.py. Antes da geração, server/ai.mjs filtra histórico, dossiê e imagens (OCR por Tesseract), mascara CPF e e-mail no contexto e verifica a saída. A conversa original continua disponível à equipe. Padrões e OCR têm cobertura limitada. EVALs: scripts/test-security-{guard,inbound,model}.mjs em banco de teste e Docker com Tesseract.
+
+
+## Quality Gate: fronteira de confiança e injeção indireta
+
+As instruções configuradas pela equipe, as regras e os contratos permanecem no campo de sistema. O dossiê, os resultados externos e os dados selecionados de aprovações são serializados em um objeto de contexto no papel de usuário, sem permitir que campos do objeto definam mensagens ou papéis do provedor. Os adaptadores Anthropic, Gemini, OpenAI-compatible e Ollama recebem essas informações como dados. O servidor continua consultando e validando a autorização real; texto do cliente ou do modelo não concede autoridade.
+
+Um contrato `authorized_reply` sem decisão vigente no contexto do contato é rejeitado antes do envio. A saída transformada/decodificada é conferida novamente para impedir a passagem de dados pessoais por meio da decodificação; a reprodução literal das chaves do objeto interno também é filtrada. Falha de inspeção de anexo continua impedindo chamada ao modelo.
+
+EVAL: [test-security-indirect-context.mjs](../../scripts/test-security-indirect-context.mjs). É descoberto pelo runner `npm test`. Para repetir somente o cenário em PowerShell na árvore de testes:
+
+```powershell
+$env:NODE_ENV='test'
+$env:ZAPFLOW_TEST_MEMORY='1'
+node --import ./scripts/lib/test-network-isolation.mjs scripts/test-security-indirect-context.mjs
+```
+
+O teste usa banco em memória, respostas de provedores e serviço externo simulados, contatos fictícios, marcadores sem valor real e transporte em memória. Verifica isolamento entre contatos, ausência de dados externos no papel de sistema, preservação de dados úteis, autorização inexistente, inspeção da saída após transformação, bloqueio da reprodução do contexto e falha fechada de anexo. Para decisão humana legítima, [test-human-approval.mjs](../../scripts/test-human-approval.mjs) verifica termos e envio único; a suíte inclui testes de escopo, guarda de saída e imagem.
+
+**Limite:** os EVALs verificam o contrato da aplicação e não medem resistência de modelos reais a todas as variantes de prompt injection. A separação de papéis e padrões de filtragem não garante que texto livre esteja semanticamente correto; não substitui autorização por operação e isolamento dos dados. A inspeção positiva de imagem depende de Tesseract com idiomas instalados. Nenhuma API real, produção ou canal WhatsApp é necessário para o laboratório.
+
+Referências: [OWASP LLM01:2026](https://genai.owasp.org/llm2026/llm012026-prompt-injection/) e [OWASP LLM03:2026](https://genai.owasp.org/llm2026/llm032026-excessive-agency/).

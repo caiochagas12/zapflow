@@ -160,6 +160,8 @@ clientMessage(pendingContact);
 const pending = request(pendingContact).approval;
 const pendingContext = approvalPromptContext(pendingContact);
 assert.match(pendingContext.text, /PENDÊNCIAS VERIFICADAS/);
+assert.ok(!pendingContext.text.includes(pending.id));
+assert.deepEqual(pendingContext.promptData.pending.map(item => item.id), [pending.id]);
 assert.deepEqual(validateApprovalReply({ kind: 'reply', text: 'Posso explicar os materiais enquanto isso.', approvalState: 'unchanged', commercialCommitment: false }, pendingContext), { ok: true, text: 'Posso explicar os materiais enquanto isso.' });
 assert.equal(validateApprovalReply({ kind: 'reply', text: 'Fechado.', approvalState: 'unchanged', commercialCommitment: true }, pendingContext).ok, false, 'compromisso comercial declarado é bloqueado');
 assert.equal(validateApprovalReply(null, pendingContext).ok, false, 'texto livre é bloqueado durante pendência');
@@ -170,7 +172,14 @@ clientMessage(aiContact, 'Consegue fazer mais barato?');
 let continuationId = null;
 let continuationTerms = null;
 const ai = ligarIaSimulada({ resposta: (body) => {
-  if (continuationId) return JSON.stringify({ kind: 'authorized_reply', approvalId: continuationId, terms: continuationTerms, nextAction: 'confirm' });
+  if (continuationId) {
+    assert.ok(!body.system.includes(continuationId), 'authorization data must not be interpolated into system instructions');
+    const contextMessage = body.messages.find(message => message.role === 'user' && message.content.includes('serverApprovalData'));
+    assert.ok(contextMessage, 'verified decision is available in data context');
+    assert.ok(contextMessage.content.includes(continuationId));
+    assert.ok(contextMessage.content.includes(JSON.stringify(continuationTerms)));
+    return JSON.stringify({ kind: 'authorized_reply', approvalId: continuationId, terms: continuationTerms, nextAction: 'confirm' });
+  }
   return JSON.stringify(contract());
 } });
 const generated = await processIncomingMessage(aiContact, 'Consegue fazer mais barato?', { live: true });
