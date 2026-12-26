@@ -1304,8 +1304,6 @@ export function KanbanModule({
                               </span>
                             </div>
 
-                            {o.notes && <p className="lead-desc">{o.notes}</p>}
-
                             {needsProductionReview && <div className="kb-production-review-warning" role="status">Revisar com cuidado. Ainda há {cardPendingQty} unidade(s) pendente(s).</div>}
 
                             {o.production && (o.production.total_qty > 0 || o.production.blockers.length > 0) && (
