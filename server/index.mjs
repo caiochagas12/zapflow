@@ -17,6 +17,7 @@ import { nivelEmpresaMiddleware, registerPadroesRoutes } from './padroes.mjs';
 import { auditoriaMiddleware, registrarAuditoria } from './auditoria.mjs';
 import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, resumePendingAutomation, retryFailedAiTurn, recoverDueAiTurns, continueAfterHumanApproval, scheduleChecklistFollowup } from './inbound.mjs';
 import { reviewInbound } from './scope-review.mjs';
+import { pollClaraAsaasSandbox } from './clara-pix-homologation.mjs';
 import { claraHomologationAllowed, pauseClaraCancellationForReview } from './clara-order-runtime.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import {
@@ -2264,6 +2265,15 @@ const mainServer = app.listen(PORT, HOST, () => {
   // O número por QR é da unidade principal: a reconexão roda dentro dela.
   // Cada número por QR de cada unidade volta no próprio processo.
   if (process.env.NODE_ENV !== 'test') {
+    let pollingSandbox = false;
+    if (process.env.ZAPFLOW_CLARA_ASAAS_SANDBOX_TOKEN) schedulePeriodic(async () => {
+      const unitId = process.env.ZAPFLOW_CLARA_HOMOLOGATION_UNIT;
+      if (pollingSandbox || !unitId || !idsDasUnidadesAtivas().includes(unitId)) return;
+      pollingSandbox = true;
+      try { await naUnidade(unitId, pollClaraAsaasSandbox); }
+      catch { console.warn('[Clara] Consulta Asaas Sandbox inconclusiva.'); }
+      finally { pollingSandbox = false; }
+    }, null, 60000);
     let recovering = false;
     schedulePeriodic(async () => {
       if (recovering) return;

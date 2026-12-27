@@ -1,6 +1,6 @@
 import { db, aoAbrirUnidade, uid } from './db.mjs';
 import { registerEntryPayment, registerEntryRefund } from './finance-v3.mjs';
-import { claraPixRequestAllowed, readClaraPixIntent, confirmClaraPixSimulation } from './clara-pix-homologation.mjs';
+import { claraPixRequestAllowed, readClaraPixIntent, confirmClaraPixSimulation, syncClaraAsaasSandbox, confirmClaraAsaasSandboxTest } from './clara-pix-homologation.mjs';
 const toCents = (value) => Math.round(Number(value || 0) * 100);
 
 const TERMS = new Set(['upfront_50', 'upfront_100', 'delivery_100', 'custom']);
@@ -143,6 +143,16 @@ export function registerOrderFinancialRoutes(app) {
       const claraPix = confirmClaraPixSimulation(req.params.id, req.authUser.id);
       res.json({ ok: true, ...orderFinancialSummary(req.params.id), claraPix });
     } catch (err) { res.status(err.statusCode || 409).json({ ok: false, error: err.statusCode ? err.message : 'Não foi possível confirmar a simulação; nenhum pagamento foi registrado.' }); }
+  });
+  app.post('/api/orders/:id/clara-asaas-sync', async (req, res) => {
+    if (!claraPixRequestAllowed(req) || !canSeeOrderFinance(req)) return res.status(403).json({ ok: false, error: 'Asaas Sandbox não autorizado.' });
+    try { const claraPix = await syncClaraAsaasSandbox(req.params.id, req.authUser.id); res.json({ ok: true, ...orderFinancialSummary(req.params.id), claraPix }); }
+    catch (err) { res.status(err.statusCode || 409).json({ ok: false, error: err.statusCode ? err.message : 'Consulta Sandbox inconclusiva; revise a cobrança.' }); }
+  });
+  app.post('/api/orders/:id/clara-asaas-confirm-test', async (req, res) => {
+    if (!claraPixRequestAllowed(req) || !canSeeOrderFinance(req)) return res.status(403).json({ ok: false, error: 'Asaas Sandbox não autorizado.' });
+    try { const claraPix = await confirmClaraAsaasSandboxTest(req.params.id, req.authUser.id); res.json({ ok: true, ...orderFinancialSummary(req.params.id), claraPix }); }
+    catch (err) { res.status(err.statusCode || 409).json({ ok: false, error: err.statusCode ? err.message : 'Confirmação Sandbox inconclusiva; consulte a cobrança.' }); }
   });
   app.patch('/api/orders/:id/payment-terms', (req, res) => { try { res.json({ ok: true, ...setOrderPaymentTerms(req.params.id, { kind: req.body?.kind, customDepositCents: req.body?.customDepositCents }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.post('/api/orders/:id/production-exception', (req, res) => { try { const actor = String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner')); res.status(201).json({ ok: true, ...authorizeProductionException(req.params.id, { actor: String(req.authUser?.id || actor), actorRole: actor, reason: req.body?.reason }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
