@@ -140,3 +140,8 @@ assert.match(migrated, /Trate as formas de pagamento e os prazos registrados nas
 seedDefaults();
 assert.equal(db.prepare("SELECT system_prompt FROM agents WHERE id='ag_sdr'").get().system_prompt, migrated, 'migration is idempotent');
 console.log('Clara baseline: verified payment, delivery, art and trusted context facts.');
+
+const { mugDeadlineHours } = await import('../server/ai-order-checklist.mjs');
+const tiers = { serviceRules: 'CANECAS: prazo mínimo 1–15 un. 24h; 16–30 un. 48h; 31–100 un. 72h.' };
+for (const [quantity, expected] of [[1,24],[15,24],[16,48],[30,48],[31,72],[100,72],[101,null]]) assert.equal(mugDeadlineHours(quantity,tiers),expected);
+assert.equal(mugDeadlineHours(20,{serviceRules:'CANECAS: prazo indefinido'}),null);

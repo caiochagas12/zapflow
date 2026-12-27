@@ -107,7 +107,7 @@ function customerHasArt(texts, hasImage) {
   return Boolean(hasImage || texts.some((message) => typeof message === 'object' && message?.hasImage));
 }
 
-function configuredPixDiscount(profile) {
+export function configuredPixDiscount(profile) {
   const percent = Number(profile?.pixDiscountPercent ?? profile?.pix_discount_percent);
   if (Number.isFinite(percent) && percent > 0 && percent <= 100) return { type: 'percent', value: percent };
   const fixed = Number(profile?.pixDiscountAmount ?? profile?.pix_discount_amount);
@@ -126,6 +126,18 @@ function configuredPixDiscount(profile) {
     if (amount > 0) return { type: 'fixed', value: Math.round(amount * 100) };
   }
   return null;
+}
+
+export function mugDeadlineHours(quantity, profile = {}) {
+  const rules = String(profile?.serviceRules || '').normalize('NFD').replace(/\p{Diacritic}/gu, '');
+  const section = rules.match(/CANECAS:[\s\S]*?(?=BLUSAS|OLINDA|$)/i)?.[0] || '';
+  const matches = [...section.matchAll(/(\d+)\s*[-–—]\s*(\d+)\s*un\.\s*(\d+)h/gi)]
+    .filter((m) => Number(quantity) >= Number(m[1]) && Number(quantity) <= Number(m[2]) && Number(m[3]) > 0);
+  return matches.length === 1 ? Number(matches[0][3]) : null;
+}
+export function orderPixDiscountCents(profile, payment, subtotalCents) {
+  const discount = payment === 'PIX' ? configuredPixDiscount(profile) : null;
+  return discount ? Math.min(subtotalCents, discount.type === 'percent' ? Math.round(subtotalCents * discount.value / 100) : discount.value) : 0;
 }
 
 function money(cents) {
@@ -155,19 +167,9 @@ export function orderConfirmationData(products, customerTexts, profile) {
     summary.push(`${quantity} ${quantity === 1 ? 'unidade' : 'unidades'} de ${product.name}${variantText}`);
     items.push({ product_id: product.id, variant_id: selectedVariant?.id ?? null, quantity, unit_price_cents: unitPriceCents });
   }
-  let discountedCents = totalCents;
-  let discountCents = 0;
-  let discountText = '';
-  if (payment === 'PIX') {
-    const discount = configuredPixDiscount(profile);
-    if (discount) {
-      discountCents = discount.type === 'percent'
-        ? Math.min(totalCents, Math.round(totalCents * discount.value / 100))
-        : Math.min(totalCents, discount.value);
-      discountedCents -= discountCents;
-      discountText = ` com desconto de ${money(discountCents)} no PIX`;
-    }
-  }
+  const discountCents = orderPixDiscountCents(profile, payment, totalCents);
+  const discountedCents = totalCents - discountCents;
+  const discountText = discountCents ? ` com desconto de ${money(discountCents)} no PIX` : '';
   const depositCents = Math.ceil(discountedCents / 2);
   return { text: `Confirmando: ${summary.join(', ')}; pagamento via ${payment || 'a combinar'}. Total${discountText}: ${money(discountedCents)}. Sinal de 50%: ${money(depositCents)}. Está correto?`, items, discountCents, totalCents: discountedCents, payment };
 }

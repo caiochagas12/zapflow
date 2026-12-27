@@ -9,7 +9,7 @@ import { customerOrderContext } from './customer-order-context.mjs';
 import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import { pauseForSecurityReview } from './scope-review.mjs';
-import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, knownCardAcceptanceReply, nextOrderChecklistReply } from './ai-order-checklist.mjs';
+import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, knownCardAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours } from './ai-order-checklist.mjs';
 import { claraAutonomousOrderAllowedInLab, readClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
 import {
   approvalPromptContext,
@@ -829,23 +829,18 @@ export function leaksInternalPrompt(text, companyProfile = null, internalIds = [
 export function knownDeliveryDeadlineReply(text, history, companyProfile) {
   const input = String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   if (!/prazo|entreg|daqui|tem como|consegue/.test(input)) return '';
-  const rules = String(companyProfile?.serviceRules || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const canecaRules = rules.match(/CANECAS:[\s\S]*?(?=BLUSAS|OLINDA|$)/i)?.[0] || '';
   const mentionsMugs = /\bcanecas?\b/.test(input) || [...(history || [])].some((m) => /\bcanecas?\b/i.test(String(m.body || '')));
   if (!mentionsMugs) return '';
   const quantity = input.match(/\b(\d+)\s*canecas?\b/)?.[1]
     || [...(history || [])].reverse().map((m) => String(m.body || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()).map((body) => body.match(/\b(\d+)\s*canecas?\b/)).find(Boolean)?.[1];
   const days = input.match(/\b(?:daqui\s*)?(\d+)\s*dias?\b/)?.[1];
   if (!quantity) return 'Qual quantidade de canecas você precisa?';
-  if (!canecaRules) return '';
-  const q = Number(quantity);
   const requestedHours = Number(days) * 24;
-  const tiers = [...canecaRules.matchAll(/(\d+)\s*[–-]\s*(\d+)\s*un\.\s*(\d+)h/gi)].map((m) => ({ min: Number(m[1]), max: Number(m[2]), hours: Number(m[3]) }));
-  const tier = tiers.find((t) => q >= t.min && q <= t.max);
-  if (!tier) return '';
-  const customerDeadline = `São ${tier.hours}h após o pagamento do sinal, que é 50% do valor.`;
+  const hours = mugDeadlineHours(Number(quantity), companyProfile);
+  if (!hours) return '';
+  const customerDeadline = `São ${hours}h após o pagamento do sinal, que é 50% do valor.`;
   if (!days) return customerDeadline;
-  if (requestedHours >= tier.hours) return 'Sim.';
+  if (requestedHours >= hours) return 'Sim.';
   return customerDeadline;
 }
 
@@ -1258,7 +1253,8 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   if (correction && /^(?:não|errado|está errado|quero corrigir|cancelar|cancela)[.! ]*$/i.test(text.trim())) {
     checklistReply = 'Sem problema. O que precisa ser ajustado?';
   }
-  const confirming = autonomousOrder && checklistReply === closing;
+  const confirming = autonomousOrder && (checklistReply === closing || (pendingQuote && isConfirmationReply(text)));
+  if (confirming) checklistReply = closing;
   if (confirming && (!pendingQuote || !previousMeta.sent || previousMeta.ambiguous || previousMessage.body !== pendingQuote.text || !isConfirmationReply(fullHistory.at(-1)?.body) ||
       fullHistory.at(-1)?.sender !== 'client' || JSON.parse(fullHistory.at(-1).meta_json || '{}').simulated)) {
     checklistReply = 'Preciso reconfirmar os detalhes do pedido antes de registrá-lo.';
@@ -1271,14 +1267,23 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const missingOrderContextReply = missingOrderContextArtReply(text, hasKnownOrderContext);
   let directReply = orderSupport.reply || deadlineReply || knownCardAcceptanceReply(text, companyProfile) || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || checklistReply || imageReceiptReply;
   let claraQuote;
-  const orderModule = autonomousOrder && (directReply === closing || /^Confirmando:/i.test(directReply)) ? await import('./clara-operational-order.mjs') : null;
-  if (orderModule && directReply === checklistReply && /^Confirmando:/i.test(directReply)) {
-    claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, directReply, excluded);
-    if (claraQuote) {
-      const details = directReply.length + claraQuote.briefing.length < 3900
+  let autoReview = false;
+  const orderModule = autonomousOrder && (directReply === closing || /^Confirmando:/i.test(checklistReply)) ? await import('./clara-operational-order.mjs') : null;
+  if (orderModule && /^Confirmando:/i.test(checklistReply) && (directReply === checklistReply || orderModule.logisticsChoiceFromText(text))) {
+    directReply = checklistReply;
+    claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded);
+    if (claraQuote?.question) {
+      directReply = claraQuote.question;
+      claraQuote = null;
+    } else if (claraQuote?.review) {
+      directReply = 'Vou passar os detalhes para a equipe conferir antes de confirmar o pedido.';
+      claraQuote = null;
+      autoReview = true;
+    } else if (claraQuote) {
+      const details = directReply.length + claraQuote.briefing.length < 3600
         ? 'Instruções recebidas, em ordem:\n' + claraQuote.briefing
         : 'Vou anexar ao pedido todas as instruções de criação enviadas nesta conversa.';
-      directReply = directReply.replace(/Está correto\?$/, () => details + '\nEstá correto?');
+      directReply = directReply.replace(/Está correto\?$/, () => `Retirada na loja. Prazo mínimo: ${claraQuote.deadlineHours}h após pagamento do sinal.\n${details}\nEstá correto?`);
     }
   }
   const res = directReply ? { ok: false, text: directReply } : routingError ? { ok: false, error: unavailableAgent } : await callBYOK({
@@ -1418,11 +1423,11 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     contactId
   );
 
-  const handoffToHuman = replyText === closing && checklistReply === closing;
+  const handoffToHuman = autoReview || (replyText === closing && checklistReply === closing);
   if (claraQuote && (!replyText.startsWith(checklistReply.split('Está correto?')[0]) || !replyText.endsWith('Está correto?'))) claraQuote = null;
   if (claraQuote) claraQuote.text = replyText;
   let orderId;
-  const committing = autonomousOrder && handoffToHuman;
+  const committing = autonomousOrder && handoffToHuman && !autoReview;
   const msgId = uid('msg');
   const onRollback = [];
   if (committing) db.exec('BEGIN IMMEDIATE');
@@ -1436,7 +1441,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
       const pausedUntil = '9999-12-31T23:59:59.999Z';
       db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE id = ?').run(pausedUntil, contactId);
       db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, \'note\', \'Sistema\', ?, ?, ?)')
-        .run(uid('msg'), contactId, 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.', JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId }), now);
+        .run(uid('msg'), contactId, autoReview ? 'Condições do pedido exigem revisão da equipe. Atendimento pausado.' : 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.', JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId }), now);
     }
     if (committing) {
       db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);
@@ -1448,10 +1453,11 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     for (const cleanup of onRollback) {
       try { cleanup(); } catch (err) { console.error('[Clara] Falha ao remover anexo:', err.message); }
     }
-    const reason = 'Pedido não registrado. Confira os dados e a arte antes de continuar.';
+    const reason = 'Pedido não registrado. Confira dados, arte e condições comerciais antes de continuar.';
+    db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE id = ?').run('9999-12-31T23:59:59.999Z', contactId);
     db.prepare("INSERT INTO messages (id, contact_id, sender, body, meta_json, created_at) VALUES (?, ?, 'note', ?, ?, ?)").run(uid('msg'), contactId, reason, JSON.stringify({ orderCreationFailed: true }), now);
     console.error('[Clara] Falha ao registrar pedido:', error.message);
-    return { replyText: null, aiFailed: reason };
+    return { replyText: null, aiFailed: reason, handoffToHuman: true };
   }
 
   return {
