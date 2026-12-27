@@ -29,8 +29,8 @@ try {
   assert.equal((await api('/api/finance/v3/entries')).json.entries.find((entry) => entry.order_id === multi.json.order.id).amount_cents, 29000);
   const quotation = await api(`/api/orders/${multi.json.order.id}/documents/quotation`);
   assert.equal(quotation.status, 200);
-  assert.match(quotation.text, /Desconto: R\$ 20\.00/);
-  assert.match(quotation.text, /Frete: R\$ 10\.00/);
+  assert.match(quotation.text, /Desconto: R\$ 20,00/);
+  assert.match(quotation.text, /Frete: R\$ 10,00/);
   assert.match(quotation.text, /Total ao cliente: R\$ 290,00/);
   console.log('R08-02 PASS');
 
