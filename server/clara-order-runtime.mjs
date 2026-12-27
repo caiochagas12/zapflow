@@ -1,4 +1,5 @@
 import { BANCO_EM_MEMORIA, db, getSettingDaUnidade } from './db.mjs';
+import { paymentChoiceFromText } from './ai-order-checklist.mjs';
 
 export function claraAutonomousOrderAllowedInLab() {
   return BANCO_EM_MEMORIA && getSettingDaUnidade('clara_autonomous_order_enabled', false) === true;
@@ -40,9 +41,8 @@ export function updateClaraOrderRuntime(contactId, { product, customerMessages =
   const qty = normalized.match(/\b([1-9]\d{0,2})\s*(?:unidades?\s+de\s+)?canecas?\b/) || normalized.match(/\b([1-9]\d{0,2})\s+caneca\b/);
   if (qty) state.quantity = Number(qty[1]);
   else if (state.phase === 'collecting' && /^\s*[1-9]\d{0,2}\s*$/.test(body) && /^qual quantidade voce precisa\?$/.test(normalize(priorAi))) state.quantity = Number(body.trim());
-  if (!body.includes('?')) {
-    if (/\b(?:pix|cartao|credito|debito|dinheiro|transferencia)\b/.test(normalized)) state.payment = /\bpix\b/.test(normalized) ? 'PIX' : /\b(?:cartao|credito|debito)\b/.test(normalized) ? 'cartão' : /\bdinheiro\b/.test(normalized) ? 'dinheiro' : 'transferência';
-  }
+  const paymentChoice = paymentChoiceFromText(body);
+  if (paymentChoice) state.payment = paymentChoice;
   const receivedArt = (customerMessages || []).find((message) => message?.hasImage);
   if (currentImage || receivedArt) state.artwork = { received: true, messageId: currentImage ? currentMessageId || null : receivedArt.messageId || null };
   for (const message of customerMessages || []) {
