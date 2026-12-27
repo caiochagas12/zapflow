@@ -102,6 +102,17 @@ try {
   await ask('Cartao de credito e aceito', 'p2-card-passive', yes, artId);
   await ask('Aceitam pagamento com cartao?', 'p2-card-payment-prefix', yes, artId);
 
+  setSetting('company_profile',profile('Aceitamos Pix e cartões de crédito e débito.'));
+  await ask('Aceita cartão?', 'p2-list-pix-card', yes, artId);
+  await ask('Aceita debito?', 'p2-debit-inquiry', yes, artId);
+  await ask('Aceita credito', 'p2-credit-inquiry', yes, artId);
+  setSetting('company_profile',profile('Aceitamos cartões de crédito e débito e PIX.'));
+  await ask('Aceita cartão?', 'p2-list-card-pix', yes, artId);
+  setSetting('company_profile',profile('Aceitamos Pix e cartões de crédito e débito apenas em compras acima de R$ 100.'));
+  await ask('Aceita cartão?', 'p2-list-restricted', unknown, artId);
+  setSetting('company_profile',profile('Aceitamos Pix e cartões de crédito e débito. Não aceitamos cartão.'));
+  await ask('Aceita cartão?', 'p2-list-conflict', unknown, artId);
+
   setSetting('company_profile',profile('Não aceitamos cartão.'));
   await ask('Vocês aceitam cartão?', 'p2-card-negative', 'Não aceitamos cartão.', artId);
 

@@ -48,7 +48,8 @@ function rulesChecklist(product, serviceRules) {
   return fields.length ? fields : ['quantidade', 'arte', 'pagamento'];
 }
 
-const CARD_METHOD = 'cart(?:ao|oes)(?: de (?:credito(?: e debito)?|debito))?';
+const CARD_FACT = 'cart(?:ao|oes)(?: de (?:credito(?: e debito)?|debito))?';
+const CARD_METHOD = '(?:' + CARD_FACT + '|credito|debito)';
 const CARD_ASK = '(?:(?:(?:voces?|vc|vcs) )?(?:aceita(?:m)?|recebe(?:m)?|trabalha(?:m)? com|posso pagar (?:com|no)|pode pagar (?:com|no)) (?:pagamento (?:com|no|por) )?(?:o |um )?' + CARD_METHOD + '|' + CARD_METHOD + ' (?:e|sao) aceit[oa]s?)';
 const CARD_INQUIRY = new RegExp('\\b' + CARD_ASK + '\\b');
 const CARD_ONLY = new RegExp('^(?:(?:e|tambem) )?(?:(?:eu )?(?:queria|gostaria)(?: de)? saber se )?' + CARD_ASK + '(?: tambem)?$');
@@ -87,14 +88,16 @@ export function knownCardAcceptanceReply(currentText, companyProfile = {}) {
   const unknown = 'Não tenho essa informação confirmada.';
   const related = String(companyProfile.serviceRules || '').split(/[.!?;\n]+/).map(normalize).filter(rule => /\b(?:cartao|cartoes|credito|debito)\b/.test(rule));
   const facts = related.map(rule => {
-    const active = rule.match(/^(nao )?aceita(?:mos|m)? (cartao(?: de (?:credito(?: e debito)?|debito))?)$/);
-    if (active) return { accepted: !active[1], method: active[2] };
-    const passive = rule.match(/^(cartao(?: de (?:credito(?: e debito)?|debito))?) (nao )?(?:e|sao) aceit[oa]s?$/);
-    return passive ? { accepted: !passive[2], method: passive[1] } : null;
+    const active = rule.match(new RegExp('^(nao )?aceita(?:mos|m)? (' + CARD_FACT + ')$'));
+    if (active) return { accepted: !active[1], method: active[2].replace(/^cartoes/, 'cartao') };
+    const mixed = rule.match(new RegExp('^aceita(?:mos|m)? (?:pix(?: e)? (' + CARD_FACT + ')|(' + CARD_FACT + ') e pix)$'));
+    if (mixed) return { accepted: true, method: (mixed[1] || mixed[2]).replace(/^cartoes/, 'cartao') };
+    const passive = rule.match(new RegExp('^(' + CARD_FACT + ') (nao )?(?:e|sao) aceit[oa]s?$'));
+    return passive ? { accepted: !passive[2], method: passive[1].replace(/^cartoes/, 'cartao') } : null;
   });
   if (!facts.length || facts.some(fact => !fact || fact.accepted !== facts[0]?.accepted || fact.method !== facts[0]?.method)) return unknown;
   const { accepted, method } = facts[0];
-  const requested = query.match(/cart(?:ao|oes) de (credito(?: e debito)?|debito)/)?.[1];
+  const requested = query.match(/\b(credito(?: e debito)?|debito)\b/)?.[1];
   if (requested && !(accepted === false && method === 'cartao') && !requested.split(' e ').every(kind => method.includes(kind))) return unknown;
   const label = { cartao: 'cartão', 'cartao de credito': 'cartão de crédito', 'cartao de debito': 'cartão de débito', 'cartao de credito e debito': 'cartão de crédito e débito' }[method];
   return accepted ? `Sim, aceitamos ${label}.` : `Não aceitamos ${label}.`;
