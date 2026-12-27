@@ -37,12 +37,12 @@ db.exec(`
 const dataBr = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—');
 
 /** Cria o aviso se a chave ainda não existe. Devolve true se criou. */
-export function criarAviso({ chave, tipo, titulo, texto = '', clienteId = null, processoId = null, responsavelId = null }) {
+export function criarAviso({ chave, tipo, titulo, texto = '', clienteId = null, processoId = null, responsavelId = null, somenteInterno = false }) {
   const id = uid('avi');
   const r = db
     .prepare('INSERT OR IGNORE INTO avisos (id, chave, tipo, titulo, texto, cliente_id, processo_id, responsavel_id, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(id, String(chave).slice(0, 300), tipo, String(titulo).slice(0, 200), String(texto).slice(0, 600), clienteId, processoId, responsavelId, new Date().toISOString());
-  if (r.changes > 0) {
+  if (r.changes > 0 && !somenteInterno) {
     const unidade = unidadeAtualId();
     deferBackground(() =>
       naUnidade(unidade, () => avisarPorWhatsApp({ id, tipo, titulo: String(titulo).slice(0, 200), texto: String(texto).slice(0, 600), responsavelId, unidade })).catch?.((e) => console.warn('[avisos/whats]', e.message))

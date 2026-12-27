@@ -7,6 +7,7 @@ type Finance = {
   directCostCents: number | null;
   grossProfitCents: number | null;
   grossMarginPct: number | null;
+  claraPix?: { provider: "simulated"; reference: string; status: "pending" | "confirmed"; amountCents: number; confirmedAt: string | null; deadlineHours: number };
   canRecordCost: boolean;
   canAuthorizeException: boolean;
   productionException: { id: string } | null;
@@ -75,6 +76,15 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
       <dt>Lucro bruto</dt><dd>{money(finance.grossProfitCents)}</dd>
       <dt>Margem bruta</dt><dd>{finance.grossMarginPct === null ? 'A apurar' : `${finance.grossMarginPct.toLocaleString('pt-BR')}%`}</dd>
     </dl>
+    {finance.claraPix && <div>
+      <h5>Pix de homologação (sem dinheiro real)</h5>
+      <p>{finance.claraPix.status === "confirmed" ? "Sinal confirmado na simulação" : "Cobrança simulada pendente"}: {money(finance.claraPix.amountCents)}</p>
+      <small>Referência: {finance.claraPix.reference}</small>
+      {finance.claraPix.status === "pending" && <form onSubmit={(event) => { event.preventDefault(); void save("clara-pix-simulate", {}, event.currentTarget); }}>
+        <button type="submit" className="btn" disabled={saving}>Simular recebimento do sinal</button>
+      </form>}
+      {finance.claraPix.confirmedAt && <p>Prazo mínimo: {finance.claraPix.deadlineHours}h a partir de {new Date(finance.claraPix.confirmedAt).toLocaleString("pt-BR")}</p>}
+    </div>}
     {finance.canRecordCost && <form onSubmit={(event) => {
       event.preventDefault();
       const form = event.currentTarget;
