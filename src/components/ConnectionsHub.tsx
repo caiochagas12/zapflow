@@ -1648,17 +1648,17 @@ export function ConnectionsHub({
             <article className="bento-card bento-dark-accent">
               <div className="bento-head">
                 <div>
-                  <div className="bento-title">Proteção ativa</div>
+                  <div className="bento-title">Travas operacionais</div>
                   <div className="bento-sub">{guardrails.pausa.ligado ? 'Robôs em pausa total' : 'Operação assistida'}</div>
                 </div>
                 <span className={`selo ${guardrails.pausa.ligado ? 'selo-alerta' : 'selo-ok'}`}>
-                  {guardrails.pausa.ligado ? 'Pausado' : 'Ativo'}
+                  {guardrails.pausa.ligado ? 'Pausado' : activeGuardCount ? 'Ativo' : 'Sem travas'}
                 </span>
               </div>
               <div className="bento-big">{activeGuardCount}/{Object.keys(guardrails).length}</div>
               <div className="bento-meta-row">
                 <span className="bento-meta-k">Horário comercial</span>
-                <span className="bento-meta-v">{guardrails.horario.inicio}–{guardrails.horario.fim}</span>
+                <span className="bento-meta-v">{guardrails.horario.ligado ? guardrails.horario.inicio + '–' + guardrails.horario.fim : 'Desativado'}</span>
               </div>
             </article>
 
@@ -1721,6 +1721,52 @@ export function ConnectionsHub({
               >
                 Salvar
               </button>
+            </GuardCard>
+
+            <GuardCard
+              icon={<Bot size={16} />}
+              title="Mensagens da IA por conversa"
+              desc="Limita as respostas automáticas por contato a cada dia."
+              on={guardrails.iaPorConversa.ligado}
+              status={`${guardrails.iaPorConversa.valor} por conversa/dia.`}
+              onToggle={() => toggleGuardrail('iaPorConversa')}
+              editing={editingGuardId === 'iaPorConversa'}
+              onEdit={() => {
+                setEditingGuardId(editingGuardId === 'iaPorConversa' ? null : 'iaPorConversa');
+                setGuardDraft({ valor: guardrails.iaPorConversa.valor });
+              }}
+            >
+              <label className="sys-field">
+                <span>Total por conversa/dia</span>
+                <input type="number" min={1} max={5000} className="mono" value={Number(guardDraft.valor ?? 15)} onChange={(e) => setGuardDraft({ valor: Number(e.target.value) })} />
+              </label>
+              <button type="button" className="btn btn-acao" onClick={() => saveGuardrailPatch('iaPorConversa', { valor: Number(guardDraft.valor) || 15 })}>Salvar</button>
+            </GuardCard>
+
+            <GuardCard
+              icon={<Clock size={16} />}
+              title="Espaçamento entre envios"
+              desc="Aplica uma pausa aleatória entre mensagens automáticas."
+              on={guardrails.espacamento.ligado}
+              status={`${guardrails.espacamento.minSeg}–${guardrails.espacamento.maxSeg} s.`}
+              onToggle={() => toggleGuardrail('espacamento')}
+              editing={editingGuardId === 'espacamento'}
+              onEdit={() => {
+                setEditingGuardId(editingGuardId === 'espacamento' ? null : 'espacamento');
+                setGuardDraft({ minSeg: guardrails.espacamento.minSeg, maxSeg: guardrails.espacamento.maxSeg });
+              }}
+            >
+              <div className="sys-form-grid">
+                <label className="sys-field">
+                  <span>Mínimo (s)</span>
+                  <input type="number" min={0} className="mono" value={Number(guardDraft.minSeg ?? 45)} onChange={(e) => setGuardDraft((p) => ({ ...p, minSeg: Number(e.target.value) }))} />
+                </label>
+                <label className="sys-field">
+                  <span>Máximo (s)</span>
+                  <input type="number" min={0} className="mono" value={Number(guardDraft.maxSeg ?? 180)} onChange={(e) => setGuardDraft((p) => ({ ...p, maxSeg: Number(e.target.value) }))} />
+                </label>
+              </div>
+              <button type="button" className="btn btn-acao" onClick={() => saveGuardrailPatch('espacamento', { minSeg: Number(guardDraft.minSeg) || 0, maxSeg: Number(guardDraft.maxSeg) || 0 })}>Salvar</button>
             </GuardCard>
 
             <GuardCard

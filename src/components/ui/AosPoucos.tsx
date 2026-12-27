@@ -1,12 +1,7 @@
-// Listas longas desenhadas aos poucos. Com 10 mil clientes, desenhar tudo de uma vez travava
-// o navegador (o Funil levava 90 s para abrir). A busca e os filtros continuam valendo para a
-// lista inteira; a tela só desenha um pedaço e traz mais quando a pessoa chega no fim.
 import React, { useEffect, useRef, useState } from 'react';
 
 export function useAosPoucos<T>(lista: T[], passo = 60, reiniciarCom: unknown[] = []) {
   const [n, setN] = useState(passo);
-  // Filtro ou busca novos: volta para o começo.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => setN(passo), reiniciarCom);
   return {
     itens: lista.length > n ? lista.slice(0, n) : lista,
@@ -17,7 +12,6 @@ export function useAosPoucos<T>(lista: T[], passo = 60, reiniciarCom: unknown[] 
   };
 }
 
-/** Rodapé "mostrar mais": também carrega sozinho quando aparece na tela (rolagem infinita). */
 export function MaisItens({ resta, total, passo, onMais, compacto }: { resta: number; total: number; passo: number; onMais: () => void; compacto?: boolean }) {
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {

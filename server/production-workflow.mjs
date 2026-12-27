@@ -101,7 +101,24 @@ export function productionSummary(orderId) {
   const blockers = db.prepare("SELECT * FROM production_blockers WHERE order_id = ? AND status = 'open' ORDER BY created_at").all(orderId);
   const total = lines.reduce((n, l) => n + Number(l.ordered_qty || 0), 0);
   const done = lines.reduce((n, l) => n + Number(l.completed_qty || 0) + Number(l.cancelled_qty || 0), 0);
-  return { mode: order?.production_mode || 'order', order_stage: order?.op_stage || 'recebido', aggregate_version: Number(order?.aggregate_version || 1), lines: lines.map((line) => ({ ...line, production_stage: line.production_stage || order?.op_stage || 'recebido' })), blockers, total_qty: total, finished_qty: done, remaining_qty: Math.max(0, total - done), complete: total > 0 && done >= total, overdue: false };
+  const complete = total > 0 && done >= total && lines.some((line) => Number(line.completed_qty || 0) > 0);
+  return {
+    mode: order?.production_mode || 'order',
+    order_stage: complete ? 'concluido' : order?.op_stage || 'recebido',
+    aggregate_version: Number(order?.aggregate_version || 1),
+    lines: lines.map((line) => ({
+      ...line,
+      production_stage: line.remaining_qty === 0 && Number(line.completed_qty || 0) > 0
+        ? 'concluido'
+        : line.production_stage || order?.op_stage || 'recebido',
+    })),
+    blockers,
+    total_qty: total,
+    finished_qty: done,
+    remaining_qty: Math.max(0, total - done),
+    complete,
+    overdue: false,
+  };
 }
 
 export function setProductionMode({ orderId, mode, expectedVersion }) {

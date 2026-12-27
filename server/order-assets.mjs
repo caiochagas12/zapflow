@@ -257,19 +257,24 @@ function orderPdf(orderId, kind, { includeValues = true, includeCosts = true } =
   if (!internal && deliveryInfo.length) paragraphs.push(...deliveryInfo);
   return buildNativePdf({ title, customer: order.customer_name || 'Cliente', reference: `Pedido: ${order.id}`, brand, paragraphs });
 }
+export function attachOrderFile(orderId, body, author, onRollback) {
+  const order = orderFor(orderId); if (!order) fail('Pedido não encontrado.', 404);
+  const { mime, buf } = decodeDataUrl(body?.dataUrl);
+  if (!safeExt(mime) || !validMagic(mime, buf)) fail('Tipo ou conteúdo de arquivo não permitido.');
+  const id = uid('att'); const ext = safeExt(mime); const filename = path.basename(String(body?.filename || `arquivo.${ext}`)).replace(/[^\w. -]/g, '_').slice(0, 120) || `arquivo.${ext}`;
+  const lineId = body?.orderLineId ? String(body.orderLineId) : null;
+  if (lineId && !lineFor(order.id, lineId)) fail('Linha do pedido inválida.', 404);
+  const rel = path.join(String(unidadeAtualId()), order.id, `${id}.${ext}`); const full = path.join(ASSET_DIR, rel); fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, buf, { mode: 0o600 });
+  onRollback?.push(() => fs.rmSync(full, { force: true }));
+  const now = new Date().toISOString(); const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+  db.prepare('INSERT INTO order_attachments (id, order_id, order_line_id, filename, mime, size_bytes, sha256, storage_relpath, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, order.id, lineId, filename, mime, buf.length, sha256, rel, author, now);
+  return { id, order_id: order.id, order_line_id: lineId, filename, mime, size_bytes: buf.length, sha256, created_at: now };
+}
+
 export function registerOrderAssetRoutes(app) {
   app.post('/api/orders/:id/attachments', (req, res) => {
     try {
-      const order = orderFor(req.params.id); if (!order) fail('Pedido não encontrado.', 404);
-      const { mime, buf } = decodeDataUrl(req.body?.dataUrl);
-      if (!safeExt(mime) || !validMagic(mime, buf)) fail('Tipo ou conteúdo de arquivo não permitido.');
-      const id = uid('att'); const ext = safeExt(mime); const filename = path.basename(String(req.body?.filename || `arquivo.${ext}`)).replace(/[^\w. -]/g, '_').slice(0, 120) || `arquivo.${ext}`;
-      const lineId = req.body?.orderLineId ? String(req.body.orderLineId) : null;
-      if (lineId && !lineFor(order.id, lineId)) fail('Linha do pedido inválida.', 404);
-      const rel = path.join(String(unidadeAtualId()), order.id, `${id}.${ext}`); const full = path.join(ASSET_DIR, rel); fs.mkdirSync(path.dirname(full), { recursive: true }); fs.writeFileSync(full, buf, { mode: 0o600 });
-      const now = new Date().toISOString(); const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
-      db.prepare('INSERT INTO order_attachments (id, order_id, order_line_id, filename, mime, size_bytes, sha256, storage_relpath, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, order.id, lineId, filename, mime, buf.length, sha256, rel, actor(req), now);
-      res.json({ ok: true, attachment: { id, order_id: order.id, order_line_id: lineId, filename, mime, size_bytes: buf.length, sha256, created_at: now } });
+      res.json({ ok: true, attachment: attachOrderFile(req.params.id, req.body, actor(req)) });
     } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); }
   });
   app.get('/api/orders/:id/attachments', (req, res) => { const order = orderFor(req.params.id); if (!order) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); res.json({ ok: true, attachments: db.prepare('SELECT id, order_id, order_line_id, filename, mime, size_bytes, sha256, created_at FROM order_attachments WHERE order_id = ? ORDER BY created_at').all(order.id) }); });

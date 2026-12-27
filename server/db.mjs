@@ -223,6 +223,15 @@ db.exec(`
     FOREIGN KEY (contact_id) REFERENCES contacts(id) ON DELETE CASCADE
   );
 
+  -- Estado de trabalho da Clara; regras estáveis continuam em company_profile/catalog.
+  CREATE TABLE IF NOT EXISTS clara_order_runtime (
+    contact_id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL,
+    state_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (contact_id) REFERENCES contacts(id) ON DELETE CASCADE
+  );
+
   CREATE TABLE IF NOT EXISTS agents (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,

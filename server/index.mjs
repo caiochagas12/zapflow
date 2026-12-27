@@ -14,7 +14,7 @@ import { registerPerfilRoutes } from './perfil.mjs';
 import { registerVerComoRoutes, verComoMiddleware } from './ver-como.mjs';
 import { nivelEmpresaMiddleware, registerPadroesRoutes } from './padroes.mjs';
 import { auditoriaMiddleware, registrarAuditoria } from './auditoria.mjs';
-import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, resumePendingAutomation, retryFailedAiTurn, recoverDueAiTurns, continueAfterHumanApproval } from './inbound.mjs';
+import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, resumePendingAutomation, retryFailedAiTurn, recoverDueAiTurns, continueAfterHumanApproval, scheduleChecklistFollowup } from './inbound.mjs';
 import { reviewInbound } from './scope-review.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import {
@@ -99,6 +99,7 @@ import { insertOrderLines, listOrderLines, normalizeOrderItems, ordersWithLines,
 import { instantiateProductionChecklists, productionSummary, registerProductionRoutes, validateProductionCompletion } from './production-workflow.mjs';
 import { assertProductionAuthorized, initializeOrderPaymentTerms, refreshOrderPaymentTerms, orderWithFinancialAccess, registerOrderFinancialRoutes } from './order-financial-workflow.mjs';
 import { computeUnifiedMetrics } from './metrics-unified.mjs';
+import { persistOrder } from './persist-order.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
 import { fetchGitHubSkill } from './agent-skills.mjs';
 import { createAgentUpdateHandler } from './agent-update.mjs';
@@ -1417,6 +1418,7 @@ app.post('/api/contacts/:id/send', async (req, res) => {
       return res.json({ ok: true, simulated: true, paused: true, aiReply: null });
     }
     const aiReply = await processIncomingMessage(contact.id, text);
+    if (aiReply?.replyText && !aiReply?.handoffToHuman) scheduleChecklistFollowup(contact.id, async () => ({ sent: false }), { simulated: true });
     const updatedContact = aiReply?.handoffToHuman
       ? db.prepare('SELECT ai_paused_until FROM contacts WHERE id = ?').get(contact.id)
       : null;
@@ -1627,6 +1629,7 @@ app.post('/api/contacts/:id/image-upload', async (req, res) => {
   // Se o cliente mandou a foto, a IA já responde automaticamente com a leitura da imagem
   if (sender === 'client' && useOllamaVision) {
     const reply = await processIncomingMessage(contact.id, caption || 'O cliente enviou uma imagem.', { imageDataUrl: dataUrl });
+    if (reply?.replyText && !reply?.handoffToHuman) scheduleChecklistFollowup(contact.id, async () => ({ sent: false }), { simulated: true });
     db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(new Date().toISOString(), contact.id);
     return res.json({ ok: true, messageId: mid, imageUrl, vision, reply: reply?.replyText || null, aiFailed: reply?.aiFailed || null });
   }
@@ -1844,7 +1847,7 @@ app.post('/api/suppliers/:id/order-restock', async (req, res) => {
 
 // --- Operational Orders (Reserva/Baixa automática de estoque e insumos via Catálogo 3.0!) ---
 app.post('/api/orders', (req, res) => {
-  const { contact_id = null, customer_name, notes = '' } = req.body || {};
+  const { contact_id = null, customer_name } = req.body || {};
   const newCustomer = req.body?.new_customer;
   if (newCustomer && (typeof newCustomer.name !== 'string' || !newCustomer.name.trim() || typeof newCustomer.phone !== 'string' || telefoneIncompleto(newCustomer.phone))) return res.status(400).json({ ok: false, error: 'Informe nome e WhatsApp válidos para o novo cliente.' });
   if (newCustomer && contact_id) return res.status(400).json({ ok: false, error: 'Selecione um cliente ou cadastre um novo.' });
@@ -1874,7 +1877,6 @@ app.post('/api/orders', (req, res) => {
   } catch (err) {
     return res.status(err.statusCode || 400).json({ ok: false, error: err.message });
   }
-  const first = normalized.lines[0];
   const discountCents = req.body?.discount_cents ?? 0;
   const freightCents = req.body?.freight_cents ?? 0;
   if (![discountCents, freightCents].every((value) => Number.isSafeInteger(value) && value >= 0) || discountCents > normalized.totalCents) return res.status(400).json({ ok: false, error: 'Desconto ou frete inválido, informe centavos inteiros e desconto até o subtotal.' });
@@ -1887,52 +1889,19 @@ app.post('/api/orders', (req, res) => {
   if (req.body?.logistics_state === 'entrega' && !String(req.body.delivery_address || '').trim()) return res.status(400).json({ ok: false, error: 'Informe o endereço para entrega.' });
   const responsibleId = req.body?.responsible_id || req.authUser?.id || null;
   if (responsibleId && (!redeDb.prepare('SELECT id FROM auth_users WHERE id=? AND ativo=1').get(responsibleId) || !podeAbrirUnidade({ id: responsibleId }, req.unidadeId || unidadeAtualId()))) return res.status(400).json({ ok: false, error: 'Responsável não pertence a esta unidade.' });
-  const qty = first.quantity;
-  const finalItem = first.item_name || 'Pedido';
-  const finalAmount = agreedTotalCents / 100;
   if (initialReceived > agreedTotalCents) return res.status(400).json({ ok: false, error: 'Recebimento inicial excede o total do pedido.' });
-  const firstProd = first.product_id ? db.prepare('SELECT * FROM products WHERE id = ?').get(first.product_id) : null;
   const finalCustomer = (newCustomer && resolvedContactId ? db.prepare('SELECT name FROM contacts WHERE id = ?').get(resolvedContactId)?.name : '') || newCustomer?.name?.trim() || customer_name || (resolvedContactId ? db.prepare('SELECT name FROM contacts WHERE id = ?').get(resolvedContactId)?.name : '') || 'Cliente avulso';
 
   const id = uid('ord');
   const now = new Date().toISOString();
-  let stockResult = null;
+  let stockResult, savedOrder;
   try {
     db.exec('BEGIN');
     if (newCustomer && !resolvedContactId) {
       resolvedContactId = uid('cnt');
       db.prepare("INSERT INTO contacts (id,name,phone,stage,niche,deal_value,dossier_json,created_at,address,customer_origin) VALUES (?,?,?,'novo','geral',0,'{}',?,?,?)").run(resolvedContactId, newCustomer.name.trim(), telefoneParaGuardar(newCustomer.phone), now, String(newCustomer.address || '').trim() || null, String(newCustomer.origin || '').trim() || null);
     }
-    db.prepare(
-      'INSERT INTO orders (id, contact_id, customer_name, product_id, variant_id, item_name, quantity, total_amount, op_stage, notes, stock_state, created_at, client_request_id, client_request_hash, subtotal_cents, discount_cents, freight_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(id, resolvedContactId || null, finalCustomer, firstProd?.id || null, first.variant_id || null, finalItem, qty, finalAmount, 'recebido', notes, 'none', now, requestId || null, requestHash, normalized.totalCents, discountCents, freightCents);
-    db.prepare('UPDATE orders SET deadline_at=?, event_date=?, expected_delivery_at=?, production_priority=?, responsible_id=?, logistics_state=?, delivery_address=?, delivery_instructions=?, customer_origin=? WHERE id=?').run(
-      req.body?.deadline_at || null, req.body?.event_date || null, req.body?.expected_delivery_at || null,
-      req.body?.production_priority || 'normal', responsibleId, req.body?.logistics_state || 'retirada',
-      String(req.body?.delivery_address || '').trim() || null, String(req.body?.delivery_instructions || '').trim() || null,
-      String(req.body?.customer_origin || '').trim() || null, id
-    );
-    insertOrderLines(id, normalized.lines, now);
-    instantiateProductionChecklists(id, listOrderLines(id));
-    initializeOrderPaymentTerms(id, req.body?.payment_terms ?? req.body?.paymentTerms ?? 'upfront_50', req.body?.custom_deposit_cents ?? req.body?.customDepositCents ?? 0);
-    const insertedOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
-    const results = [];
-    for (const line of listOrderLines(id)) {
-      const lineResult = applyOrderStockLifecycle({ ...insertedOrder, product_id: line.product_id, variant_id: line.variant_id, item_name: line.item_name, quantity: line.ordered_qty, total_amount: line.line_total_cents / 100, stock_state: line.stock_state }, 'created', { actor: 'owner', skipTransaction: true, lineId: line.id });
-      db.prepare('UPDATE order_lines SET stock_state=?, unit_cost_cents=COALESCE(?, unit_cost_cents), cost_status=CASE WHEN ? IS NULL THEN cost_status ELSE \'confirmed\' END, updated_at=? WHERE id=?').run(
-        lineResult.stockState || 'none',
-        lineResult.unitCost === undefined || lineResult.unitCost === null ? null : Math.round(Number(lineResult.unitCost) * 100),
-        lineResult.unitCost === undefined || lineResult.unitCost === null ? null : lineResult.unitCost,
-        now,
-        line.id
-      );
-      results.push(lineResult);
-    }
-    db.prepare("UPDATE orders SET stock_state = CASE WHEN EXISTS (SELECT 1 FROM order_lines WHERE order_id = ? AND stock_state = 'deducted') THEN 'deducted' WHEN EXISTS (SELECT 1 FROM order_lines WHERE order_id = ? AND stock_state = 'reserved') THEN 'reserved' ELSE 'none' END WHERE id = ?").run(id, id, id);
-    syncLegacyOrderAggregate(id);
-    const entryId = syncOrderToFinance(db.prepare('SELECT * FROM orders WHERE id = ?').get(id));
-    if (initialReceived > 0) registerEntryPayment(entryId, { amount_cents: initialReceived, method: req.body.payment_method, actor: String(req.authUser?.id || 'owner') });
-    stockResult = { stockState: db.prepare('SELECT stock_state FROM orders WHERE id = ?').get(id).stock_state, lowStockAlerts: results.flatMap((r) => r.lowStockAlerts || []) };
+    ({ savedOrder, stockResult } = persistOrder({ id, now, resolvedContactId, finalCustomer, normalized, body: req.body, responsibleId, requestId, requestHash, initialReceived, actor: req.authUser?.id || 'owner' }));
     db.exec('COMMIT');
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch {}
@@ -1940,35 +1909,6 @@ app.post('/api/orders', (req, res) => {
   }
 
   const lowStockAlert = stockResult?.lowStockAlerts?.[0] || null;
-  if (resolvedContactId) {
-    const contactBefore = db.prepare('SELECT id, name, stage FROM contacts WHERE id = ?').get(resolvedContactId);
-    if (contactBefore && contactBefore.stage !== 'fechado') {
-      db.prepare("UPDATE contacts SET stage = 'fechado', deal_value = ?, updated_at = ? WHERE id = ?").run(finalAmount, now, resolvedContactId);
-      recordKanbanHistory({
-        board: 'commercial',
-        entityId: resolvedContactId,
-        entityName: contactBefore.name,
-        fromStage: contactBefore.stage,
-        toStage: 'fechado',
-        actor: 'system',
-        note: `Pedido #${id} criado — título a receber lançado no Financeiro (pagamento pendente).`,
-        meta: { orderId: id, totalAmount: finalAmount },
-      });
-    } else if (contactBefore) {
-      db.prepare('UPDATE contacts SET deal_value = ?, updated_at = ? WHERE id = ?').run(finalAmount, now, resolvedContactId);
-    }
-  }
-  const savedOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
-  recordKanbanHistory({
-    board: 'operational',
-    entityId: id,
-    entityName: `${finalCustomer} · ${finalItem}`,
-    fromStage: null,
-    toStage: 'recebido',
-    actor: 'owner',
-    note: 'Pedido registrado na esteira operacional.',
-    meta: { totalAmount: finalAmount, quantity: qty, stockState: stockResult?.stockState || 'none' },
-  });
   const createdOrder = ordersWithLines([savedOrder])[0];
   const authorizedOrder = orderWithFinancialAccess(req, createdOrder, productionSummary(id));
   res.json({ ok: true, order: authorizedOrder, stockState: stockResult?.stockState || 'none', lowStockAlert, lowStockAlerts: stockResult?.lowStockAlerts || [] });

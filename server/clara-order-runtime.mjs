@@ -1,0 +1,61 @@
+import { BANCO_EM_MEMORIA, db, getSettingDaUnidade } from './db.mjs';
+
+export function claraAutonomousOrderAllowedInLab() {
+  return BANCO_EM_MEMORIA && getSettingDaUnidade('clara_autonomous_order_enabled', false) === true;
+}
+
+const normalize = (value) => String(value || '').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '');
+
+/** Persistent working state for the active mug order. Stable rules stay in catalog/company settings. */
+export function readClaraOrderRuntime(contactId) {
+  const row = db.prepare('SELECT product_id, state_json, updated_at FROM clara_order_runtime WHERE contact_id = ?').get(contactId);
+  if (!row) return null;
+  try { return { productId: row.product_id, ...JSON.parse(row.state_json), updatedAt: row.updated_at }; } catch { return null; }
+}
+
+export function readClaraOrderMessages(contactId) {
+  const state = readClaraOrderRuntime(contactId);
+  if (!state?.messageRefs?.length) return [];
+  const refs = state.messageRefs;
+  return db.prepare(`SELECT id, body, meta_json FROM messages WHERE contact_id = ? AND sender = 'client' AND id IN (${refs.map(() => '?').join(',')}) ORDER BY rowid`)
+    .all(contactId, ...refs).map((row) => {
+      let meta = {}; try { meta = JSON.parse(row.meta_json || '{}'); } catch {}
+      return { body: row.body, hasImage: Boolean(meta.imageUrl), messageId: row.id };
+    });
+}
+
+export function updateClaraOrderRuntime(contactId, { product, customerMessages = [], currentText = '', currentMessageId = null, currentImage = false, awaitingConfirmation = false, priorAi = '' } = {}) {
+  const body = String(currentText || '');
+  const normalized = normalize(body);
+  const existing = readClaraOrderRuntime(contactId);
+  const isMug = /\bcanecas?\b/.test(normalized) || /caneca/i.test(product?.name || '');
+  if (!isMug || !product?.id) return null;
+  const currentOtherProduct = (customerMessages || []).some((m) => {
+    const text = normalize(m?.body || m);
+    return /\b(?:camisetas?|blusas?|banners?|adesivos?)\b/.test(text) && !/\bcanecas?\b/.test(text);
+  });
+  if (/\b(?:camisetas?|blusas?|banners?|adesivos?)\b/.test(normalized) && !/\bcanecas?\b/.test(normalized)) return null;
+  const replace = !existing || existing.phase === 'confirmed' || existing.productId !== product.id || (currentOtherProduct && /\b(?:quero|preciso|pedido|comprar)\b/.test(normalized));
+  const state = replace ? { messageRefs: (customerMessages || []).filter((m) => m?.messageId).map((m) => m.messageId), quantity: null, payment: null, artwork: null, phase: 'collecting' } : { ...existing };
+  const qty = normalized.match(/\b([1-9]\d{0,2})\s*(?:unidades?\s+de\s+)?canecas?\b/) || normalized.match(/\b([1-9]\d{0,2})\s+caneca\b/);
+  if (qty) state.quantity = Number(qty[1]);
+  else if (state.phase === 'collecting' && /^\s*[1-9]\d{0,2}\s*$/.test(body) && /^qual quantidade voce precisa\?$/.test(normalize(priorAi))) state.quantity = Number(body.trim());
+  if (!body.includes('?')) {
+    if (/\b(?:pix|cartao|credito|debito|dinheiro|transferencia)\b/.test(normalized)) state.payment = /\bpix\b/.test(normalized) ? 'PIX' : /\b(?:cartao|credito|debito)\b/.test(normalized) ? 'cartão' : /\bdinheiro\b/.test(normalized) ? 'dinheiro' : 'transferência';
+  }
+  const receivedArt = (customerMessages || []).find((message) => message?.hasImage);
+  if (currentImage || receivedArt) state.artwork = { received: true, messageId: currentImage ? currentMessageId || null : receivedArt.messageId || null };
+  for (const message of customerMessages || []) {
+    if (message?.messageId && !state.messageRefs.includes(message.messageId) && /\bcanecas?\b/i.test(message.body || '')) state.messageRefs.push(message.messageId);
+  }
+  if (currentMessageId && !state.messageRefs.includes(currentMessageId)) state.messageRefs.push(currentMessageId);
+  if (state.messageRefs.length > 80) state.messageRefs = state.messageRefs.slice(-80);
+  if ((awaitingConfirmation || /^confirmando:.*esta correto\?$/is.test(normalize(priorAi))) && state.quantity && state.payment && state.artwork?.received) state.phase = 'awaiting_confirmation';
+  if (/^\s*(?:sim(?:,? confirmo)?|isso (?:mesmo|msm)|confirmo|correto|pode confirmar)[.!\s]*$/i.test(body) && state.phase === 'awaiting_confirmation') state.phase = 'confirmed';
+  if (/^\s*n(?:ão|ao)\b/i.test(body) && state.phase === 'awaiting_confirmation') state.phase = 'collecting';
+  const updatedAt = new Date().toISOString();
+  db.prepare(`INSERT INTO clara_order_runtime (contact_id, product_id, state_json, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(contact_id) DO UPDATE SET product_id=excluded.product_id, state_json=excluded.state_json, updated_at=excluded.updated_at`)
+    .run(contactId, product.id, JSON.stringify(state), updatedAt);
+  return { productId: product.id, ...state, updatedAt };
+}

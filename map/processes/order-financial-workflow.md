@@ -3,7 +3,7 @@ type: process
 status: verified
 universe: live
 revision: pending
-verified: 2026-12-19
+verified: 2026-12-23
 ---
 # Processo: financeiro do pedido
 
@@ -21,6 +21,15 @@ persistida mantêm a compatibilidade. O sinal usa o total acordado após descont
 frete. O recebimento inicial é registrado em `fin_entry_payments` na transação de
 criação. Uma repetição com o mesmo `client_request_id` não cria outro pedido nem
 pagamento; um payload diferente com a mesma chave recebe conflito.
+
+No fechamento conversacional, o valor vem do preço ativo do catálogo e da quantidade
+identificada no histórico. O desconto de PIX é lido do perfil da empresa; no piloto,
+é fixo em R$ 5,00 por pedido. O sinal de 50% é calculado sobre o total depois desse
+desconto. Se preço, variação ou desconto não estiverem confirmados, a Clara não
+estima nem inventa os valores. [Cálculo](../../server/ai-order-checklist.mjs) ·
+[EVAL](../../scripts/test-ai-order-closing-checklist.mjs)
+
+Contratos mensais com início depois do dia fixo de vencimento geram a primeira parcela no mês seguinte, e as parcelas mantêm datas mensais distintas. Isso evita que um contrato recém-criado comece vencido e altere o ciclo da carteira para “em risco”. O EVAL está em [test-carteira](../../scripts/test-carteira.mjs).
 
 O painel de pedido mostra saldo, sinal pendente, custo total, lucro, margem e histórico. Financeiro com permissão de criação lança custos diretos. A exceção de sinal exige gestão com acesso financeiro e grava o identificador do ator e o motivo. Custos e margem ficam a apurar enquanto houver custo desconhecido ou estimado. [Painel financeiro](../../src/components/OrderFinancialPanel.tsx) · [Teste financeiro](../../scripts/test-financial-workflow-r04.mjs)
 
