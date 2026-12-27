@@ -48,16 +48,56 @@ function rulesChecklist(product, serviceRules) {
   return fields.length ? fields : ['quantidade', 'arte', 'pagamento'];
 }
 
+const CARD_METHOD = 'cart(?:ao|oes)(?: de (?:credito(?: e debito)?|debito))?';
+const CARD_ASK = '(?:(?:(?:voces?|vc|vcs) )?(?:aceita(?:m)?|recebe(?:m)?|trabalha(?:m)? com|posso pagar (?:com|no)|pode pagar (?:com|no)) (?:pagamento (?:com|no|por) )?(?:o |um )?' + CARD_METHOD + '|' + CARD_METHOD + ' (?:e|sao) aceit[oa]s?)';
+const CARD_INQUIRY = new RegExp('\\b' + CARD_ASK + '\\b');
+const CARD_ONLY = new RegExp('^(?:(?:e|tambem) )?(?:(?:eu )?(?:queria|gostaria)(?: de)? saber se )?' + CARD_ASK + '(?: tambem)?$');
+const CARD_BARE = new RegExp('^' + CARD_METHOD + '$');
+
+function isCardAcceptanceQuestion(value) {
+  const text = normalize(value);
+  return CARD_INQUIRY.test(text) || (String(value || '').includes('?') && CARD_BARE.test(text));
+}
+
+function asksCatalogPrice(text) {
+  return /\bquanto\s+(?:fica|ficam|custa|custam|sai|saem|da|dao)\b|\b(?:fica|ficam|custa|custam|sai|saem|da|dao)\s+quanto\b|\b(?:qual|quais)\s+(?:e\s+)?(?:o\s+)?(?:preco|valor|total)\b|\b(?:me\s+passa|me\s+diz|manda)\s+(?:o\s+)?(?:preco|valor|total)\b/.test(text);
+}
+
+export function paymentChoiceFromText(raw) {
+  const original = String(typeof raw === 'object' ? raw?.body : raw || '');
+  const text = normalize(original);
+  if (original.includes('?') || isCardAcceptanceQuestion(original) || asksCatalogPrice(text)) return null;
+  if (/\b(?:pix|por pix|no pix mesmo)\b/.test(text)) return 'PIX';
+  if (/\b(?:cartao|debito|credito)\b/.test(text)) return 'cartão';
+  if (/\b(?:dinheiro|transferencia)\b/.test(text)) return text.includes('transferencia') ? 'transferência' : 'dinheiro';
+  return null;
+}
+
 function paymentMethodFromTexts(texts) {
   for (const raw of [...texts].reverse()) {
-    const original = String(typeof raw === 'object' ? raw?.body : raw || '');
-    if (original.includes('?')) continue;
-    const text = normalize(original);
-    if (/\b(?:pix|por pix|no pix mesmo)\b/.test(text)) return 'PIX';
-    if (/\b(?:cartao|debito|credito)\b/.test(text)) return 'cartão';
-    if (/\b(?:dinheiro|transferencia)\b/.test(text)) return text.includes('transferencia') ? 'transferência' : 'dinheiro';
+    const choice = paymentChoiceFromText(raw);
+    if (choice) return choice;
   }
   return null;
+}
+
+export function knownCardAcceptanceReply(currentText, companyProfile = {}) {
+  const query = normalize(currentText);
+  if (!CARD_ONLY.test(query) && !(String(currentText || '').includes('?') && CARD_BARE.test(query))) return '';
+  const unknown = 'Não tenho essa informação confirmada.';
+  const related = String(companyProfile.serviceRules || '').split(/[.!?;\n]+/).map(normalize).filter(rule => /\b(?:cartao|cartoes|credito|debito)\b/.test(rule));
+  const facts = related.map(rule => {
+    const active = rule.match(/^(nao )?aceita(?:mos|m)? (cartao(?: de (?:credito(?: e debito)?|debito))?)$/);
+    if (active) return { accepted: !active[1], method: active[2] };
+    const passive = rule.match(/^(cartao(?: de (?:credito(?: e debito)?|debito))?) (nao )?(?:e|sao) aceit[oa]s?$/);
+    return passive ? { accepted: !passive[2], method: passive[1] } : null;
+  });
+  if (!facts.length || facts.some(fact => !fact || fact.accepted !== facts[0]?.accepted || fact.method !== facts[0]?.method)) return unknown;
+  const { accepted, method } = facts[0];
+  const requested = query.match(/cart(?:ao|oes) de (credito(?: e debito)?|debito)/)?.[1];
+  if (requested && !(accepted === false && method === 'cartao') && !requested.split(' e ').every(kind => method.includes(kind))) return unknown;
+  const label = { cartao: 'cartão', 'cartao de credito': 'cartão de crédito', 'cartao de debito': 'cartão de débito', 'cartao de credito e debito': 'cartão de crédito e débito' }[method];
+  return accepted ? `Sim, aceitamos ${label}.` : `Não aceitamos ${label}.`;
 }
 
 function customerHasArt(texts, hasImage) {
@@ -142,6 +182,7 @@ function isRejectionReply(text) {
 }
 
 export function catalogAvailabilityReply({ currentText = '', products = [] } = {}) {
+  if (isCardAcceptanceQuestion(currentText)) return '';
   const normalized = normalize(currentText);
   const inquiry = normalized.match(/\b(?:voces\s+|vcs\s+)?(?:faz(?:em|e)?|produz(?:em|e)?|trabalha(?:m)?\s+com|tem|vende(?:m)?)\s+([^?!.]+)\??$/);
   if (!inquiry) return '';
@@ -158,8 +199,7 @@ export function catalogAvailabilityReply({ currentText = '', products = [] } = {
 export function catalogPriceReply({ currentText = '', contextTexts = [], products = [], companyProfile = {} } = {}) {
   const text = String(currentText || '');
   const normalized = normalize(text);
-  const asksPrice = /\bquanto\s+(?:fica|ficam|custa|custam|sai|saem|da|dao)\b|\b(?:fica|ficam|custa|custam|sai|saem|da|dao)\s+quanto\b|\b(?:qual|quais)\s+(?:e\s+)?(?:o\s+)?(?:preco|valor|total)\b|\b(?:me\s+passa|me\s+diz|manda)\s+(?:o\s+)?(?:preco|valor|total)\b/.test(normalized);
-  if (!asksPrice) return '';
+  if (!asksCatalogPrice(normalized)) return '';
   const customerTexts = [...(Array.isArray(contextTexts) ? contextTexts : [contextTexts]), text].map((value) => String(value || '')).filter(Boolean);
   const context = customerTexts.join('\n');
   const matches = products.filter((product) => productMentions(context, product));
@@ -210,7 +250,7 @@ export function nextOrderChecklistReply({ currentText = '', customerMessages = [
     }
   }
   const hasOrderStart = selectedProducts.length > 0 && (allowUnquantifiedProduct || selectedProducts.some((product) => quantityForProduct(customers, product)));
-  if (!hasOrderStart) return '';
+  if (!hasOrderStart || isCardAcceptanceQuestion(currentText)) return '';
 
   if (awaitingConfirmation) {
     if (isConfirmationReply(currentText)) return 'Pedido confirmado. Vou passar para a equipe continuar.';

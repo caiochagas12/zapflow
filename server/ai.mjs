@@ -9,7 +9,7 @@ import { customerOrderContext } from './customer-order-context.mjs';
 import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import { pauseForSecurityReview } from './scope-review.mjs';
-import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, nextOrderChecklistReply } from './ai-order-checklist.mjs';
+import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, knownCardAcceptanceReply, nextOrderChecklistReply } from './ai-order-checklist.mjs';
 import { claraAutonomousOrderAllowedInLab, readClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
 import {
   approvalPromptContext,
@@ -1269,7 +1269,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     ? checklistReply || 'Recebi a arte, obrigado.'
     : '';
   const missingOrderContextReply = missingOrderContextArtReply(text, hasKnownOrderContext);
-  let directReply = orderSupport.reply || deadlineReply || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || checklistReply || imageReceiptReply;
+  let directReply = orderSupport.reply || deadlineReply || knownCardAcceptanceReply(text, companyProfile) || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || checklistReply || imageReceiptReply;
   let claraQuote;
   const orderModule = autonomousOrder && (directReply === closing || /^Confirmando:/i.test(directReply)) ? await import('./clara-operational-order.mjs') : null;
   if (orderModule && directReply === checklistReply && /^Confirmando:/i.test(directReply)) {

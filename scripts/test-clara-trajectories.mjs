@@ -171,7 +171,7 @@ const cases = {
   T02: async()=>{
     const c=makeContact();
     await turn(c,'Quanto ficam 3 canecas?',{expected:pricing('75,00')});
-    await turn(c,'Vocês aceitam cartão?',{responses:['Sim, aceitamos cartão de crédito e débito. A arte já foi recebida?'],expected:'Sim, aceitamos cartão de crédito e débito.',inspect:(_,r)=>assert.match(r[0].body.system,/Cartão de crédito e débito são aceitos/)});
+    await turn(c,'Vocês aceitam cartão?',{responses:[],expected:'Sim, aceitamos cartão de crédito e débito.'});
     assert.equal(rows(c.id,'ai').some(r=>/pagamento via cartão|pedido confirmado/i.test(r.body)),false);
     prior(c,'client','Arte verificada em fixture de histórico.',{imageUrl:'/api/media/fixture-validated.png'});
     prior(c,'ai','Recebi a arte, obrigado. Qual forma de pagamento você prefere?');
