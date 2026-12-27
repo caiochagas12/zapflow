@@ -7,7 +7,7 @@ type Finance = {
   directCostCents: number | null;
   grossProfitCents: number | null;
   grossMarginPct: number | null;
-  claraPix?: { provider: "simulated"; reference: string; status: "pending" | "confirmed"; amountCents: number; confirmedAt: string | null; deadlineHours: number };
+  claraPix?: { provider: "simulated" | "asaas_sandbox"; reference: string; status: "pending" | "confirmed"; amountCents: number; confirmedAt: string | null; deadlineHours: number; providerStatus?: string; providerPaymentId?: string | null; configured?: boolean; createAttempted?: boolean; confirmAttempted?: boolean };
   canRecordCost: boolean;
   canAuthorizeException: boolean;
   productionException: { id: string } | null;
@@ -18,6 +18,7 @@ type Finance = {
 
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const money = (cents: number | null) => cents === null ? 'A apurar' : currency.format(cents / 100);
+const sandboxStatus: Record<string, string> = { NOT_CREATED: 'Ainda não gerada', CREATING: 'Criando cobrança', RECOVERY: 'Criação inconclusiva; consulte sem recriar', PENDING: 'Aguardando pagamento', CONFIRMED: 'Aguardando recebimento definitivo', RECEIVED: 'Recebido pelo provedor', OVERDUE: 'Vencida', REVIEW: 'Revisão humana', UNAVAILABLE: 'Consulta indisponível; tente novamente' };
 
 export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
   const [finance, setFinance] = useState<Finance | null>(null);
@@ -47,6 +48,12 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
       form.reset();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Falha ao salvar.');
+      if (resource.startsWith('clara-asaas-')) {
+        try {
+          const response = await fetch(url + '/financial');
+          if (response.ok) setFinance(await response.json());
+        } catch {}
+      }
     } finally {
       setSaving(false);
     }
@@ -76,7 +83,7 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
       <dt>Lucro bruto</dt><dd>{money(finance.grossProfitCents)}</dd>
       <dt>Margem bruta</dt><dd>{finance.grossMarginPct === null ? 'A apurar' : `${finance.grossMarginPct.toLocaleString('pt-BR')}%`}</dd>
     </dl>
-    {finance.claraPix && <div>
+    {finance.claraPix?.provider === "simulated" && <div>
       <h5>Pix de homologação (sem dinheiro real)</h5>
       <p>{finance.claraPix.status === "confirmed" ? "Sinal confirmado na simulação" : "Cobrança simulada pendente"}: {money(finance.claraPix.amountCents)}</p>
       <small>Referência: {finance.claraPix.reference}</small>
@@ -84,6 +91,25 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
         <button type="submit" className="btn" disabled={saving}>Simular recebimento do sinal</button>
       </form>}
       {finance.claraPix.confirmedAt && <p>Prazo mínimo: {finance.claraPix.deadlineHours}h a partir de {new Date(finance.claraPix.confirmedAt).toLocaleString("pt-BR")}</p>}
+    </div>}
+    {finance.claraPix?.provider === "asaas_sandbox" && <div>
+      <h5>Asaas Sandbox — Pix de teste</h5>
+      <p>{finance.claraPix.status === "confirmed" ? "Sinal recebido no Sandbox" : "Sinal pendente no Sandbox"}: {money(finance.claraPix.amountCents)}</p>
+      <small>Referência: {finance.claraPix.reference}</small>
+      <p>Estado do provedor: {sandboxStatus[finance.claraPix.providerStatus || 'NOT_CREATED'] || 'Revisão humana'}</p>
+      {finance.claraPix.providerPaymentId && <small>Identificador Asaas: {finance.claraPix.providerPaymentId}</small>}
+      {!finance.claraPix.configured && <p>Configuração Sandbox pendente ou desativada. Nenhum dinheiro real será movimentado.</p>}
+      {finance.claraPix.configured && finance.claraPix.status === "pending" && finance.claraPix.providerStatus !== "REVIEW" && <>
+        <form onSubmit={(event) => { event.preventDefault(); void save("clara-asaas-sync", {}, event.currentTarget); }}>
+          <button type="submit" className="btn" disabled={saving}>{finance.claraPix.createAttempted ? "Consultar Asaas Sandbox" : "Gerar cobrança no Asaas Sandbox"}</button>
+        </form>
+        {finance.claraPix.providerPaymentId && finance.claraPix.providerStatus === "PENDING" && !finance.claraPix.confirmAttempted && <form onSubmit={(event) => { event.preventDefault(); void save("clara-asaas-confirm-test", {}, event.currentTarget); }}>
+          <button type="submit" className="btn" disabled={saving}>Confirmar pagamento de teste no Asaas</button>
+        </form>}
+      </>}
+      {finance.claraPix.providerStatus === "REVIEW" && <p role="alert">Cobrança em revisão humana.</p>}
+      {finance.claraPix.confirmedAt && <p>Prazo mínimo: {finance.claraPix.deadlineHours}h a partir de {new Date(finance.claraPix.confirmedAt).toLocaleString("pt-BR")}</p>}
+      <small>Somente teste: não transfira dinheiro real.</small>
     </div>}
     {finance.canRecordCost && <form onSubmit={(event) => {
       event.preventDefault();
