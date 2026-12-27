@@ -28,7 +28,7 @@ assert.ok(product?.id);
 setSetting('ai_config', { provider: 'ollama', model: 'qwen3.5:9b', baseUrl: 'http://127.0.0.1:11434', autoReply: true });
 setSetting('agent_routing', { mode: 'single', primaryAgentId: 'ag_sdr' });
 setSetting('auto_reply_rules', { aiDebounceSec: 0 });
-setSetting('company_profile', { companyName: 'EVAL', serviceRules: 'CANECAS: checklist: quantidade, arte, pagamento. Desconto via PIX: R$ 5,00 por pedido.' });
+setSetting('company_profile', { companyName: 'EVAL', serviceRules: 'Aceitamos Pix e cartões de crédito e débito. CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1–15 un. 24h; 16–30 un. 48h; 31–100 un. 72h. Desconto via PIX: R$ 5,00 por pedido.' });
 
 const originalFetch = globalThis.fetch;
 const calls = [];
@@ -85,6 +85,8 @@ try {
   await turn('A composição deve deixar espaço em branco e manter as linhas finas; o nome é Lia, em letra manuscrita. Quero que a lembrança pareça feita à mão.', 'eval-clara-creative-2');
   await turn('Segue a arte de referência.', 'eval-clara-art', true);
   await turn('Prefiro pagar no PIX.', 'eval-clara-pix');
+  assert.match(sent.at(-1), /retirar na loja ou receber/);
+  await turn('Vou retirar na loja.', 'eval-clara-pickup');
 
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE contact_id = ?').get(contactId).n, 0, 'não cria pedido antes de confirmação explícita do resumo');
   assert.match(sent.at(-1), /verde sálvia/);
@@ -96,7 +98,6 @@ try {
   assert.match(confirmation, /Confirmando: 10 unidades de Caneca personalizada/);
   assert.match(confirmation, /R\$ 245,00/);
 
-  db.prepare('UPDATE products SET price=50 WHERE id=?').run(product.id);
   await turn('Sim, confirmo.', 'eval-clara-confirm');
   assert.equal(sent.at(-1), 'Pedido confirmado. Vou passar para a equipe continuar.');
   const orders = db.prepare('SELECT * FROM orders WHERE contact_id = ?').all(contactId);
@@ -105,6 +106,8 @@ try {
   assert.equal(order.product_id, product.id);
   assert.equal(order.quantity, 10);
   assert.equal(order.deposit_required_cents, 12250);
+  assert.equal(order.logistics_state, 'retirada');
+  assert.match(confirmation, /Prazo mínimo: 24h após pagamento do sinal/);
   const entries = db.prepare('SELECT amount_cents, status FROM fin_entries WHERE order_id=?').all(order.id);
   assert.equal(entries.length, 1);
   assert.equal(entries[0].amount_cents, 24500);
@@ -132,6 +135,7 @@ try {
   const second = await other('Quero 2 canecas personalizadas.', 'other-start');
   await other('Arte do segundo pedido.', 'other-image', true);
   await other('PIX', 'other-payment');
+  await other('Retirada', 'other-pickup');
   assert.match(sent.at(-1), /Confirmando:/);
   const before = sent.length;
   db.exec("CREATE TRIGGER reject_attachment BEFORE INSERT ON order_attachments BEGIN SELECT RAISE(ABORT, 'EVAL rollback'); END");
@@ -149,9 +153,96 @@ try {
   const unsent = await third('Quero 3 canecas.', 'unsent-start');
   await third('Segue arte.', 'unsent-image', true);
   await third('PIX', 'unsent-pix');
+  await third('Retirada', 'unsent-pickup');
   assert.ok(db.prepare("SELECT id FROM messages WHERE contact_id=? AND body LIKE 'Confirmando:%' AND json_extract(meta_json,'$.sent')=0").get(unsent.contactId));
   await third('Sim', 'unsent-confirm');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM orders WHERE contact_id=?').get(unsent.contactId).n, 0);
+
+  const changed = async (text, waId, image = false) => handleInboundMessage({
+    phone: '556600000095', name: 'EVAL preço alterado', text, waId,
+    ...(image ? { meta: { imageUrl: '/api/media/' + imageName }, imageDataUrl } : {}),
+    send: async message => (sent.push(message), { sent: true }),
+  });
+  const changedStart = await changed('Quero 3 canecas personalizadas.', 'changed-start');
+  await changed('Segue arte.', 'changed-image', true);
+  await changed('PIX', 'changed-pix');
+  await changed('Retirada', 'changed-pickup');
+  assert.match(sent.at(-1), /Confirmando:/);
+  db.prepare('UPDATE products SET price=28 WHERE id=?').run(product.id);
+  const changedBefore = snapshot();
+  const changedSent = sent.length;
+  await changed('Sim, confirmo.', 'changed-confirm');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM orders WHERE contact_id=?').get(changedStart.contactId).n, 0, 'preço alterado após resumo deve impedir pedido');
+  assert.deepEqual(snapshot(), changedBefore, 'nenhuma escrita operacional com preço vencido');
+  assert.equal(sent.length, changedSent, 'não envia sucesso falso');
+  assert.ok(db.prepare("SELECT id FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.orderCreationFailed')=1").get(changedStart.contactId), 'encaminha falha para revisão');
+  assert.ok(db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(changedStart.contactId).ai_paused_until, 'caso vencido pausado para revisão');
+
+  let seq = 0;
+  async function scenario(quantity, choice, change = null, extra = null) {
+    const n = ++seq;
+    const phone = '556600000' + String(80 + n).padStart(3, '0');
+    const responses = [];
+    const sendTurn = (text, suffix, image = false) => handleInboundMessage({
+      phone, name: 'EVAL canecas ' + n, text, waId: 'strict-' + n + '-' + suffix,
+      ...(image ? { meta: { imageUrl: '/api/media/' + imageName }, imageDataUrl } : {}),
+      send: async message => (responses.push(message), { sent: true }),
+    });
+    const start = await sendTurn('Quero ' + quantity + ' canecas personalizadas.', 'start');
+    if (extra) await sendTurn(extra, 'extra');
+    await sendTurn('Segue a arte.', 'art', true);
+    await sendTurn('PIX', 'payment');
+    if (choice) await sendTurn(choice, 'logistics');
+    const quoteText = responses.at(-1);
+    if (change) change();
+    const before = snapshot();
+    await sendTurn('Sim, confirmo.', 'confirm');
+    return { id: start.contactId, quoteText, before, after: snapshot(), responses };
+  }
+  const countOrders = id => db.prepare('SELECT COUNT(*) n FROM orders WHERE contact_id=?').get(id).n;
+  const noChoice = await scenario(2, null);
+  assert.match(noChoice.quoteText, /retirar na loja ou receber/);
+  assert.equal(countOrders(noChoice.id), 0);
+  assert.deepEqual(noChoice.after, noChoice.before);
+  const delivery = await scenario(2, 'Entrega');
+  assert.match(delivery.quoteText, /equipe conferir/);
+  assert.equal(countOrders(delivery.id), 0);
+  assert.ok(db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(delivery.id).ai_paused_until);
+  const urgent = await scenario(20, 'Retirada', null, 'Preciso para amanhã.');
+  assert.equal(countOrders(urgent.id), 0);
+  assert.match(urgent.quoteText, /equipe conferir/);
+  const tooMany = await scenario(101, 'Retirada');
+  assert.match(tooMany.quoteText, /equipe conferir/);
+  assert.equal(countOrders(tooMany.id), 0);
+  const inactive = await scenario(2, 'Retirada', () => db.prepare('UPDATE products SET active=0 WHERE id=?').run(product.id));
+  assert.match(inactive.quoteText, /Confirmando:/);
+  assert.equal(countOrders(inactive.id), 0);
+  assert.deepEqual(inactive.after, inactive.before);
+  assert.ok(db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(inactive.id).ai_paused_until);
+  db.prepare('UPDATE products SET active=1 WHERE id=?').run(product.id);
+  const rule = {companyName:'EVAL',serviceRules:'Aceitamos Pix e cartões de crédito e débito. CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1–15 un. 24h; 16–30 un. 48h; 31–100 un. 72h. Desconto via PIX: R$ 5,00 por pedido.'};
+  const changedDiscount = await scenario(2,'Retirada',()=>setSetting('company_profile',{...rule,serviceRules:rule.serviceRules.replace('R$ 5,00','R$ 2,00')}));
+  assert.equal(countOrders(changedDiscount.id),0);
+  assert.deepEqual(changedDiscount.after,changedDiscount.before);
+  setSetting('company_profile',rule);
+  const changedLead = await scenario(2,'Retirada',()=>setSetting('company_profile',{...rule,serviceRules:rule.serviceRules.replace('24h','36h')}));
+  assert.equal(countOrders(changedLead.id),0);
+  assert.deepEqual(changedLead.after,changedLead.before);
+  setSetting('company_profile',rule);
+  db.prepare("UPDATE products SET item_type='physical',track_stock=1,stock=3,reserved_stock=0 WHERE id=?").run(product.id);
+  const stockChanged = await scenario(2,'Retirada',()=>db.prepare('UPDATE products SET stock=1 WHERE id=?').run(product.id));
+  assert.match(stockChanged.quoteText,/Confirmando:/);
+  assert.equal(countOrders(stockChanged.id),0);
+  assert.deepEqual(stockChanged.after,stockChanged.before);
+  db.prepare('UPDATE products SET stock=5 WHERE id=?').run(product.id);
+  const stockOk = await scenario(2,'Retirada');
+  assert.equal(countOrders(stockOk.id),1);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM fin_entries WHERE contact_id=?').get(stockOk.id).n,1);
+  assert.equal(db.prepare('SELECT reserved_stock FROM products WHERE id=?').get(product.id).reserved_stock, 2);
+  assert.equal(db.prepare('SELECT stock FROM products WHERE id=?').get(product.id).stock, 5);
+  console.log('PASS: retirada explicita, entrega/quantidade fora de regra e preço, desconto, prazo, produto e estoque alterados bloqueiam criação.');
+
+
 } finally {
   globalThis.fetch = originalFetch;
   fs.rmSync(mediaRoot, { recursive: true, force: true });
