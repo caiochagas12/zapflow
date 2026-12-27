@@ -17,6 +17,7 @@ import { nivelEmpresaMiddleware, registerPadroesRoutes } from './padroes.mjs';
 import { auditoriaMiddleware, registrarAuditoria } from './auditoria.mjs';
 import { handleInboundMessage, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, resumePendingAutomation, retryFailedAiTurn, recoverDueAiTurns, continueAfterHumanApproval, scheduleChecklistFollowup } from './inbound.mjs';
 import { reviewInbound } from './scope-review.mjs';
+import { claraHomologationAllowed, pauseClaraCancellationForReview } from './clara-order-runtime.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import {
   securityHeadersMiddleware,
@@ -1394,6 +1395,15 @@ app.post('/api/contacts/:id/pix', async (req, res) => {
   res.json({ ok: true, messageId: mid, pix, aiPausedUntil, ...wa });
 });
 
+function claraHomologationFor(req) {
+  return req.authType === 'session' && ehDono(req.authUser) && req.contextoUnidade?.origem === 'explicita' && claraHomologationAllowed();
+}
+
+async function replyToClaraHomologation(contact, text, messageId, imageDataUrl = '') {
+  const isCurrent = () => db.prepare('SELECT id FROM messages WHERE contact_id=? AND sender IN (\'client\',\'human\',\'ai\') ORDER BY rowid DESC LIMIT 1').get(contact.id)?.id === messageId;
+  return processIncomingMessage(contact.id, text, { homologation: true, imageDataUrl, isCurrent });
+}
+
 const ENVIOS_RECENTES = new Map();
 const JANELA_ENVIO_REPETIDO_MS = 5000;
 app.post('/api/contacts/:id/send', async (req, res) => {
@@ -1405,9 +1415,10 @@ app.post('/api/contacts/:id/send', async (req, res) => {
 
   const now = new Date().toISOString();
   if (mode === 'simulate_client') {
+    const homologation = claraHomologationFor(req);
     const cid = uid('msg');
     db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?)').run(
-      cid, contact.id, 'client', text, JSON.stringify({ simulated: true }), now
+      cid, contact.id, 'client', text, JSON.stringify({ simulated: true, ...(homologation ? { claraHomologation: true } : {}) }), now
     );
     db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
     const scopeReview = await reviewInbound(contact.id, text, cid);
@@ -1417,11 +1428,14 @@ app.post('/api/contacts/:id/send', async (req, res) => {
     if (scopeReview?.alreadyPaused) {
       return res.json({ ok: true, simulated: true, paused: true, aiReply: null });
     }
+    if (homologation && pauseClaraCancellationForReview(contact.id, cid, text, true)) {
+      return res.json({ ok: true, simulated: true, paused: true, cancellationReview: true, aiReply: null });
+    }
     if (contact.ai_paused_until && Date.parse(contact.ai_paused_until) > Date.now()) {
       return res.json({ ok: true, simulated: true, paused: true, aiReply: null });
     }
-    const aiReply = await processIncomingMessage(contact.id, text);
-    if (aiReply?.replyText && !aiReply?.handoffToHuman) scheduleChecklistFollowup(contact.id, async () => ({ sent: false }), { simulated: true });
+    const aiReply = homologation ? await replyToClaraHomologation(contact, text, cid) : await processIncomingMessage(contact.id, text);
+    if (!homologation && aiReply?.replyText && !aiReply?.handoffToHuman) scheduleChecklistFollowup(contact.id, async () => ({ sent: false }), { simulated: true });
     const updatedContact = aiReply?.handoffToHuman
       ? db.prepare('SELECT ai_paused_until FROM contacts WHERE id = ?').get(contact.id)
       : null;
@@ -1609,15 +1623,24 @@ app.post('/api/contacts/:id/image-upload', async (req, res) => {
   const imageUrl = `/api/media/${file}`;
   const now = new Date().toISOString();
   const sender = mode === 'simulate_client' ? 'client' : 'human';
+  const homologation = sender === 'client' && claraHomologationFor(req);
   const useOllamaVision = getSetting('ai_config', {}).provider === 'ollama';
   const mid = uid('msg');
   if (sender === 'client') {
     db.prepare("INSERT INTO messages (id,contact_id,sender,body,meta_json,created_at) VALUES (?,?,'client',?,?,?)")
-      .run(mid, contact.id, caption || 'Foto enviada', JSON.stringify({ imageUrl, caption, simulated: true }), now);
+      .run(mid, contact.id, caption || 'Foto enviada', JSON.stringify({ imageUrl, caption, simulated: true, ...(homologation ? { claraHomologation: true } : {}) }), now);
     const review = await reviewInbound(contact.id, caption, mid, dataUrl);
+    if (homologation && !review && pauseClaraCancellationForReview(contact.id, mid, caption, true)) {
+      return res.json({ ok: true, simulated: true, paused: true, cancellationReview: true, messageId: mid, imageUrl });
+    }
     if (review || Date.parse(contact.ai_paused_until) > Date.now()) {
       return res.json({ ok: true, simulated: true, paused: true, scopeReview: Boolean(review), messageId: mid, imageUrl });
     }
+  }
+  if (homologation) {
+    const reply = await replyToClaraHomologation(contact, caption || 'O cliente enviou uma imagem.', mid, dataUrl);
+    db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(new Date().toISOString(), contact.id);
+    return res.json({ ok: true, simulated: true, messageId: mid, imageUrl, reply: reply?.replyText || null, paused: Boolean(reply?.handoffToHuman || reply?.paused), aiFailed: reply?.aiFailed || null });
   }
   const vision = useOllamaVision
     ? { ok: true, summary: '', provider: 'ollama-vision' }
