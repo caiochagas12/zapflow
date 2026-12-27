@@ -1,7 +1,7 @@
 import { aoAbrirUnidade, db, getSettingDaUnidade, uid, localDate } from './db.mjs';
 import { ehDono } from './rede.mjs';
 import { claraHomologationAllowed } from './clara-order-runtime.mjs';
-import { registerEntryPayment } from './finance-v3.mjs';
+import { createFinancialEntry, registerEntryPayment } from './finance-v3.mjs';
 import { criarAviso } from './avisos.mjs';
 import { asaasSandboxConfig, verifySandboxCustomer, createSandboxPayment, findSandboxPayment, getSandboxPayment, getSandboxPixQr, confirmSandboxPayment, checkedSandboxPayment } from './asaas-sandbox.mjs';
 
@@ -14,9 +14,10 @@ aoAbrirUnidade(() => {
   const existing = new Set(db.prepare('PRAGMA table_info(clara_pix_intents)').all().map(c => c.name));
   for (const [name,type] of Object.entries({
     provider: "TEXT NOT NULL DEFAULT 'simulated'", provider_customer: 'TEXT', provider_payment_id: 'TEXT',
-    billing_type: "TEXT NOT NULL DEFAULT 'PIX'", captured_at: 'TEXT', provider_status: 'TEXT', provider_create_attempted_at: 'TEXT', provider_confirm_attempted_at: 'TEXT', last_checked_at: 'TEXT'
+    billing_type: "TEXT NOT NULL DEFAULT 'PIX'", captured_at: 'TEXT', settled_net_cents: 'INTEGER', fee_entry_id: 'TEXT', provider_status: 'TEXT', provider_create_attempted_at: 'TEXT', provider_confirm_attempted_at: 'TEXT', last_checked_at: 'TEXT'
   })) if (!existing.has(name)) db.exec('ALTER TABLE clara_pix_intents ADD COLUMN ' + name + ' ' + type);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS clara_pix_provider_payment ON clara_pix_intents(provider,provider_payment_id) WHERE provider_payment_id IS NOT NULL');
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS clara_card_fee_origin ON fin_entries(origin_ref_id) WHERE origin_type='asaas_card_fee' AND origin_ref_id IS NOT NULL");
 });
 
 export function claraPixEnabled() {
@@ -38,6 +39,9 @@ function intentFor(orderId) {
 function view(intent) {
   if (!intent) return null;
   const result = { billingType: intent.billing_type, capturedAt: intent.captured_at, provider: intent.provider, reference: intent.reference, status: intent.status, amountCents: intent.amount_cents, confirmedAt: intent.confirmed_at, deadlineHours: intent.deadline_hours };
+  if (intent.billing_type === 'CREDIT_CARD') Object.assign(result, {
+    netReceivedCents: intent.settled_net_cents, feeCents: intent.settled_net_cents === null ? null : intent.amount_cents - intent.settled_net_cents
+  });
   if (intent.provider === 'asaas_sandbox') Object.assign(result, {
     providerStatus: intent.provider_status || 'NOT_CREATED', providerPaymentId: intent.provider_payment_id,
     createAttempted: Boolean(intent.provider_create_attempted_at), confirmAttempted: Boolean(intent.provider_confirm_attempted_at),
@@ -91,6 +95,45 @@ export function claraPixRequestText(orderId) {
   return '[TESTE] Cobrança Pix simulada do sinal: ' + money(intent.amountCents) + '. Referência ' + intent.reference + '. Não transfira dinheiro real.';
 }
 
+function reconcileCardFee(intent, netCents, actor) {
+  const feeCents=intent.amount_cents-netCents;
+  if (intent.billing_type !== 'CREDIT_CARD' || intent.provider !== 'asaas_sandbox' || intent.status !== 'confirmed' ||
+      intent.payment_reference !== 'asaas_sandbox:'+intent.provider_payment_id ||
+      !Number.isSafeInteger(netCents) || netCents <= 0 || feeCents < 0 ||
+      (intent.settled_net_cents !== null && intent.settled_net_cents !== netCents)) fail('Taxa do cartão divergente; revisão humana necessária.');
+  const order=db.prepare('SELECT * FROM orders WHERE id=?').get(intent.order_id);
+  const entry=db.prepare("SELECT * FROM fin_entries WHERE id=? AND order_id=? AND origin_type='order' AND origin_ref_id=?").get(intent.entry_id,intent.order_id,intent.order_id);
+  const receipts=db.prepare("SELECT * FROM fin_entry_payments WHERE entry_id=? AND kind='payment' AND note=?").all(intent.entry_id,'[TESTE] Asaas Sandbox: '+intent.payment_reference);
+  const payment=receipts[0];
+  if (!order || order.customer_origin !== 'Homologação Clara' || !order.client_request_id?.startsWith('clara_') ||
+      !entry || entry.currency !== 'BRL' || !['partial','paid'].includes(entry.status) || entry.refunded_cents!==0 || entry.fee_cents!==0 ||
+      entry.amount_cents-entry.discount_cents!==intent.total_cents || Number(order.deposit_required_cents)!==intent.amount_cents ||
+      receipts.length!==1 || payment.amount_cents!==intent.amount_cents || payment.method!=='credito' || payment.paid_at!==intent.confirmed_at ||
+      !payment.account_id || payment.account_id!==entry.account_id || !payment.created_by.startsWith('clara-pix-asaas_sandbox:') ||
+      entry.paid_cents<intent.amount_cents) fail('Recebimento original do cartão divergente; revisão humana necessária.');
+  const fees=db.prepare("SELECT * FROM fin_entries WHERE origin_type='asaas_card_fee' AND origin_ref_id=?").all(intent.reference);
+  if (intent.settled_net_cents !== null) {
+    if (feeCents===0 ? fees.length!==0 || intent.fee_entry_id!==null :
+        fees.length!==1 || fees[0].id!==intent.fee_entry_id || fees[0].status!=='paid' || fees[0].entry_type!=='expense' ||
+        fees[0].amount_cents!==feeCents || fees[0].paid_cents!==feeCents || fees[0].refunded_cents!==0 ||
+        fees[0].account_id!==payment.account_id || fees[0].paid_at!==payment.paid_at) fail('Lançamento de taxa divergente; revisão humana necessária.');
+    return;
+  }
+  if (fees.length || intent.fee_entry_id!==null || entry.paid_cents!==intent.amount_cents) fail('Taxa ou baixa anterior divergente; revisão humana necessária.');
+  let feeEntryId=null;
+  if (feeCents>0) {
+    const date=localDate(new Date(payment.paid_at));
+    const result=createFinancialEntry({entry_type:'expense',title:'[TESTE] Taxa cartão Asaas',
+      description:'Taxa retida no sinal do pedido #'+order.id+' (referência '+intent.reference+')',
+      category_name:'Taxas de pagamento',cost_type:'variable',account_id:payment.account_id,contact_id:order.contact_id,
+      origin_type:'asaas_card_fee',origin_ref_id:intent.reference,amount_cents:feeCents,status:'paid',
+      competence_date:date,due_date:date,paid_at:payment.paid_at,method:'credito',reconciled:true}, {actor:'clara-card-fee:'+actor});
+    if (result.entries.length!==1 || result.deduplicated) fail('Lançamento de taxa divergente.');
+    feeEntryId=result.entries[0].id;
+  }
+  db.prepare('UPDATE clara_pix_intents SET settled_net_cents=?,fee_entry_id=? WHERE order_id=?').run(netCents,feeEntryId,order.id);
+}
+
 function settleIntent(event, actor) {
   if (!claraPixEnabled() || providerMode() !== event.provider) fail('Pix de homologação desativado ou modo divergente.', 403);
   db.exec('BEGIN IMMEDIATE');
@@ -111,6 +154,7 @@ function settleIntent(event, actor) {
     registerEntryPayment(entry.id, { amount_cents: deposit, method: card ? 'credito' : 'pix', paid_at: now, note: '[TESTE] ' + source + ': ' + event.paymentReference, actor: 'clara-pix-' + event.provider + ':' + actor });
     db.prepare("UPDATE clara_pix_intents SET status='confirmed',confirmed_at=?,payment_reference=?,confirmed_by=?,captured_at=CASE WHEN billing_type='CREDIT_CARD' THEN COALESCE(captured_at,?) ELSE captured_at END WHERE order_id=?")
       .run(now, event.paymentReference, actor, now, order.id);
+    if (card) reconcileCardFee(intentFor(order.id),event.netCents,actor);
     const notice = criarAviso({ chave: 'clara-pix-sinal:' + order.id, tipo: 'sinal_recebido', titulo: '[TESTE] Sinal recebido',
       texto: 'Pedido #' + order.id + ': sinal de 50% confirmado. Pagamento liberado para produção; respeite a aprovação da arte. Prazo mínimo: ' + intent.deadline_hours + 'h a partir ' + (card ? 'da aprovação no cartão.' : 'do sinal.'),
       clienteId: order.contact_id, responsavelId: order.responsible_id, somenteInterno: true });
@@ -205,19 +249,26 @@ const sandboxPending = new Set(['PENDING','OVERDUE','CONFIRMED']);
 function acceptSandboxPayment(orderId, payment, actor) {
   const { intent, config } = requireSandbox(orderId);
   const card = intent.billing_type === 'CREDIT_CARD';
+  if (card && intent.provider_status === 'REVIEW') fail('Cartão em revisão humana.');
   if (intent.status === 'confirmed' && !card) return view(intent);
   const checked = checkedSandboxPayment(payment, intent, config);
   if (card && (intent.status === 'confirmed' || intent.captured_at) && !['CONFIRMED','RECEIVED'].includes(checked.status)) fail('Status do cartão exige revisão humana.');
   if (card && intent.status === 'confirmed') {
     if (checked.status !== 'RECEIVED') fail('Liquidação do cartão divergente; revisão humana necessária.');
-    db.prepare('UPDATE clara_pix_intents SET provider_status=\'RECEIVED\',last_checked_at=? WHERE order_id=?').run(nowISO(),orderId);
-    return view(intentFor(orderId));
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      reconcileCardFee(intentFor(orderId),checked.netCents,actor);
+      db.prepare("UPDATE clara_pix_intents SET provider_status='RECEIVED',last_checked_at=? WHERE order_id=?").run(nowISO(),orderId);
+      const result=view(intentFor(orderId));
+      db.exec('COMMIT');
+      return result;
+    } catch(error) {db.exec('ROLLBACK');throw error;}
   }
   if (card && checked.status === 'CONFIRMED') return captureCardIntent(intent,checked.id);
   if (card) assertIntentOriginal(intent);
   db.prepare('UPDATE clara_pix_intents SET provider_payment_id=?,provider_status=?,last_checked_at=? WHERE order_id=? AND status=?')
     .run(checked.id, sandboxPending.has(checked.status) || checked.status === 'RECEIVED' ? checked.status : 'REVIEW', nowISO(), orderId, 'pending');
-  if (checked.status === 'RECEIVED') return settleIntent({ provider: 'asaas_sandbox', reference: intent.reference, paymentReference: 'asaas_sandbox:' + checked.id, amountCents: intent.amount_cents }, actor);
+  if (checked.status === 'RECEIVED') return settleIntent({ provider: 'asaas_sandbox', reference: intent.reference, paymentReference: 'asaas_sandbox:' + checked.id, amountCents: intent.amount_cents, netCents: checked.netCents }, actor);
   if (!sandboxPending.has(checked.status)) fail('Status do Asaas Sandbox exige revisão humana.');
   return { ...view(intentFor(orderId)), ...(checked.checkoutUrl ? {checkoutUrl:checked.checkoutUrl} : {}) };
 }

@@ -116,7 +116,13 @@ export function checkedSandboxPayment(payment, intent, config) {
   }
   if (intent.billing_type === 'CREDIT_CARD' && payment.installment != null) fail('Parcelamento não autorizado no Sandbox.');
   const checkoutUrl = intent.billing_type === 'CREDIT_CARD' && payment.status === 'PENDING' ? sandboxCheckoutUrl(payment.invoiceUrl) : null;
-  return { id: payment.id, status: payment.status, checkoutUrl };
+  let netCents = null;
+  if (intent.billing_type === 'CREDIT_CARD' && payment.status === 'RECEIVED') {
+    netCents = exactCents(payment.netValue);
+    if (netCents === null || netCents <= 0 || netCents > intent.amount_cents || payment.anticipated === true ||
+        (payment.split != null && (!Array.isArray(payment.split) || payment.split.length > 0))) fail('Valor líquido ou repasse do cartão divergente; revisão humana necessária.');
+  }
+  return { id: payment.id, status: payment.status, checkoutUrl, netCents };
 }
 
 

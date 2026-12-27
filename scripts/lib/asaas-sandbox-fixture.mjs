@@ -26,7 +26,7 @@ globalThis.fetch=async(input,init={})=>{
     assert.ok(b.externalReference);assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(b.dueDate));assert.ok(!b.email&&!b.phone&&!b.cpfCnpj);
     if(failWithoutCreate){failWithoutCreate=false;throw new Error('timeout antes de criar');}
     created++;
-    const payment={id:'pay_fixture_'+(++sequence),customer:customerId,billingType:b.billingType,invoiceUrl:'https://sandbox.asaas.com/i/fixture_'+sequence,value:b.value,externalReference:b.externalReference,status:'PENDING',deleted:false,originalValue:null};
+    const payment={id:'pay_fixture_'+(++sequence),customer:customerId,billingType:b.billingType,invoiceUrl:'https://sandbox.asaas.com/i/fixture_'+sequence,value:b.value,netValue:b.billingType==='CREDIT_CARD'?136.73:b.value,externalReference:b.externalReference,status:'PENDING',deleted:false,originalValue:null};
     payments.set(payment.id,payment);
     if(timeoutOnCreate){timeoutOnCreate=false;throw new Error('timeout após criar');}
     return response(payment);

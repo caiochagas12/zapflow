@@ -136,7 +136,7 @@ const CHAVES_DE_VALOR = new Set([
   'recorrenteMes', 'recebido', 'aReceber', 'a_receber', 'receita', 'margem', 'custo', 'custo_real', 'lucro', 'ticketMedio',
   'ltv', 'saldo', 'contratado', 'em_aberto', 'emAberto', 'vencido_valor', 'comissao', 'comissao_cents',
   // As mesmas em camelCase (a Consulta e algumas telas devolvem assim).
-  'dealValue', 'totalAmount', 'refundedAmount', 'unitCost', 'totalCost', 'amountCents', 'paidCents', 'discountCents',
+  'dealValue', 'totalAmount', 'refundedAmount', 'unitCost', 'totalCost', 'amountCents', 'paidCents', 'discountCents', 'netReceivedCents', 'feeCents',
   'valueCents', 'valorCents', 'aReceberCents', 'vencidoValor', 'comissaoCents', 'custoReal', 'receitaTotal', 'valorDoNegocio',
   'receivedCents', 'outstandingCents', 'depositOutstandingCents', 'depositRequiredCents', 'grossProfitCents', 'directCostCents',
 ]);

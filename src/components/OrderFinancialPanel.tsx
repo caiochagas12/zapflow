@@ -9,7 +9,7 @@ type Finance = {
   directCostCents: number | null;
   grossProfitCents: number | null;
   grossMarginPct: number | null;
-  claraPix?: { billingType: "PIX" | "CREDIT_CARD"; capturedAt: string | null; provider: "simulated" | "asaas_sandbox"; reference: string; status: "pending" | "confirmed"; amountCents: number; confirmedAt: string | null; deadlineHours: number; providerStatus?: string; providerPaymentId?: string | null; configured?: boolean; createAttempted?: boolean; confirmAttempted?: boolean };
+  claraPix?: { billingType: "PIX" | "CREDIT_CARD"; netReceivedCents?: number | null; feeCents?: number | null; capturedAt: string | null; provider: "simulated" | "asaas_sandbox"; reference: string; status: "pending" | "confirmed"; amountCents: number; confirmedAt: string | null; deadlineHours: number; providerStatus?: string; providerPaymentId?: string | null; configured?: boolean; createAttempted?: boolean; confirmAttempted?: boolean };
   canRecordCost: boolean;
   canAuthorizeException: boolean;
   productionException: { id: string } | null;
@@ -126,6 +126,11 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
     {finance.claraPix?.provider === "asaas_sandbox" && <div>
       <h5>Asaas Sandbox — {finance.claraPix.billingType === "CREDIT_CARD" ? "Cartão de crédito" : "Pix"} de teste</h5>
       <p>{finance.cardReview ? "Sinal em revisão" : finance.cardCaptured ? "Sinal aprovado no cartão" : finance.claraPix.status === "confirmed" ? "Sinal recebido no Sandbox" : "Sinal pendente no Sandbox"}: {money(finance.claraPix.amountCents)}</p>
+      {finance.claraPix.billingType === "CREDIT_CARD" && finance.claraPix.status === "confirmed" && (finance.claraPix.netReceivedCents == null || finance.claraPix.feeCents == null ?
+        <p role="status">Taxa aguardando conciliação.</p> : <dl>
+          <dt>Taxa do cartão</dt><dd>{money(finance.claraPix.feeCents)}</dd>
+          <dt>Sinal líquido no caixa</dt><dd>{money(finance.claraPix.netReceivedCents)}</dd>
+        </dl>)}
       <small>Referência: {finance.claraPix.reference}</small>
       <p>Estado do provedor: {sandboxStatus[finance.claraPix.providerStatus || 'NOT_CREATED'] || 'Revisão humana'}</p>
       {finance.claraPix.providerPaymentId && <small>Identificador Asaas: {finance.claraPix.providerPaymentId}</small>}

@@ -82,6 +82,15 @@ try {
   const capturedFinancial=await (await ctx.request.get('/api/orders/'+captured.id+'/financial',{headers})).json();
   assert.equal(capturedFinancial.receivedCents,0);assert.equal(capturedFinancial.outstandingCents,28000);
   if(out)await page.screenshot({path:path.join(out,'06-cartao-aprovado.png')});
-  console.log('PASS Chromium: Pix, QR, cópia, aviso e cartão com link hospedado e aprovação sem baixa.');
+  await sheet.getByRole('button',{name:'Fechar',exact:true}).click();
+  const feeOrder=(await (await ctx.request.get('/api/bootstrap',{headers})).json()).orders.find(o=>o.customer_name==='EVAL Cartao taxa visual');
+  assert.ok(feeOrder);
+  await page.locator('section[aria-label="Lista de pedidos"] tbody tr').filter({hasText:feeOrder.id}).getByRole('button',{name:'Abrir',exact:true}).click();
+  await sheet.getByRole('tab',{name:'Financeiro',exact:true}).click();
+  await expect(sheet.getByText('Taxa do cartão',{exact:true}).locator('..')).toContainText('3,27');
+  await expect(sheet.getByText('Sinal líquido no caixa',{exact:true}).locator('..')).toContainText('136,73');
+  await expect(sheet.getByText('Sinal recebido no Sandbox:',{exact:false})).toContainText('140,00');
+  if(out)await page.screenshot({path:path.join(out,'07-cartao-taxa-liquidada.png')});
+  console.log('PASS Chromium: Pix, QR, aviso, cartão aprovado sem baixa e líquido após taxa.');
 } finally {await browser.close();}
 
