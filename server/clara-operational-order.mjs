@@ -6,7 +6,7 @@ import { persistOrder } from './persist-order.mjs';
 import { attachOrderFile } from './order-assets.mjs';
 import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import './operations-workspace.mjs';
-import { claraAutonomousOrderAllowedInLab } from './clara-order-runtime.mjs';
+import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed } from './clara-order-runtime.mjs';
 
 const normalize = value => String(value || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
 
@@ -57,7 +57,7 @@ function validateCurrentMugQuote(quote, profile) {
   return product;
 }
 
-export function mugQuote(contactId, products, customers, profile, summary, excluded) {
+export function mugQuote(contactId, products, customers, profile, summary, excluded, homologation = false) {
   const quote = orderConfirmationData(products, customers, profile);
   if (!quote.payment || quote.text !== summary || quote.items?.length !== 1) return { review: true };
   const product = products.find(p => p.id === quote.items[0].product_id);
@@ -71,20 +71,20 @@ export function mugQuote(contactId, products, customers, profile, summary, exclu
   const messages = turns.slice(start);
   const metadata = messages.map(m => JSON.parse(m.meta_json || '{}'));
   const images = metadata.map(m => m.imageUrl).filter(Boolean);
-  if (!images.length || metadata.some(m => m.simulated || m.securityBlocked)) return { review: true };
+  if (!images.length || metadata.some(m => m.securityBlocked || (homologation ? m.simulated !== true || m.claraHomologation !== true : m.simulated))) return { review: true };
   const briefing = messages.map(m => m.body).join('\n');
   const logistics = deliveryChoice(messages);
   if (logistics === 'review' || requiresDeadlineReview(messages)) return { review: true };
   if (!logistics) return { question: 'Você prefere retirar na loja ou receber por entrega?' };
   const deadlineHours = mugDeadlineHours(quote.items[0].quantity, profile);
   const variantName = product.variants?.find(v => v.id === quote.items[0].variant_id)?.name ?? null;
-  const result = { ...quote, name: product.name, unit: product.unit, variantName, briefing, images, logistics, deadlineHours };
+  const result = { ...quote, name: product.name, unit: product.unit, variantName, briefing, images, logistics, deadlineHours, ...(homologation ? { homologation: true } : {}) };
   try { validateCurrentMugQuote(result, profile); } catch { return { review: true }; }
   return result;
 }
 
-export function saveMugOrder(contact, message, quote, now, onRollback) {
-  if (!claraAutonomousOrderAllowedInLab()) throw new Error('Clara autonomous order persistence is disabled');
+export function saveMugOrder(contact, message, quote, now, onRollback, homologation = false) {
+  if (homologation ? !claraHomologationAllowed() || quote?.homologation !== true || JSON.parse(message.meta_json || '{}').claraHomologationReply !== true : !claraAutonomousOrderAllowedInLab() || quote?.homologation) throw new Error('Clara autonomous order persistence is disabled');
   const requestId = 'clara_' + message.id;
   const existing = db.prepare('SELECT id FROM orders WHERE client_request_id=?').get(requestId);
   if (existing) return existing.id;
@@ -96,8 +96,8 @@ export function saveMugOrder(contact, message, quote, now, onRollback) {
   const files = quote.images.map(url => dataUrlDaImagemSalva(url, unidadeAtualId()));
   if (files.some(file => !file)) throw new Error('Arte indisponível');
   const id = uid('ord');
-  const body = { discount_cents: quote.discountCents, logistics_state: 'retirada', customer_origin: 'WhatsApp',
-    notes: message.body.includes(quote.briefing) ? message.body : message.body + '\n\nInstruções originais do cliente:\n' + quote.briefing };
+  const body = { discount_cents: quote.discountCents, logistics_state: 'retirada', customer_origin: homologation ? 'Homologação Clara' : 'WhatsApp',
+    notes: (homologation ? 'PEDIDO DE TESTE — Homologação Clara.\n\n' : '') + (message.body.includes(quote.briefing) ? message.body : message.body + '\n\nInstruções originais do cliente:\n' + quote.briefing) };
   persistOrder({ id, now, resolvedContactId: contact.id, finalCustomer: contact.name, normalized, body, requestId, actor: 'Clara' });
   const line = listOrderLines(id)[0];
   for (const dataUrl of files) attachOrderFile(id, { dataUrl, orderLineId: line.id }, 'Clara', onRollback);

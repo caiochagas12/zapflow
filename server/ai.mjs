@@ -10,7 +10,7 @@ import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import { pauseForSecurityReview } from './scope-review.mjs';
 import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, knownCardAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours } from './ai-order-checklist.mjs';
-import { claraAutonomousOrderAllowedInLab, readClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
+import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, readClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
 import {
   approvalPromptContext,
   parseApprovalContract,
@@ -913,7 +913,8 @@ function totalOnlyAfterReceivedImage(reply) {
   return moneySentence ? `${moneySentence.replace(/[.!?\s]+$/, '')}.` : reply;
 }
 
-export async function processIncomingMessage(contactId, text, { live = false, operational = false, excludeMessageIds = [], isCurrent = () => true, approvalId = null, contextFromRowid = null, imageDataUrl = '' } = {}) {
+export async function processIncomingMessage(contactId, text, { live = false, operational = false, homologation = false, excludeMessageIds = [], isCurrent = () => true, approvalId = null, contextFromRowid = null, imageDataUrl = '' } = {}) {
+  if (homologation && !claraHomologationAllowed()) return { paused: true, replyText: null };
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
   if (!contact) return null;
   const pauseForSecurity = (reason) => {
@@ -999,7 +1000,7 @@ export async function processIncomingMessage(contactId, text, { live = false, op
   const routingError = single && !chosenAgent;
   // Ferramenta de nicho só roda no negócio que ligou o pacote: link não vira auditoria de agência numa
   // barbearia, e Pix copia e cola (começa com 20 dígitos) não vira número de processo.
-  const packs = getSetting('active_packs', []);
+  const packs = homologation ? [] : getSetting('active_packs', []);
   const isPackActive = (id) => Array.isArray(packs) && packs.includes(id);
   const looksLikePix = /^0002\d{2}01/.test(text.trim()) || /br\.gov\.bcb\.pix/i.test(text);
   const cnjMatch = isPackActive('advogado') && !looksLikePix ? text.match(/\d{7}-?\d{2}\.?\d{4}\.?\d\.?\d{2}\.?\d{4}/) : null;
@@ -1237,7 +1238,8 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const previousMessage = fullHistory.at(-2);
   const previousMeta = JSON.parse(previousMessage?.meta_json || '{}');
   const pendingQuote = previousMessage?.sender === 'ai' && previousMeta.claraQuote;
-  const autonomousOrder = operational && claraAutonomousOrderAllowedInLab();
+  if (homologation && !claraHomologationAllowed()) return { paused: true, replyText: null };
+  const autonomousOrder = homologation || (operational && claraAutonomousOrderAllowedInLab());
   const correction = autonomousOrder && pendingQuote && !isConfirmationReply(text);
   const revisedQuantity = correction && text.match(/^(?:não[, ]+)?(?:mude para|troque para|quero|são|na verdade|serão)\s+([1-9]\d{0,2})[.! ]*$/i);
   if (revisedQuantity) orderScopedChecklistCustomers.push({ body: revisedQuantity[1] + ' canecas' });
@@ -1248,6 +1250,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     products,
     companyProfile,
     hasCurrentImage: Boolean(currentImageDataUrl),
+    allowUnquantifiedProduct: homologation,
   });
   const closing = 'Pedido confirmado. Vou passar para a equipe continuar.';
   if (correction && /^(?:não|errado|está errado|quero corrigir|cancelar|cancela)[.! ]*$/i.test(text.trim())) {
@@ -1255,8 +1258,11 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   }
   const confirming = autonomousOrder && (checklistReply === closing || (pendingQuote && isConfirmationReply(text)));
   if (confirming) checklistReply = closing;
-  if (confirming && (!pendingQuote || !previousMeta.sent || previousMeta.ambiguous || previousMessage.body !== pendingQuote.text || !isConfirmationReply(fullHistory.at(-1)?.body) ||
-      fullHistory.at(-1)?.sender !== 'client' || JSON.parse(fullHistory.at(-1).meta_json || '{}').simulated)) {
+  const confirmationMeta = JSON.parse(fullHistory.at(-1)?.meta_json || '{}');
+  const summaryDelivered = homologation ? pendingQuote?.homologation === true && previousMeta.claraHomologationReply === true : previousMeta.sent && !pendingQuote?.homologation;
+  const confirmationEligible = homologation ? confirmationMeta.simulated === true && confirmationMeta.claraHomologation === true : !confirmationMeta.simulated;
+  if (confirming && (!pendingQuote || !summaryDelivered || previousMeta.ambiguous || previousMessage.body !== pendingQuote.text || !isConfirmationReply(fullHistory.at(-1)?.body) ||
+      fullHistory.at(-1)?.sender !== 'client' || !confirmationEligible)) {
     checklistReply = 'Preciso reconfirmar os detalhes do pedido antes de registrá-lo.';
   }
   const catalogAvailability = catalogAvailabilityReply({ currentText: text, products });
@@ -1271,7 +1277,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const orderModule = autonomousOrder && (directReply === closing || /^Confirmando:/i.test(checklistReply)) ? await import('./clara-operational-order.mjs') : null;
   if (orderModule && /^Confirmando:/i.test(checklistReply) && (directReply === checklistReply || orderModule.logisticsChoiceFromText(text))) {
     directReply = checklistReply;
-    claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded);
+    claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded, homologation);
     if (claraQuote?.question) {
       directReply = claraQuote.question;
       claraQuote = null;
@@ -1284,6 +1290,13 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
         ? 'Instruções recebidas, em ordem:\n' + claraQuote.briefing
         : 'Vou anexar ao pedido todas as instruções de criação enviadas nesta conversa.';
       directReply = directReply.replace(/Está correto\?$/, () => `Retirada na loja. Prazo mínimo: ${claraQuote.deadlineHours}h após pagamento do sinal.\n${details}\nEstá correto?`);
+    }
+  }
+  if (homologation && !directReply) {
+    if (/^(?:oi|ol[áa]|bom dia|boa tarde|boa noite)(?:[!.,\s]*(?:tudo bem|tudo bom))?[!.,?\s]*$/i.test(text.trim())) directReply = 'Olá! Como posso ajudar?';
+    else {
+      directReply = 'Esta simulação exige revisão humana antes de continuar.';
+      autoReview = true;
     }
   }
   const res = directReply ? { ok: false, text: directReply } : routingError ? { ok: false, error: unavailableAgent } : await callBYOK({
@@ -1432,10 +1445,10 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const onRollback = [];
   if (committing) db.exec('BEGIN IMMEDIATE');
   try {
-    if (committing) orderId = orderModule.saveMugOrder(contact, previousMessage, pendingQuote, now, onRollback);
+    if (committing) orderId = orderModule.saveMugOrder(contact, previousMessage, pendingQuote, now, onRollback, homologation);
     db.prepare(
       'INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(msgId, contactId, 'ai', chosenAgent?.name || 'Agente IA', replyText, JSON.stringify({ packInsight, byok: res.ok, orderId, claraQuote, ...(approvalId ? { humanApprovalId: approvalId, approvalContinuation: true } : {}) }), now);
+    ).run(msgId, contactId, 'ai', chosenAgent?.name || 'Agente IA', replyText, JSON.stringify({ packInsight, byok: res.ok, orderId, claraQuote, ...(homologation ? { claraHomologationReply: true, simulated: true } : {}), ...(approvalId ? { humanApprovalId: approvalId, approvalContinuation: true } : {}) }), now);
 
     if (handoffToHuman) {
       const pausedUntil = '9999-12-31T23:59:59.999Z';

@@ -1,14 +1,22 @@
-import { BANCO_EM_MEMORIA, db, getSettingDaUnidade, uid } from './db.mjs';
+import { BANCO_EM_MEMORIA, contextoAtual, db, ehUnidadePrincipal, getSettingDaUnidade, uid } from './db.mjs';
 import { paymentChoiceFromText } from './ai-order-checklist.mjs';
 
 export function claraAutonomousOrderAllowedInLab() {
   return BANCO_EM_MEMORIA && getSettingDaUnidade('clara_autonomous_order_enabled', false) === true;
 }
 
+const homologationUnit = process.env.ZAPFLOW_CLARA_HOMOLOGATION_UNIT;
+
+export function claraHomologationAllowed() {
+  return Boolean(homologationUnit && contextoAtual()?.unidadeId === homologationUnit && !ehUnidadePrincipal()
+    && getSettingDaUnidade('clara_autonomous_order_enabled', false) === true
+    && db.prepare('SELECT COUNT(*) n FROM wa_numeros').get().n === 0);
+}
+
 const normalize = (value) => String(value || '').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '');
 
-export function pauseClaraCancellationForReview(contactId, messageId, text) {
-  if (!claraAutonomousOrderAllowedInLab()) return false;
+export function pauseClaraCancellationForReview(contactId, messageId, text, homologation = false) {
+  if (!(homologation ? claraHomologationAllowed() : claraAutonomousOrderAllowedInLab())) return false;
   if (!/\b(?:cancel(?:ar|a|e|amento|ei|ad[oa])|desist(?:i|o|ir|encia|indo)|reembols(?:o|ar|e|ado)|estorn(?:o|ar|e|ado)|devolucao|devolver|devolva|nao quero mais)\b|\b(?:sinal|dinheiro|valor)\b.{0,50}\b(?:de volta|volta)\b/.test(normalize(text))) return false;
   const now = new Date().toISOString();
   db.exec('BEGIN IMMEDIATE');
