@@ -1,5 +1,6 @@
 import { db, aoAbrirUnidade, uid } from './db.mjs';
 import { registerEntryPayment, registerEntryRefund } from './finance-v3.mjs';
+import { claraPixRequestAllowed, readClaraPixIntent, confirmClaraPixSimulation } from './clara-pix-homologation.mjs';
 const toCents = (value) => Math.round(Number(value || 0) * 100);
 
 const TERMS = new Set(['upfront_50', 'upfront_100', 'delivery_100', 'custom']);
@@ -135,7 +136,14 @@ export function registerOrderFinancialRoutes(app) {
     if (!canSeeOrderFinance(req)) return res.status(403).json({ ok: false, error: 'Acesso financeiro necessário.' });
     next();
   });
-  app.get('/api/orders/:id/financial', (req, res) => { const out = orderFinancialSummary(req.params.id); if (!out) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); res.json({ ok: true, ...out, canRecordCost: req.authType !== 'session' || pode(req.permissoes, 'financeiro', 'criar'), canAuthorizeException: ['owner', 'gestor', 'admin'].includes(String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner')).toLowerCase()) }); });
+  app.get('/api/orders/:id/financial', (req, res) => { const out = orderFinancialSummary(req.params.id); if (!out) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); const claraPix = claraPixRequestAllowed(req) ? readClaraPixIntent(req.params.id) : null; res.json({ ok: true, ...out, ...(claraPix ? { claraPix } : {}), canRecordCost: req.authType !== 'session' || pode(req.permissoes, 'financeiro', 'criar'), canAuthorizeException: ['owner', 'gestor', 'admin'].includes(String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner')).toLowerCase()) }); });
+  app.post('/api/orders/:id/clara-pix-simulate', (req, res) => {
+    if (!claraPixRequestAllowed(req) || !canSeeOrderFinance(req)) return res.status(403).json({ ok: false, error: 'Simulação Pix não autorizada.' });
+    try {
+      const claraPix = confirmClaraPixSimulation(req.params.id, req.authUser.id);
+      res.json({ ok: true, ...orderFinancialSummary(req.params.id), claraPix });
+    } catch (err) { res.status(err.statusCode || 409).json({ ok: false, error: err.statusCode ? err.message : 'Não foi possível confirmar a simulação; nenhum pagamento foi registrado.' }); }
+  });
   app.patch('/api/orders/:id/payment-terms', (req, res) => { try { res.json({ ok: true, ...setOrderPaymentTerms(req.params.id, { kind: req.body?.kind, customDepositCents: req.body?.customDepositCents }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.post('/api/orders/:id/production-exception', (req, res) => { try { const actor = String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner')); res.status(201).json({ ok: true, ...authorizeProductionException(req.params.id, { actor: String(req.authUser?.id || actor), actorRole: actor, reason: req.body?.reason }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.post('/api/orders/:id/direct-costs', (req, res) => { try { res.status(201).json({ ok: true, ...addOrderDirectCost(req.params.id, { ...req.body, amountCents: req.body?.amountCents ?? req.body?.amount_cents, actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });

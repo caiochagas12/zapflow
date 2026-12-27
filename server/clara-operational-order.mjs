@@ -7,6 +7,8 @@ import { attachOrderFile } from './order-assets.mjs';
 import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import './operations-workspace.mjs';
 import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed } from './clara-order-runtime.mjs';
+import { createClaraPixIntent } from './clara-pix-homologation.mjs';
+export { claraPixRequestText } from './clara-pix-homologation.mjs';
 
 const normalize = value => String(value || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
 
@@ -101,5 +103,6 @@ export function saveMugOrder(contact, message, quote, now, onRollback, homologat
   persistOrder({ id, now, resolvedContactId: contact.id, finalCustomer: contact.name, normalized, body, requestId, actor: 'Clara' });
   const line = listOrderLines(id)[0];
   for (const dataUrl of files) attachOrderFile(id, { dataUrl, orderLineId: line.id }, 'Clara', onRollback);
+  if (homologation && quote.payment === 'PIX') createClaraPixIntent(id, quote.deadlineHours, now);
   return id;
 }

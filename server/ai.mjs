@@ -1445,7 +1445,11 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const onRollback = [];
   if (committing) db.exec('BEGIN IMMEDIATE');
   try {
-    if (committing) orderId = orderModule.saveMugOrder(contact, previousMessage, pendingQuote, now, onRollback, homologation);
+    if (committing) {
+      orderId = orderModule.saveMugOrder(contact, previousMessage, pendingQuote, now, onRollback, homologation);
+      const request = homologation && orderModule.claraPixRequestText(orderId);
+      if (request) replyText += '\n\n' + request;
+    }
     db.prepare(
       'INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
     ).run(msgId, contactId, 'ai', chosenAgent?.name || 'Agente IA', replyText, JSON.stringify({ packInsight, byok: res.ok, orderId, claraQuote, ...(homologation ? { claraHomologationReply: true, simulated: true } : {}), ...(approvalId ? { humanApprovalId: approvalId, approvalContinuation: true } : {}) }), now);

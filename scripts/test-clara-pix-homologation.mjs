@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+if (process.env.NODE_ENV !== 'test') throw new Error('Somente EVAL isolado.');
+const disk = process.env.ZAPFLOW_TEST_MEMORY !== '1';
+if (disk && (!fs.existsSync('/.dockerenv') || !/^\/tmp\/clara-homologation-eval-[\w-]+$/.test(process.env.ZAPFLOW_DATA_DIR || ''))) throw new Error('Disco exige Docker descartável e diretório temporário exclusivo.');
+if (!disk) process.env.ZAPFLOW_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'clara-homologation-eval-'));
+process.env.ZAPFLOW_SEED_EXAMPLES = '0';
+process.env.ZAPFLOW_CLARA_HOMOLOGATION_UNIT = 'uni_clara_fixture';
+process.env.HOST = '127.0.0.1';
+const listener = net.createServer();
+await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
+process.env.PORT = String(listener.address().port);
+await new Promise(resolve => listener.close(resolve));
+const base = 'http://127.0.0.1:' + process.env.PORT;
+const art = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAAAAABVicqIAAAAPUlEQVR4nO3NAQkAAAwDoPUvvbU4HLSA6YFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUTyPxkx2OsrwSn2FgAAAABJRU5ErkJggg==';
+const realFetch = globalThis.fetch;
+let modelCalls = 0;
+globalThis.fetch = async (input, init) => {
+  const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+  if (url.origin === base) return realFetch(input, init);
+  modelCalls++;
+  throw new Error('EVAL não permite conexão externa: '+url.origin);
+};
+await import('../server/index.mjs');
+const { db, naUnidade, setSettingDaUnidade } = await import('../server/db.mjs');
+const { redeDb, ID_UNIDADE_PRINCIPAL, bancoDaUnidade } = await import('../server/rede.mjs');
+const { createCatalogProduct } = await import('../server/catalog-v3.mjs');
+let jar = new Map();
+let phoneCounter = 100;
+async function api(route, { method = 'GET', body, unit, cookie = true } = {}) {
+  const response = await fetch(base + route, { method, headers: { 'Content-Type': 'application/json', Origin: base,
+    ...(cookie ? { Cookie: [...jar].map(([k,v])=>k+'='+v).join('; ') } : {}), ...(unit ? { 'x-zapflow-unidade': unit } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  for (const header of response.headers.getSetCookie()) {
+    const [key, value] = header.split(';')[0].split('=');
+    jar.set(key,value);
+  }
+  return { status: response.status, json: await response.json() };
+}
+const auth = { name:'Owner EVAL', email:'owner@fixture.test', password:'FixturePass123!' };
+const unit = 'uni_clara_fixture', other = 'uni_other_fixture', principal = ID_UNIDADE_PRINCIPAL;
+const now = new Date().toISOString();
+const tables = ['orders','order_lines','fin_entries','fin_entry_payments','stock_movements','order_attachments','clara_pix_intents','avisos'];
+const snapshot = id => naUnidade(id, () => Object.fromEntries(tables.map(t => [t,db.prepare('SELECT * FROM '+t+' ORDER BY rowid').all()])));
+const orders = id => snapshot(id).orders;
+async function setupContact(unit, label) {
+  const result = await api('/api/contacts',{method:'POST',unit,body:{name:'EVAL '+label,phone:'556600000'+String(phoneCounter++)}});
+  assert.equal(result.status,200,JSON.stringify(result)); return result.json.id;
+}
+async function textTurn(unit, id, text) {
+  const result = await api('/api/contacts/'+id+'/send',{method:'POST',unit,body:{mode:'simulate_client',text}});
+  assert.equal(result.status,200,JSON.stringify(result)); return result.json;
+}
+async function photo(unit,id) {
+  const result = await api('/api/contacts/'+id+'/image-upload',{method:'POST',unit,body:{mode:'simulate_client',dataUrl:art,caption:'Segue a arte.'}});
+  assert.equal(result.status,200,JSON.stringify(result)); return result.json;
+}
+async function throughSummary(unit,id, logistics='Retirada') {
+  await textTurn(unit,id,'Quero 10 canecas personalizadas.');
+  await photo(unit,id);
+  await textTurn(unit,id,'PIX');
+  return textTurn(unit,id,logistics);
+}
+try {
+  await api('/api/auth/setup',{method:'POST',body:auth});
+  if (!(await api('/api/auth/status')).json.authenticated) await api('/api/auth/login',{method:'POST',body:{email:auth.email,password:auth.password}});
+  assert.equal((await api('/api/auth/status')).json.authenticated,true);
+  if(process.argv.includes('--verify-restart')) {
+    assert.ok(disk);
+    const confirmed=naUnidade(unit,()=>db.prepare("SELECT * FROM clara_pix_intents WHERE status='confirmed'").all());
+    assert.equal(confirmed.length,1);
+    const orderId=confirmed[0].order_id;
+    const get=()=>api('/api/orders/'+orderId+'/financial',{unit});
+    const finance=(await get()).json;
+    assert.equal(finance.claraPix.status,'confirmed');
+    assert.equal(finance.receivedCents,13750);
+    assert.equal(finance.outstandingCents,13750);
+    assert.equal(finance.depositOutstandingCents,0);
+    const before=snapshot(unit);
+    assert.equal((await api('/api/orders/'+orderId+'/clara-pix-simulate',{unit,method:'POST',body:{}})).status,200);
+    assert.deepEqual(snapshot(unit),before);
+    assert.equal((await api('/api/avisos',{unit})).json.avisos.filter(n=>n.titulo.includes('Sinal recebido')).length,1);
+    assert.equal(orders(principal).length,0);assert.equal(orders(other).length,0);
+    console.log('PASS: reinício, sinal e saldo preservados, aviso único e repetição sem baixa adicional.');
+    process.exit(0);
+  }
+  const company=redeDb.prepare('SELECT empresa_id FROM rede_unidades WHERE id=?').get(principal).empresa_id;
+  for(const id of [unit,other]){
+    redeDb.prepare('INSERT INTO rede_unidades(id,empresa_id,nome,arquivo,criado_em,atualizado_em) VALUES (?,?,?,?,?,?)').run(id,company,id,id+'.sqlite',now,now);
+    bancoDaUnidade(id);
+  }
+  for(const id of [principal,unit,other]) naUnidade(id,()=>{
+    setSettingDaUnidade('clara_autonomous_order_enabled',true);
+    setSettingDaUnidade('ai_config',{provider:'ollama',model:'qwen3.5:9b',baseUrl:'http://127.0.0.1:11434',autoReply:true});
+    setSettingDaUnidade('company_profile',{companyName:'Fixture',serviceRules:'Aceitamos Pix e cartões de crédito e débito. CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1-15 un. 24h; 16-30 un. 48h; 31-100 un. 72h. Desconto via PIX: R$ 5,00 por pedido.'});
+    createCatalogProduct({name:'Caneca personalizada',price:28,unit:'un',item_type:'service',track_stock:false,category:'Personalizados'});
+  });
+  const financial=async(orderId,id=unit)=>api('/api/orders/'+orderId+'/financial',{unit:id});
+  const simulate=async(orderId,id=unit,body={})=>api('/api/orders/'+orderId+'/clara-pix-simulate',{unit:id,method:'POST',body});
+  const createOrder=async(label)=>{
+    const contact=await setupContact(unit,label);
+    await throughSummary(unit,contact);
+    const final=await textTurn(unit,contact,'Sim, confirmo.');
+    const order=orders(unit).find(o=>o.contact_id===contact);
+    assert.ok(order,JSON.stringify(final));return {contact,order,reply:final.aiReply?.replyText};
+  };
+  const mainBefore=snapshot(principal),otherBefore=snapshot(other);
+  const off=await createOrder('Pix desativado');
+  assert.equal((await financial(off.order.id)).json.claraPix,undefined);
+  for(const id of [principal,unit,other])naUnidade(id,()=>setSettingDaUnidade('clara_pix_homologation_enabled',true));
+  const cardContact=await setupContact(unit,'Cartão não habilitado');
+  await textTurn(unit,cardContact,'Quero 10 canecas personalizadas.');
+  await photo(unit,cardContact); await textTurn(unit,cardContact,'Cartão'); await textTurn(unit,cardContact,'Retirada'); await textTurn(unit,cardContact,'Sim, confirmo.');
+  const cardOrder=orders(unit).find(o=>o.contact_id===cardContact);
+  assert.ok(cardOrder);assert.equal((await financial(cardOrder.id)).json.claraPix,undefined,'Cartão não entra no fluxo PIX');
+  const a=await createOrder('Pix sinal teste');
+  const before=await financial(a.order.id);
+  assert.equal(before.status,200);
+  assert.equal(before.json.depositOutstandingCents,13750);
+  assert.equal(before.json.claraPix?.amountCents,13750,'cobrança do sinal de 50% criada junto ao pedido');
+  assert.equal(before.json.claraPix?.status,'pending');
+  assert.match(a.reply,/Pix simulada.*137,50/s);
+  const { assertProductionAuthorized }=await import('../server/order-financial-workflow.mjs');
+  assert.throws(()=>naUnidade(unit,()=>assertProductionAuthorized(a.order.id,'em_producao')),/sinal/);
+  await textTurn(unit,a.contact,'Já paguei, confira o comprovante.');
+  assert.equal((await financial(a.order.id)).json.depositOutstandingCents,13750);
+  assert.equal((await simulate(a.order.id,principal)).status,403);
+  assert.equal((await simulate(a.order.id,other)).status,403);
+  assert.equal((await simulate(off.order.id)).status,404);
+  const { applyVerifiedClaraPixConfirmation }=await import('../server/clara-pix-homologation.mjs');
+  const event={provider:'simulated',reference:before.json.claraPix.reference,paymentReference:'simulated:'+before.json.claraPix.reference,currency:'BRL',status:'confirmed',amountCents:13750};
+  const ledger=()=>naUnidade(unit,()=>db.prepare('SELECT * FROM fin_entry_payments ORDER BY rowid').all());
+  const initialLedger=ledger();
+  assert.throws(()=>naUnidade(unit,()=>applyVerifiedClaraPixConfirmation({...event,amountCents:100},'fixture')),/divergente/i);
+  assert.deepEqual(ledger(),initialLedger);
+  assert.throws(()=>naUnidade(unit,()=>applyVerifiedClaraPixConfirmation({...event,status:'pending'},'fixture')),/confirm/i);
+  assert.throws(()=>naUnidade(unit,()=>applyVerifiedClaraPixConfirmation({...event,currency:'USD'},'fixture')),/confirm/i);
+  assert.throws(()=>naUnidade(unit,()=>applyVerifiedClaraPixConfirmation({...event,reference:'fixture_unknown',paymentReference:'simulated:fixture_unknown'},'fixture')),/não encontrada/i);
+  const receipt=await simulate(a.order.id);
+  assert.equal(receipt.status,200,JSON.stringify(receipt));
+  assert.equal(receipt.json.receivedCents,13750);
+  assert.equal(receipt.json.outstandingCents,13750);
+  assert.equal(receipt.json.depositOutstandingCents,0);
+  assert.equal(receipt.json.claraPix.status,'confirmed');
+  assert.equal(ledger().length,initialLedger.length+1);
+  assert.doesNotThrow(()=>naUnidade(unit,()=>assertProductionAuthorized(a.order.id,'em_producao')));
+  assert.equal(orders(unit).find(o=>o.id===a.order.id).op_stage,'recebido','não pula aprovação de arte ou produção');
+  const avisos=await api('/api/avisos',{unit});
+  assert.equal(avisos.status,200);
+  assert.equal(avisos.json.avisos.filter(n=>n.titulo.includes('Sinal recebido')).length,1);
+  assert.equal(naUnidade(unit,()=>db.prepare("SELECT COUNT(*) n FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraPixConfirmation')=1").get(a.contact).n),1);
+  assert.equal((await simulate(a.order.id)).status,200);
+  assert.equal(ledger().length,initialLedger.length+1);
+  assert.equal((await api('/api/avisos',{unit})).json.avisos.filter(n=>n.titulo.includes('Sinal recebido')).length,1);
+  const c=await createOrder('Cancela antes do sinal');
+  await textTurn(unit,c.contact,'Quero cancelar e receber o sinal de volta.');
+  assert.equal((await simulate(c.order.id)).status,409);
+  assert.equal((await financial(c.order.id)).json.depositOutstandingCents,13750);
+  const changed=await createOrder('Condição alterada');
+  naUnidade(unit,()=>db.prepare('UPDATE orders SET deposit_required_cents=14000 WHERE id=?').run(changed.order.id));
+  assert.equal((await simulate(changed.order.id)).status,409);
+  const manual=await createOrder('Pagamento manual anterior');
+  const { registerEntryPayment }=await import('../server/finance-v3.mjs');
+  naUnidade(unit,()=>registerEntryPayment(db.prepare("SELECT id FROM fin_entries WHERE origin_type='order' AND origin_ref_id=?").get(manual.order.id).id,{amount_cents:1000,actor:'fixture'}));
+  assert.equal((await simulate(manual.order.id)).status,409);
+  const fail=await createOrder('Rollback de aviso');
+  const beforeFail=ledger();
+  naUnidade(unit,()=>db.exec("CREATE TRIGGER fixture_reject_notice BEFORE INSERT ON avisos BEGIN SELECT RAISE(ABORT, 'EVAL rollback'); END"));
+  assert.equal((await simulate(fail.order.id)).status,409);
+  assert.deepEqual(ledger(),beforeFail);
+  assert.equal((await financial(fail.order.id)).json.claraPix.status,'pending');
+  naUnidade(unit,()=>db.exec('DROP TRIGGER fixture_reject_notice'));
+  const disabled=await createOrder('Desabilitado depois');
+  naUnidade(unit,()=>setSettingDaUnidade('clara_pix_homologation_enabled',false));
+  assert.equal((await simulate(disabled.order.id)).status,403);
+  assert.equal((await financial(disabled.order.id)).json.depositOutstandingCents,13750);
+  naUnidade(unit,()=>setSettingDaUnidade('clara_pix_homologation_enabled',true));
+  const ownerJar=new Map(jar);
+  const anonymous=await api('/api/orders/'+disabled.order.id+'/clara-pix-simulate',{unit,method:'POST',body:{},cookie:false});
+  assert.equal(anonymous.status,401);jar=ownerJar;
+  const cargos=(await api('/api/rede/cargos')).json.cargos;
+  const gerente=cargos.find(c=>c.nome==='Gestor de unidade');
+  const manager={nome:'Gestor EVAL',email:'manager@fixture.test',senha:'FixturePass123!',acessos:[{tipo:'unidade',alvoId:unit,cargoId:gerente.id}]};
+  assert.equal((await api('/api/rede/pessoas',{method:'POST',body:manager})).status,200);
+  jar=new Map();assert.equal((await api('/api/auth/login',{method:'POST',body:{email:manager.email,password:manager.senha}})).status,200);
+  assert.equal((await simulate(disabled.order.id)).status,403);
+  jar=ownerJar;
+  assert.deepEqual(snapshot(principal),mainBefore);assert.deepEqual(snapshot(other),otherBefore);
+  assert.equal(modelCalls,0);
+  console.log('PASS: cobrança criada com pedido, 50% exatamente, sem baixa por conversa; evento confirmado único, aviso e mensagem, saldo restante, isolamento, revisão em divergências e rollback.');
+  process.exit(0);
+} catch(error){console.error(error);process.exit(1);}
+
