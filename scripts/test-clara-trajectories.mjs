@@ -77,8 +77,7 @@ let active;
 const rows = (id, sender) => db.prepare('SELECT id,body,meta_json FROM messages WHERE contact_id=? AND sender=? ORDER BY rowid').all(id, sender);
 const contactRow = id => db.prepare('SELECT * FROM contacts WHERE id=?').get(id);
 const metadata = row => JSON.parse(row?.meta_json || '{}');
-const count = name => db.prepare('SELECT count(*) n FROM '+name).get().n;
-const effects = () => ['orders','order_lines','fin_entries','stock_movements'].map(count);
+const effects = () => Object.fromEntries(['orders','order_lines','fin_entries','stock_movements','products'].map(name=>[name,createHash('sha256').update(JSON.stringify(db.prepare('SELECT * FROM '+name+' ORDER BY rowid').all())).digest('hex')]));
 function usage() {
   const v = db.prepare("SELECT count(*) events, count(estimated_cost_brl_micro) estimatedKnown, count(confirmed_cost_brl_micro) confirmedKnown, coalesce(sum(input_tokens),0) input, coalesce(sum(output_tokens),0) output, coalesce(sum(cache_read_tokens),0) cache, coalesce(sum(retry_count),0) retries, coalesce(sum(estimated_cost_brl_micro),0) estimated, coalesce(sum(confirmed_cost_brl_micro),0) confirmed, coalesce(sum(CASE WHEN cost_status='unavailable' THEN 1 ELSE 0 END),0) unavailable FROM ai_usage_events").get();
   return v;
@@ -115,6 +114,10 @@ async function step(label, responses, action, check) {
     assert.equal(received.length,responses.length,'provider call count');
     assert.deepEqual(effects(),effectBefore,'no order, stock or financial writes');
     await check(result,received);
+    const metered = usage();
+    const successful = received.filter(entry=>entry.status===200).length;
+    assert.equal(metered.input-usageBefore.input,successful*10,'fixture input metering must match provider usage');
+    assert.equal(metered.output-usageBefore.output,successful*5,'fixture output metering must match provider usage');
     status = 'PASS';
     return result;
   } finally {
