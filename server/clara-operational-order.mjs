@@ -1,5 +1,5 @@
 import { db, getSetting, uid, unidadeAtualId } from './db.mjs';
-import { orderConfirmationData, orderPixDiscountCents, mugDeadlineHours, knownCardAcceptanceReply, configuredPixDiscount } from './ai-order-checklist.mjs';
+import { orderConfirmationData, orderPixDiscountCents, mugDeadlineHours, knownCardAcceptanceReply, configuredPixDiscount, paymentChoiceFromText } from './ai-order-checklist.mjs';
 import { getProductDetailed, computeProductionCapacity } from './catalog-v3.mjs';
 import { listOrderLines, normalizeOrderItems } from './order-lines.mjs';
 import { persistOrder } from './persist-order.mjs';
@@ -104,5 +104,9 @@ export function saveMugOrder(contact, message, quote, now, onRollback, homologat
   const line = listOrderLines(id)[0];
   for (const dataUrl of files) attachOrderFile(id, { dataUrl, orderLineId: line.id }, 'Clara', onRollback);
   if (homologation && quote.payment === 'PIX') createClaraPixIntent(id, quote.deadlineHours, now);
+  if (homologation && quote.payment === 'cartão' && /^Sim\b/i.test(knownCardAcceptanceReply('Aceita crédito?', getSetting('company_profile', null)))) {
+    const choice = quote.briefing.split('\n').reverse().find(text => paymentChoiceFromText(text));
+    if (/^(?:(?:vou|quero|prefiro) pagar (?:no |com |por )?)?(?:cartao de )?credito[.!]?$/.test(normalize(choice))) createClaraPixIntent(id, quote.deadlineHours, now, 'CREDIT_CARD');
+  }
   return id;
 }

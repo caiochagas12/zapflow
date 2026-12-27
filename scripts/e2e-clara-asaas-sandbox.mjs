@@ -59,6 +59,29 @@ try {
   await expect(notice).toBeVisible({timeout:12000});
   await expect(notice).toContainText('Sinal recebido');
   if(out)await page.screenshot({path:path.join(out,'03-asaas-aviso.png')});
-  console.log('PASS Chromium: cobrar, visualizar QR, copiar código, confirmar, reconciliar saldo e aviso.');
+  await page.getByRole('button',{name:/^Avisos(?::|$)/}).click();
+  const cardOrder=(await (await ctx.request.get('/api/bootstrap',{headers})).json()).orders.find(o=>o.customer_name==='EVAL Cartao visual');
+  assert.ok(cardOrder);
+  const cardRow=page.locator('section[aria-label="Lista de pedidos"] tbody tr').filter({hasText:cardOrder.id});
+  await cardRow.getByRole('button',{name:'Abrir',exact:true}).click();
+  await sheet.getByRole('tab',{name:'Financeiro',exact:true}).click();
+  await expect(sheet.getByText('Asaas Sandbox — Cartão de crédito de teste',{exact:true})).toBeVisible();
+  await sheet.getByRole('button',{name:'Gerar cobrança no Asaas Sandbox',exact:true}).click();
+  const link=sheet.getByRole('link',{name:'Abrir pagamento de teste no Asaas'});
+  await expect(link).toHaveAttribute('href',/^https:\/\/sandbox\.asaas\.com\/i\/fixture_/);
+  await expect(sheet.getByRole('button',{name:'Exibir QR Pix de teste'})).toHaveCount(0);
+  await expect(sheet.getByRole('button',{name:'Confirmar pagamento de teste no Asaas'})).toHaveCount(0);
+  if(out)await page.screenshot({path:path.join(out,'05-cartao-link-teste.png')});
+  await sheet.getByRole('button',{name:'Fechar',exact:true}).click();
+  const captured=(await (await ctx.request.get('/api/bootstrap',{headers})).json()).orders.find(o=>o.customer_name==='EVAL Cartao persistente');
+  assert.ok(captured);
+  await page.locator('section[aria-label="Lista de pedidos"] tbody tr').filter({hasText:captured.id}).getByRole('button',{name:'Abrir',exact:true}).click();
+  await sheet.getByRole('tab',{name:'Financeiro',exact:true}).click();
+  await expect(sheet.getByText('Cartão aprovado; aguardando liquidação',{exact:true})).toBeVisible();
+  await expect(sheet.getByText('Sinal aprovado no cartão:',{exact:false})).toContainText('140,00');
+  const capturedFinancial=await (await ctx.request.get('/api/orders/'+captured.id+'/financial',{headers})).json();
+  assert.equal(capturedFinancial.receivedCents,0);assert.equal(capturedFinancial.outstandingCents,28000);
+  if(out)await page.screenshot({path:path.join(out,'06-cartao-aprovado.png')});
+  console.log('PASS Chromium: Pix, QR, cópia, aviso e cartão com link hospedado e aprovação sem baixa.');
 } finally {await browser.close();}
 

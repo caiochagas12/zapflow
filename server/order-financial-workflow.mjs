@@ -1,6 +1,6 @@
 import { db, aoAbrirUnidade, uid } from './db.mjs';
 import { registerEntryPayment, registerEntryRefund } from './finance-v3.mjs';
-import { claraPixRequestAllowed, readClaraPixIntent, confirmClaraPixSimulation, syncClaraAsaasSandbox, readClaraAsaasSandboxQr, confirmClaraAsaasSandboxTest } from './clara-pix-homologation.mjs';
+import { claraCardState, claraPixRequestAllowed, readClaraPixIntent, confirmClaraPixSimulation, syncClaraAsaasSandbox, readClaraAsaasSandboxQr, confirmClaraAsaasSandboxTest } from './clara-pix-homologation.mjs';
 const toCents = (value) => Math.round(Number(value || 0) * 100);
 
 const TERMS = new Set(['upfront_50', 'upfront_100', 'delivery_100', 'custom']);
@@ -79,7 +79,7 @@ export function orderFinancialSummary(orderId) {
   const revenueCents = Math.max(0, toCents(order.total_amount) - Number(entry?.discount_cents || 0) - Number(entry?.refunded_cents || 0));
   return {
     orderId, terms: { kind: terms.kind || 'upfront_50', depositRequiredCents: Number(order.deposit_required_cents || terms.depositRequiredCents || 0) },
-    receivedCents, outstandingCents: Math.max(0, revenueCents - receivedCents), depositOutstandingCents: Math.max(0, Number(order.deposit_required_cents || 0) - receivedCents),
+    ...claraCardState(orderId), receivedCents, outstandingCents: Math.max(0, revenueCents - receivedCents), depositOutstandingCents: Math.max(0, Number(order.deposit_required_cents || 0) - receivedCents),
     paymentHistory: entry ? db.prepare('SELECT * FROM fin_entry_payments WHERE entry_id = ? ORDER BY created_at').all(entry.id) : [], productionException, exceptionHistory,
     directCosts, lines: db.prepare('SELECT id, item_name, ordered_qty, product_id, unit_cost_cents, cost_status FROM order_lines WHERE order_id=? ORDER BY created_at').all(orderId), revenueCents, directCostCents: costsKnown ? totalCostCents : null,
     grossProfitCents: costsKnown ? revenueCents - totalCostCents : null,
@@ -102,11 +102,13 @@ export function assertProductionAuthorized(orderId, toStage) {
   if (['recebido', 'preparo', 'aprovacao', 'fila_producao', 'cancelado'].includes(toStage)) return;
   const order = db.prepare('SELECT payment_policy_enforced, payment_terms_json FROM orders WHERE id = ?').get(orderId);
   let terms = {}; try { terms = JSON.parse(order?.payment_terms_json || '{}') || {}; } catch {}
+  const card = claraCardState(orderId);
+  if (card.cardReview) throw Object.assign(new Error('Produção bloqueada: cartão em revisão humana.'), {statusCode:409,code:'CARD_REVIEW'});
   if (terms.kind === 'delivery_100') return orderFinancialSummary(orderId);
   const governed = Number(order?.payment_policy_enforced || 0) === 1 || TERMS.has(terms.kind);
   if (!governed) return orderFinancialSummary(orderId);
   const summary = orderFinancialSummary(orderId);
-  if (!summary || summary.depositOutstandingCents <= 0) return summary;
+  if (!summary || summary.cardCaptured || summary.depositOutstandingCents <= 0) return summary;
   const exception = db.prepare("SELECT * FROM order_production_exceptions WHERE order_id = ? AND active = 1 ORDER BY created_at DESC LIMIT 1").get(orderId);
   if (!exception) throw Object.assign(new Error('Produção bloqueada: o sinal acordado ainda não foi recebido.'), { statusCode: 409, code: 'DEPOSIT_REQUIRED' });
   return { ...summary, exception };
@@ -145,6 +147,7 @@ export function registerOrderFinancialRoutes(app) {
     } catch (err) { res.status(err.statusCode || 409).json({ ok: false, error: err.statusCode ? err.message : 'Não foi possível confirmar a simulação; nenhum pagamento foi registrado.' }); }
   });
   app.post('/api/orders/:id/clara-asaas-sync', async (req, res) => {
+    res.set('Cache-Control','no-store');
     if (!claraPixRequestAllowed(req) || !canSeeOrderFinance(req)) return res.status(403).json({ ok: false, error: 'Asaas Sandbox não autorizado.' });
     try { const claraPix = await syncClaraAsaasSandbox(req.params.id, req.authUser.id); res.json({ ok: true, ...orderFinancialSummary(req.params.id), claraPix }); }
     catch (err) { res.status(err.statusCode || 409).json({ ok: false, error: err.statusCode ? err.message : 'Consulta Sandbox inconclusiva; revise a cobrança.' }); }

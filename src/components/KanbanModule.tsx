@@ -1327,7 +1327,7 @@ export function KanbanModule({
                             {o.financial && (
                               <div className="kb-production-meta">
                                 <span>{o.financial.outstandingCents > 0 ? 'A receber' : 'Recebido'}</span>
-                                {o.financial.depositOutstandingCents > 0 && <strong>Sinal pendente</strong>}
+                                {o.financial.cardReview ? <strong>Cartão em revisão</strong> : o.financial.cardCaptured ? <strong>Cartão aprovado, a liquidar</strong> : o.financial.depositOutstandingCents > 0 && <strong>Sinal pendente</strong>}
                               </div>
                             )}
 
