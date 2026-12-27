@@ -16,6 +16,8 @@ type Finance = {
   exceptionHistory: { id: string; reason: string; actor: string; created_at: string }[];
 };
 
+type PixQr = { encodedImage: string; payload: string; expiresAt: string };
+
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const money = (cents: number | null) => cents === null ? 'A apurar' : currency.format(cents / 100);
 const sandboxStatus: Record<string, string> = { NOT_CREATED: 'Ainda não gerada', CREATING: 'Criando cobrança', RECOVERY: 'Criação inconclusiva; consulte sem recriar', PENDING: 'Aguardando pagamento', CONFIRMED: 'Aguardando recebimento definitivo', RECEIVED: 'Recebido pelo provedor', OVERDUE: 'Vencida', REVIEW: 'Revisão humana', UNAVAILABLE: 'Consulta indisponível; tente novamente' };
@@ -24,9 +26,12 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
   const [finance, setFinance] = useState<Finance | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [pixQr, setPixQr] = useState<PixQr | null>(null);
+  const [qrCopied, setQrCopied] = useState(false);
   const url = `/api/orders/${orderId}`;
 
   useEffect(() => {
+    setPixQr(null);
     const controller = new AbortController();
     fetch(`${url}/financial`, { signal: controller.signal }).then(async (response) => {
       if (response.status === 403) return;
@@ -37,14 +42,24 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
     return () => controller.abort();
   }, [url]);
 
+  useEffect(() => {
+    if (!pixQr) return;
+    const timer = setTimeout(() => setPixQr(null), Math.min(60000, Math.max(0, new Date(pixQr.expiresAt).getTime() - Date.now())));
+    return () => clearTimeout(timer);
+  }, [pixQr]);
+
   async function save(resource: string, body: object, form: HTMLFormElement) {
+    setPixQr(null);
+    setQrCopied(false);
     setError('');
     setSaving(true);
     try {
       const response = await fetch(`${url}/${resource}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
-      setFinance((current) => current && { ...current, ...result });
+      const { pixQr: nextQr, ...summary } = result;
+      setFinance((current) => current && { ...current, ...summary });
+      if (resource === 'clara-asaas-qr' && nextQr) setPixQr(nextQr);
       form.reset();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Falha ao salvar.');
@@ -103,6 +118,25 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
         <form onSubmit={(event) => { event.preventDefault(); void save("clara-asaas-sync", {}, event.currentTarget); }}>
           <button type="submit" className="btn" disabled={saving}>{finance.claraPix.createAttempted ? "Consultar Asaas Sandbox" : "Gerar cobrança no Asaas Sandbox"}</button>
         </form>
+        {finance.claraPix.providerPaymentId && finance.claraPix.providerStatus === "PENDING" && !finance.claraPix.confirmAttempted && <>
+          <form onSubmit={(event) => { event.preventDefault(); void save("clara-asaas-qr", {}, event.currentTarget); }}>
+            <button type="submit" className="btn" disabled={saving}>Exibir QR Pix de teste</button>
+          </form>
+          {pixQr && <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 20, padding: '16px 0' }}>
+            <img src={'data:image/png;base64,' + pixQr.encodedImage} alt="QR Code Pix Sandbox de teste" width={220} height={220} style={{ maxWidth: '100%', height: 'auto' }} />
+            <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+              <p><strong>Asaas Sandbox · Não pague em um banco real.</strong></p>
+              <label>Pix copia e cola de teste <textarea readOnly rows={3} value={pixQr.payload} onFocus={(event) => event.currentTarget.select()} style={{ width: '100%' }} /></label>
+              <button type="button" className="btn" onClick={async () => {
+                setQrCopied(false);
+                try { await navigator.clipboard.writeText(pixQr.payload); setQrCopied(true); }
+                catch { setError('Selecione e copie o código manualmente.'); }
+              }}>Copiar código de teste</button>
+              {qrCopied && <p role="status">Código de teste copiado.</p>}
+              <p><small>Válido até {new Date(pixQr.expiresAt).toLocaleString('pt-BR')}. Exibição por até 1 minuto.</small></p>
+            </div>
+          </div>}
+        </>}
         {finance.claraPix.providerPaymentId && finance.claraPix.providerStatus === "PENDING" && !finance.claraPix.confirmAttempted && <form onSubmit={(event) => { event.preventDefault(); void save("clara-asaas-confirm-test", {}, event.currentTarget); }}>
           <button type="submit" className="btn" disabled={saving}>Confirmar pagamento de teste no Asaas</button>
         </form>}

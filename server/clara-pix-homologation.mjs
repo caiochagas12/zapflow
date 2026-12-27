@@ -3,7 +3,7 @@ import { ehDono } from './rede.mjs';
 import { claraHomologationAllowed } from './clara-order-runtime.mjs';
 import { registerEntryPayment } from './finance-v3.mjs';
 import { criarAviso } from './avisos.mjs';
-import { asaasSandboxConfig, verifySandboxCustomer, createSandboxPayment, findSandboxPayment, getSandboxPayment, confirmSandboxPayment, checkedSandboxPayment } from './asaas-sandbox.mjs';
+import { asaasSandboxConfig, verifySandboxCustomer, createSandboxPayment, findSandboxPayment, getSandboxPayment, getSandboxPixQr, confirmSandboxPayment, checkedSandboxPayment } from './asaas-sandbox.mjs';
 
 aoAbrirUnidade(() => {
   db.exec("CREATE TABLE IF NOT EXISTS clara_pix_intents (" +
@@ -208,6 +208,24 @@ export async function syncClaraAsaasSandbox(orderId, actor, { allowCreate = true
     }
     throw error;
   }
+}
+
+export async function readClaraAsaasSandboxQr(orderId,actor) {
+  const before = requireSandbox(orderId);
+  if (before.intent.status !== 'pending' || before.intent.provider_status !== 'PENDING' ||
+      !before.intent.provider_payment_id || before.intent.provider_confirm_attempted_at) fail('Gere uma cobrança pendente no Asaas Sandbox antes de consultar o QR.');
+  assertIntentOriginal(before.intent);
+  const fresh = await syncClaraAsaasSandbox(orderId,actor,{allowCreate:false});
+  if (fresh.status !== 'pending' || fresh.providerStatus !== 'PENDING') fail('Cobrança Sandbox não está pendente para QR.');
+  const current = requireSandbox(orderId);
+  assertIntentOriginal(current.intent);
+  if(current.intent.provider_confirm_attempted_at || current.intent.provider_payment_id !== before.intent.provider_payment_id) fail('Cobrança Sandbox alterada; consulte novamente.');
+  const pixQr = await getSandboxPixQr(current.config,current.intent.provider_payment_id);
+  const after = requireSandbox(orderId);
+  if(after.intent.status !== 'pending' || after.intent.provider_status !== 'PENDING' || after.intent.provider_confirm_attempted_at ||
+      after.intent.provider_payment_id !== current.intent.provider_payment_id || after.config.customerId !== current.config.customerId) fail('Cobrança Sandbox alterada; consulte novamente.');
+  assertIntentOriginal(after.intent);
+  return {claraPix:view(after.intent),pixQr};
 }
 
 export async function confirmClaraAsaasSandboxTest(orderId, actor) {

@@ -33,7 +33,7 @@ async function api(route, { method = 'GET', body, unit, cookie = true } = {}) {
     const [key, value] = header.split(';')[0].split('=');
     jar.set(key,value);
   }
-  return { status: response.status, json: await response.json() };
+  return { status: response.status, json: await response.json(), cacheControl:response.headers.get('cache-control') };
 }
 const auth = { name:'Owner EVAL', email:'owner@fixture.test', password:'FixturePass123!' };
 const unit = 'uni_clara_fixture', other = 'uni_other_fixture', principal = ID_UNIDADE_PRINCIPAL;
@@ -65,6 +65,7 @@ try {
   assert.equal((await api('/api/auth/status')).json.authenticated,true);
   const financial=async(orderId,id=unit)=>api('/api/orders/'+orderId+'/financial',{unit:id});
   const sync=async(orderId,id=unit)=>api('/api/orders/'+orderId+'/clara-asaas-sync',{unit:id,method:'POST',body:{}});
+  const qr=async(orderId,id=unit,cookie=true)=>api('/api/orders/'+orderId+'/clara-asaas-qr',{unit:id,method:'POST',body:{},cookie});
   const confirm=async(orderId,id=unit)=>api('/api/orders/'+orderId+'/clara-asaas-confirm-test',{unit:id,method:'POST',body:{}});
   if(process.argv.includes('--verify-restart')){
     assert.ok(disk);
@@ -115,6 +116,19 @@ try {
   fixture.customerSafe=false;
   assert.equal((await sync(a.order.id)).status,409);
   assert.equal(fixture.created,0);fixture.customerSafe=true;
+  fixture.customerDocument=null;
+  const missingDoc=await sync(a.order.id);
+  assert.equal(missingDoc.status,409);assert.match(missingDoc.json.error,/CPF ou CNPJ/);
+  assert.equal(fixture.created,0);assert.equal((await financial(a.order.id)).json.claraPix.createAttempted,false);
+  fixture.customerDocument='11111111111';
+  assert.equal((await sync(a.order.id)).status,409);assert.equal(fixture.created,0);
+  fixture.customerDocument='24971563790';
+  assert.equal((await sync(a.order.id)).status,409);assert.equal(fixture.created,0);
+  fixture.customerDocument='11.222.333/0001-81';
+  const {verifySandboxCustomer,asaasSandboxConfig}=await import('../server/asaas-sandbox.mjs');
+  await verifySandboxCustomer(asaasSandboxConfig());
+  fixture.customerDocument='24971563792';
+  assert.equal((await qr(a.order.id)).status,409,'QR antes de emitir');
   const generated=await sync(a.order.id);
   assert.equal(generated.status,200,JSON.stringify(generated));
   assert.equal(generated.json.claraPix.providerStatus,'PENDING');
@@ -125,6 +139,26 @@ try {
   assert.equal(payment.externalReference,initial.claraPix.reference);
   assert.equal(payment.customer,fixture.customerId);assert.equal(payment.billingType,'PIX');
   await sync(a.order.id);assert.equal(fixture.created,1);
+  const beforeQr=fixture.calls.length;
+  assert.equal((await qr(a.order.id,principal)).status,403);
+  assert.equal((await qr(a.order.id,other)).status,403);
+  const qrJar=new Map(jar);assert.equal((await qr(a.order.id,unit,false)).status,401);jar=qrJar;
+  assert.equal(fixture.calls.length,beforeQr);
+  for(const mode of ['payload','crc','image','expired']){
+    fixture.qrMode=mode;assert.equal((await qr(a.order.id)).status,409);
+    assert.equal((await financial(a.order.id)).json.depositOutstandingCents,13750);
+  }
+  fixture.qrMode='valid';
+  const shown=await qr(a.order.id);
+  assert.equal(shown.status,200,JSON.stringify(shown));assert.equal(shown.cacheControl,'no-store');
+  assert.ok(shown.json.pixQr.encodedImage.startsWith('iVBOR'));
+  assert.match(shown.json.pixQr.payload,/^000201/);
+  assert.ok(new Date(shown.json.pixQr.expiresAt)>new Date());
+  assert.equal(shown.json.depositOutstandingCents,13750);
+  assert.equal(fixture.created,1);
+  assert.equal((await financial(a.order.id)).json.pixQr,undefined,'QR nao persiste no resumo');
+  assert.equal((await qr(a.order.id)).status,200);
+  assert.equal(fixture.created,1);
   fixture.timeoutOnGet=true;
   assert.equal((await sync(a.order.id)).status,409);
   assert.equal((await financial(a.order.id)).json.claraPix.providerStatus,'UNAVAILABLE');
@@ -132,12 +166,14 @@ try {
   assert.equal((await sync(a.order.id)).json.claraPix.providerStatus,'PENDING');
   payment.status='CONFIRMED';
   assert.equal((await sync(a.order.id)).json.depositOutstandingCents,13750,'CONFIRMED não é liquidação final');
+  assert.equal((await qr(a.order.id)).status,409,'CONFIRMED nao mostra QR');
   payment.status='RECEIVED';
   const { pollClaraAsaasSandbox }=await import('../server/clara-pix-homologation.mjs');
   await naUnidade(unit,()=>pollClaraAsaasSandbox());
   let f=(await financial(a.order.id)).json;
   assert.equal(f.receivedCents,13750);assert.equal(f.outstandingCents,13750);assert.equal(f.depositOutstandingCents,0);
   assert.equal(f.claraPix.status,'confirmed');
+  assert.equal((await qr(a.order.id)).status,409,'RECEIVED nao mostra QR');
   const beforeReplay=snapshot(unit);
   await sync(a.order.id);await naUnidade(unit,()=>pollClaraAsaasSandbox());
   assert.deepEqual(snapshot(unit),beforeReplay);
@@ -165,6 +201,7 @@ try {
   const cxl=await createOrder('Cancelado em revisão');
   const cxlGen=await sync(cxl.order.id);
   await textTurn(unit,cxl.contact,'Quero cancelar e receber meu sinal de volta.');
+  assert.equal((await qr(cxl.order.id)).status,409,'cancelamento em revisao impede QR');
   fixture.payments.get(cxlGen.json.claraPix.providerPaymentId).status='RECEIVED';
   assert.equal((await sync(cxl.order.id)).status,409);
   assert.equal((await financial(cxl.order.id)).json.depositOutstandingCents,13750);
@@ -188,7 +225,7 @@ try {
   const manager={nome:'Gestor EVAL',email:'manager@fixture.test',senha:'FixturePass123!',acessos:[{tipo:'unidade',alvoId:unit,cargoId:gerente.id}]};
   assert.equal((await api('/api/rede/pessoas',{method:'POST',body:manager})).status,200);
   jar=new Map();assert.equal((await api('/api/auth/login',{method:'POST',body:{email:manager.email,password:manager.senha}})).status,200);
-  const callsManager=fixture.calls.length;assert.equal((await sync(disabled.order.id)).status,403);assert.equal(fixture.calls.length,callsManager);jar=ownerJar;
+  const callsManager=fixture.calls.length;assert.equal((await qr(disabled.order.id)).status,403);assert.equal((await sync(disabled.order.id)).status,403);assert.equal(fixture.calls.length,callsManager);jar=ownerJar;
   assert.deepEqual(snapshot(principal),mainBefore);assert.deepEqual(snapshot(other),otherBefore);
   assert.equal(fixture.modelCalls,0);
   console.log('PASS: API Sandbox simulada, cobrança 50%, CONFIRMED não libera, RECEIVED libera uma vez, timeout sem duplicar, confirmação teste, divergências, permissões e isolamento.');

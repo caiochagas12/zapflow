@@ -40,3 +40,5 @@ No protótipo de Pix da Clara, a cobrança do sinal nasce pendente ao confirmar 
 
 
 Com o provedor Asaas Sandbox selecionado na unidade fictícia, o dono pode gerar e consultar uma cobrança de teste pela ficha; opção de confirmar pagamento no próprio Sandbox somente para homologação. A consulta autenticada e a conciliação de valores/identificadores acontecem antes da baixa; o aviso de sinal só nasce quando recebido definitivamente (RECEIVED), não após mera criação nem CONFIRMED. O worker consulta periodicamente apenas cobranças vinculadas no sandbox, sem abrir o servidor à internet. Nenhum dado de clientes reais ou dinheiro real. [Runtime](../objects/runtime/order-financial-workflow.md) · [EVAL](../../scripts/test-clara-asaas-sandbox.mjs).
+
+O dono também pode exibir QR Code/copia e cola do Sandbox somente se o pedido fictício continuar pendente e original. O documento cadastral de teste é exigido antes da criação. Após confirmação, o QR é removido. Sem dados de clientes reais, webhook público ou compartilhamento em WhatsApp.
