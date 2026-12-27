@@ -53,10 +53,10 @@ async function photo(unit,id) {
   const result = await api('/api/contacts/'+id+'/image-upload',{method:'POST',unit,body:{mode:'simulate_client',dataUrl:art,caption:'Segue a arte.'}});
   assert.equal(result.status,200,JSON.stringify(result)); return result.json;
 }
-async function throughSummary(unit,id, logistics='Retirada') {
+async function throughSummary(unit,id, logistics='Retirada',payment='PIX') {
   await textTurn(unit,id,'Quero 10 canecas personalizadas.');
   await photo(unit,id);
-  await textTurn(unit,id,'PIX');
+  await textTurn(unit,id,payment);
   return textTurn(unit,id,logistics);
 }
 try {
@@ -69,14 +69,22 @@ try {
   const confirm=async(orderId,id=unit)=>api('/api/orders/'+orderId+'/clara-asaas-confirm-test',{unit:id,method:'POST',body:{}});
   if(process.argv.includes('--verify-restart')){
     assert.ok(disk);
-    const paid=naUnidade(unit,()=>db.prepare("SELECT * FROM clara_pix_intents WHERE provider='asaas_sandbox' AND status='confirmed'").all());
+    const paid=naUnidade(unit,()=>db.prepare("SELECT * FROM clara_pix_intents WHERE provider='asaas_sandbox' AND status='confirmed' AND billing_type='PIX'").all());
     assert.equal(paid.length,3);
     for(const intent of paid){
       const f=(await financial(intent.order_id)).json;
       assert.equal(f.claraPix.status,'confirmed');assert.equal(f.receivedCents,13750);assert.equal(f.outstandingCents,13750);
     }
     assert.equal(orders(principal).length,0);assert.equal(orders(other).length,0);
-    assert.equal((await api('/api/avisos',{unit})).json.avisos.filter(n=>n.titulo.includes('Sinal recebido')).length,3);
+    assert.equal((await api('/api/avisos',{unit})).json.avisos.filter(n=>n.titulo.includes('Sinal recebido')).length,4);
+    const cards=naUnidade(unit,()=>db.prepare("SELECT * FROM clara_pix_intents WHERE billing_type='CREDIT_CARD'").all());
+    const captured=cards.find(c=>c.provider_status==='CONFIRMED'&&c.status==='pending');
+    assert.ok(captured);
+    const cf=(await financial(captured.order_id)).json;
+    assert.equal(cf.cardCaptured,true);assert.equal(cf.receivedCents,0);assert.equal(cf.outstandingCents,28000);
+    const {assertProductionAuthorized}=await import('../server/order-financial-workflow.mjs');
+    assert.doesNotThrow(()=>naUnidade(unit,()=>assertProductionAuthorized(captured.order_id,'em_producao')));
+    assert.ok(cards.some(c=>c.status==='confirmed'&&c.provider_status==='REVIEW'));
     console.log('PASS: cobranças recebidas, saldo e avisos persistiram após reinício; nenhuma chamada ao provedor no restart do EVAL.');
     process.exit(0);
   }
@@ -87,14 +95,15 @@ try {
   for(const id of [principal,unit,other])naUnidade(id,()=>{
     setSettingDaUnidade('clara_autonomous_order_enabled',true);
     setSettingDaUnidade('clara_pix_homologation_enabled',true);
+    setSettingDaUnidade('clara_card_homologation_enabled',true);
     setSettingDaUnidade('clara_pix_homologation_provider','asaas_sandbox');
     setSettingDaUnidade('ai_config',{provider:'ollama',model:'qwen3.5:9b',baseUrl:'http://127.0.0.1:11434',autoReply:true});
     setSettingDaUnidade('company_profile',{companyName:'Fixture',serviceRules:'Aceitamos Pix e cartões de crédito e débito. CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1-15 un. 24h; 16-30 un. 48h; 31-100 un. 72h. Desconto via PIX: R$ 5,00 por pedido.'});
     createCatalogProduct({name:'Caneca personalizada',price:28,unit:'un',item_type:'service',track_stock:false,category:'Personalizados'});
   });
   const mainBefore=snapshot(principal),otherBefore=snapshot(other);
-  const createOrder=async(label)=>{
-    const contact=await setupContact(unit,label);await throughSummary(unit,contact);
+  const createOrder=async(label,payment='PIX')=>{
+    const contact=await setupContact(unit,label);await throughSummary(unit,contact,'Retirada',payment);
     const final=await textTurn(unit,contact,'Sim, confirmo.');
     const order=orders(unit).find(o=>o.contact_id===contact);assert.ok(order,JSON.stringify(final));
     return {contact,order,reply:final.aiReply?.replyText};
@@ -226,9 +235,101 @@ try {
   assert.equal((await api('/api/rede/pessoas',{method:'POST',body:manager})).status,200);
   jar=new Map();assert.equal((await api('/api/auth/login',{method:'POST',body:{email:manager.email,password:manager.senha}})).status,200);
   const callsManager=fixture.calls.length;assert.equal((await qr(disabled.order.id)).status,403);assert.equal((await sync(disabled.order.id)).status,403);assert.equal(fixture.calls.length,callsManager);jar=ownerJar;
+  const {assertProductionAuthorized}=await import('../server/order-financial-workflow.mjs');
+  const card=await createOrder('Cartao credito','Cartão de crédito');
+  const cardId=card.order.id;
+  let cf=(await financial(cardId)).json;
+  assert.equal(cf.claraPix?.billingType,'CREDIT_CARD','pedido de credito cria uma cobranca unica');
+  assert.equal(cf.claraPix.amountCents,14000,'sem desconto Pix');
+  assert.equal(cf.receivedCents,0);
+  assert.throws(()=>naUnidade(unit,()=>assertProductionAuthorized(cardId,'em_producao')),/sinal/);
+  const cardGen=await sync(cardId);
+  assert.equal(cardGen.status,200,JSON.stringify(cardGen));
+  assert.match(cardGen.json.claraPix.checkoutUrl,/^https:\/\/sandbox\.asaas\.com\/i\//);
+  assert.equal((await financial(cardId)).json.claraPix.checkoutUrl,undefined);
+  const cardPayment=fixture.payments.get(cardGen.json.claraPix.providerPaymentId);
+  assert.equal(cardPayment.billingType,'CREDIT_CARD');
+  assert.equal(cardPayment.value,140);
+  assert.equal((await qr(cardId)).status,409);
+  const preConfirm=fixture.confirmCalls;
+  assert.equal((await confirm(cardId)).status,409);
+  assert.equal(fixture.confirmCalls,preConfirm,'nao simula Pix no cartao');
+  cardPayment.status='CONFIRMED';
+  cf=(await sync(cardId)).json;
+  assert.equal(cf.cardCaptured,true);
+  assert.equal(cf.receivedCents,0,'captura nao e saldo recebido');
+  assert.equal(cf.outstandingCents,28000);
+  assert.equal(cf.claraPix.checkoutUrl,undefined);
+  assert.doesNotThrow(()=>naUnidade(unit,()=>assertProductionAuthorized(cardId,'em_producao')));
+  const capturedAt=cf.claraPix.capturedAt;
+  assert.ok(capturedAt);
+  const noticeCount=()=>snapshot(unit).avisos.filter(n=>n.titulo.includes('Cartão aprovado')).length;
+  assert.equal(noticeCount(),1);
+  await sync(cardId);assert.equal(noticeCount(),1);
+  const moveCard=()=>api('/api/kanban/move',{unit,method:'POST',body:{board:'operational',entityId:cardId,toStage:'em_producao',override:true,overrideReason:'EVAL cartão aprovado'}});
+  const artBlocked=await moveCard();assert.equal(artBlocked.status,409);assert.match(artBlocked.json.error,/arte/i);
+  const cardLine=snapshot(unit).order_lines.find(l=>l.order_id===cardId);
+  const cardAttachment=snapshot(unit).order_attachments.find(l=>l.order_id===cardId);
+  const version=await api('/api/orders/'+cardId+'/lines/'+cardLine.id+'/artwork-versions',{unit,method:'POST',body:{attachmentId:cardAttachment.id}});
+  assert.equal(version.status,201);
+  const approval=await api('/api/orders/'+cardId+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}});
+  assert.equal(approval.status,200);
+  const moved=await moveCard();assert.equal(moved.status,200,JSON.stringify(moved));assert.equal(orders(unit).find(o=>o.id===cardId).op_stage,'em_producao');
+  cardPayment.status='RECEIVED';
+  cf=(await sync(cardId)).json;
+  assert.equal(cf.receivedCents,14000);assert.equal(cf.outstandingCents,14000);
+  assert.equal(cf.claraPix.capturedAt,capturedAt);
+  await sync(cardId);
+  assert.equal(snapshot(unit).fin_entry_payments.filter(p=>p.entry_id===snapshot(unit).clara_pix_intents.find(i=>i.order_id===cardId).entry_id).length,1);
+  cardPayment.status='CHARGEBACK_REQUESTED';
+  assert.equal((await sync(cardId)).status,409);
+  cf=(await financial(cardId)).json;
+  assert.equal(cf.cardReview,true);assert.equal(cf.receivedCents,14000,'sem estorno automatico');
+  assert.throws(()=>naUnidade(unit,()=>assertProductionAuthorized(cardId,'em_producao')),/revisão/);
+  const risk=await createOrder('Cartao em risco','Crédito');
+  const riskGen=await sync(risk.order.id);assert.equal(riskGen.status,200);
+  fixture.payments.get(riskGen.json.claraPix.providerPaymentId).status='AWAITING_RISK_ANALYSIS';
+  assert.equal((await sync(risk.order.id)).status,409);
+  assert.equal((await financial(risk.order.id)).json.receivedCents,0);
+  assert.throws(()=>naUnidade(unit,()=>assertProductionAuthorized(risk.order.id,'em_producao')),/revisão/);
+  const debit=await createOrder('Debito','Débito');
+  assert.equal((await financial(debit.order.id)).json.claraPix,undefined);
+  const generic=await createOrder('Cartao generico','Cartão');
+  assert.equal((await financial(generic.order.id)).json.claraPix,undefined);
+  naUnidade(unit,()=>setSettingDaUnidade('clara_card_homologation_enabled',false));
+  const off=await createOrder('Cartao desligado','Crédito');
+  assert.equal((await financial(off.order.id)).json.claraPix,undefined);
+  naUnidade(unit,()=>setSettingDaUnidade('clara_card_homologation_enabled',true));
+  const invalid=await createOrder('Cartao link invalido','Crédito');
+  const invalidGen=await sync(invalid.order.id);
+  const invalidPayment=fixture.payments.get(invalidGen.json.claraPix.providerPaymentId);
+  invalidPayment.invoiceUrl='https://sandbox.asaas.com.evil.invalid/i/fixture';
+  assert.equal((await sync(invalid.order.id)).status,409);
+  assert.equal((await financial(invalid.order.id)).json.cardReview,true);
+  const mismatch=await createOrder('Cartao modalidade divergente','Crédito');
+  const mismatchGen=await sync(mismatch.order.id);assert.equal(mismatchGen.status,200);
+  const mismatchPayment=fixture.payments.get(mismatchGen.json.claraPix.providerPaymentId);
+  mismatchPayment.billingType='DEBIT_CARD';mismatchPayment.status='CONFIRMED';
+  assert.equal((await sync(mismatch.order.id)).status,409);
+  assert.equal((await financial(mismatch.order.id)).json.cardReview,true);
+  assert.equal((await financial(mismatch.order.id)).json.receivedCents,0);
+  const canceled=await createOrder('Cartao cancelamento','Crédito');
+  const canceledGen=await sync(canceled.order.id);
+  const canceledPayment=fixture.payments.get(canceledGen.json.claraPix.providerPaymentId);
+  canceledPayment.status='CONFIRMED';assert.equal((await sync(canceled.order.id)).json.cardCaptured,true);
+  await textTurn(unit,canceled.contact,'Quero cancelar e receber meu sinal de volta.');
+  assert.equal((await financial(canceled.order.id)).json.cardReview,true);
+  canceledPayment.status='RECEIVED';assert.equal((await sync(canceled.order.id)).status,409);
+  assert.equal((await financial(canceled.order.id)).json.receivedCents,0);
+  const persist=await createOrder('Cartao persistente','Crédito');
+  const persistGen=await sync(persist.order.id);assert.equal(persistGen.status,200);
+  fixture.payments.get(persistGen.json.claraPix.providerPaymentId).status='CONFIRMED';
+  assert.equal((await sync(persist.order.id)).json.cardCaptured,true);
+  const visual=await createOrder('Cartao visual','Vou pagar no cartão de crédito');
+  assert.equal((await financial(visual.order.id)).json.claraPix?.billingType,'CREDIT_CARD');
   assert.deepEqual(snapshot(principal),mainBefore);assert.deepEqual(snapshot(other),otherBefore);
   assert.equal(fixture.modelCalls,0);
-  console.log('PASS: API Sandbox simulada, cobrança 50%, CONFIRMED não libera, RECEIVED libera uma vez, timeout sem duplicar, confirmação teste, divergências, permissões e isolamento.');
+  console.log('PASS: Pix somente RECEIVED; cartão crédito CONFIRMED libera sem baixa, RECEIVED liquida uma vez, revisão e cancelamento bloqueiam, link validado, opt-in e isolamento.');
   process.exit(0);
 } catch(error){console.error(error);process.exit(1);}
 

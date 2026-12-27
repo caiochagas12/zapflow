@@ -14,7 +14,7 @@ aoAbrirUnidade(() => {
   const existing = new Set(db.prepare('PRAGMA table_info(clara_pix_intents)').all().map(c => c.name));
   for (const [name,type] of Object.entries({
     provider: "TEXT NOT NULL DEFAULT 'simulated'", provider_customer: 'TEXT', provider_payment_id: 'TEXT',
-    provider_status: 'TEXT', provider_create_attempted_at: 'TEXT', provider_confirm_attempted_at: 'TEXT', last_checked_at: 'TEXT'
+    billing_type: "TEXT NOT NULL DEFAULT 'PIX'", captured_at: 'TEXT', provider_status: 'TEXT', provider_create_attempted_at: 'TEXT', provider_confirm_attempted_at: 'TEXT', last_checked_at: 'TEXT'
   })) if (!existing.has(name)) db.exec('ALTER TABLE clara_pix_intents ADD COLUMN ' + name + ' ' + type);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS clara_pix_provider_payment ON clara_pix_intents(provider,provider_payment_id) WHERE provider_payment_id IS NOT NULL');
 });
@@ -27,6 +27,7 @@ export function claraPixRequestAllowed(req) {
   return req.authType === 'session' && ehDono(req.authUser) && req.contextoUnidade?.origem === 'explicita' && claraPixEnabled();
 }
 
+const cardEnabled = () => claraPixEnabled() && getSettingDaUnidade('clara_card_homologation_enabled', false) === true && providerMode() === 'asaas_sandbox';
 const providerMode = () => getSettingDaUnidade('clara_pix_homologation_provider','simulated') === 'asaas_sandbox' ? 'asaas_sandbox' : 'simulated';
 const fail = (message, statusCode = 409) => { throw Object.assign(new Error(message), { statusCode }); };
 const money = cents => (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -36,18 +37,18 @@ function intentFor(orderId) {
 }
 function view(intent) {
   if (!intent) return null;
-  const result = { provider: intent.provider, reference: intent.reference, status: intent.status, amountCents: intent.amount_cents, confirmedAt: intent.confirmed_at, deadlineHours: intent.deadline_hours };
+  const result = { billingType: intent.billing_type, capturedAt: intent.captured_at, provider: intent.provider, reference: intent.reference, status: intent.status, amountCents: intent.amount_cents, confirmedAt: intent.confirmed_at, deadlineHours: intent.deadline_hours };
   if (intent.provider === 'asaas_sandbox') Object.assign(result, {
     providerStatus: intent.provider_status || 'NOT_CREATED', providerPaymentId: intent.provider_payment_id,
     createAttempted: Boolean(intent.provider_create_attempted_at), confirmAttempted: Boolean(intent.provider_confirm_attempted_at),
-    configured: providerMode() === 'asaas_sandbox' && Boolean(asaasSandboxConfig())
+    configured: providerMode() === 'asaas_sandbox' && Boolean(asaasSandboxConfig()) && (intent.billing_type !== 'CREDIT_CARD' || cardEnabled())
   });
   return result;
 }
 
-function originalOrder(orderId) {
+function originalOrder(orderId, captured = false) {
   const order = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
-  if (!order || order.customer_origin !== 'Homologação Clara' || !order.client_request_id?.startsWith('clara_') || !['recebido','preparo','aprovacao','fila_producao'].includes(order.op_stage)) fail('Pedido de homologação indisponível ou já alterado.');
+  if (!order || order.customer_origin !== 'Homologação Clara' || !order.client_request_id?.startsWith('clara_') || (captured ? order.op_stage === 'cancelado' : !['recebido','preparo','aprovacao','fila_producao'].includes(order.op_stage))) fail('Pedido de homologação indisponível ou já alterado.');
   const entry = db.prepare("SELECT * FROM fin_entries WHERE origin_type='order' AND origin_ref_id=? AND order_id=?").get(orderId, orderId);
   const total = Math.round(Number(order.total_amount) * 100);
   const deposit = Number(order.deposit_required_cents);
@@ -59,22 +60,22 @@ function originalOrder(orderId) {
 }
 
 function assertIntentOriginal(intent) {
-  const data = originalOrder(intent.order_id);
+  const data = originalOrder(intent.order_id, Boolean(intent.captured_at));
   if (data.entry.id !== intent.entry_id || data.total !== intent.total_cents || data.deposit !== intent.amount_cents) fail('Condições do pedido divergentes; revisão humana necessária.');
   if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND created_at>=? AND json_extract(meta_json,'$.claraCancellationReview')=1").get(data.order.contact_id, intent.created_at)) fail('Cancelamento em revisão humana.');
   return data;
 }
 
-export function createClaraPixIntent(orderId, deadlineHours, now) {
-  if (!claraPixEnabled()) return null;
+export function createClaraPixIntent(orderId, deadlineHours, now, billingType = 'PIX') {
+  if (!claraPixEnabled() || (billingType !== 'PIX' && (billingType !== 'CREDIT_CARD' || !cardEnabled()))) return null;
   const existing = intentFor(orderId);
   if (existing) return view(existing);
   const { entry, total, deposit } = originalOrder(orderId);
   if (!Number.isSafeInteger(deadlineHours) || deadlineHours <= 0) fail('Prazo não confirmado.');
   const provider = providerMode();
-  const reference = uid(provider === 'asaas_sandbox' ? 'pixasaas' : 'pixsim');
-  db.prepare('INSERT INTO clara_pix_intents(order_id,entry_id,reference,amount_cents,total_cents,deadline_hours,created_at,provider) VALUES (?,?,?,?,?,?,?,?)')
-    .run(orderId, entry.id, reference, deposit, total, deadlineHours, now, provider);
+  const reference = uid(billingType === 'CREDIT_CARD' ? 'cardasaas' : provider === 'asaas_sandbox' ? 'pixasaas' : 'pixsim');
+  db.prepare('INSERT INTO clara_pix_intents(order_id,entry_id,reference,amount_cents,total_cents,deadline_hours,created_at,provider,billing_type) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(orderId, entry.id, reference, deposit, total, deadlineHours, now, provider,billingType);
   return view(intentFor(orderId));
 }
 
@@ -85,6 +86,7 @@ export function readClaraPixIntent(orderId) {
 export function claraPixRequestText(orderId) {
   const intent = readClaraPixIntent(orderId);
   if (!intent) return '';
+  if (intent.billingType === 'CREDIT_CARD') return '[TESTE] Sinal no cartão de crédito de ' + money(intent.amountCents) + ' aguardando link do Asaas Sandbox. Não envie dados de cartão pela conversa.';
   if (intent.provider === 'asaas_sandbox') return '[TESTE] Sinal Pix de ' + money(intent.amountCents) + ' aguardando geração da cobrança no Asaas Sandbox. Referência ' + intent.reference + '. Não transfira dinheiro real.';
   return '[TESTE] Cobrança Pix simulada do sinal: ' + money(intent.amountCents) + '. Referência ' + intent.reference + '. Não transfira dinheiro real.';
 }
@@ -105,15 +107,16 @@ function settleIntent(event, actor) {
     const { order, entry, total, deposit } = assertIntentOriginal(intent);
     const now = nowISO();
     const source = event.provider === 'asaas_sandbox' ? 'Asaas Sandbox' : 'Pix simulado';
-    registerEntryPayment(entry.id, { amount_cents: deposit, method: 'pix', paid_at: now, note: '[TESTE] ' + source + ': ' + event.paymentReference, actor: 'clara-pix-' + event.provider + ':' + actor });
-    db.prepare("UPDATE clara_pix_intents SET status='confirmed',confirmed_at=?,payment_reference=?,confirmed_by=? WHERE order_id=?")
-      .run(now, event.paymentReference, actor, order.id);
+    const card = intent.billing_type === 'CREDIT_CARD';
+    registerEntryPayment(entry.id, { amount_cents: deposit, method: card ? 'credito' : 'pix', paid_at: now, note: '[TESTE] ' + source + ': ' + event.paymentReference, actor: 'clara-pix-' + event.provider + ':' + actor });
+    db.prepare("UPDATE clara_pix_intents SET status='confirmed',confirmed_at=?,payment_reference=?,confirmed_by=?,captured_at=CASE WHEN billing_type='CREDIT_CARD' THEN COALESCE(captured_at,?) ELSE captured_at END WHERE order_id=?")
+      .run(now, event.paymentReference, actor, now, order.id);
     const notice = criarAviso({ chave: 'clara-pix-sinal:' + order.id, tipo: 'sinal_recebido', titulo: '[TESTE] Sinal recebido',
-      texto: 'Pedido #' + order.id + ': sinal de 50% confirmado. Pagamento liberado para produção; respeite a aprovação da arte. Prazo mínimo: ' + intent.deadline_hours + 'h a partir do sinal.',
+      texto: 'Pedido #' + order.id + ': sinal de 50% confirmado. Pagamento liberado para produção; respeite a aprovação da arte. Prazo mínimo: ' + intent.deadline_hours + 'h a partir ' + (card ? 'da aprovação no cartão.' : 'do sinal.'),
       clienteId: order.contact_id, responsavelId: order.responsible_id, somenteInterno: true });
     if (!notice) fail('Aviso de recebimento divergente.');
     db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)")
-      .run(uid('msg'), order.contact_id, '[TESTE] Sinal Pix de ' + money(deposit) + ' confirmado ' + (event.provider === 'asaas_sandbox' ? 'no Asaas Sandbox' : 'na simulação') + '. Restam ' + money(total - deposit) + '. O prazo mínimo de ' + intent.deadline_hours + 'h começa no recebimento do sinal.',
+      .run(uid('msg'), order.contact_id, '[TESTE] Sinal ' + (card ? 'no cartão de crédito' : 'Pix') + ' de ' + money(deposit) + ' confirmado ' + (event.provider === 'asaas_sandbox' ? 'no Asaas Sandbox' : 'na simulação') + '. Restam ' + money(total - deposit) + '. O prazo mínimo de ' + intent.deadline_hours + 'h começa ' + (card ? 'na aprovação do cartão.' : 'no recebimento do sinal.'),
         JSON.stringify({ simulated: true, claraHomologationReply: true, claraPixConfirmation: true, orderId: order.id, reference: intent.reference, provider: event.provider }), now);
     db.prepare('UPDATE contacts SET last_message_at=? WHERE id=?').run(now, order.contact_id);
     const result = view(intentFor(order.id));
@@ -149,6 +152,7 @@ function requireSandbox(orderId) {
   const intent = intentFor(orderId);
   if (!intent) fail('Cobrança não encontrada.', 404);
   if (intent.provider !== 'asaas_sandbox') fail('Cobrança não pertence ao Asaas Sandbox.');
+  if (intent.billing_type === 'CREDIT_CARD' && !cardEnabled()) fail('Cartão Sandbox desativado.', 403);
   if (intent.provider_customer && intent.provider_customer !== config.customerId) fail('Cliente Sandbox divergente.');
   return { intent, config };
 }
@@ -156,28 +160,71 @@ function requireSandbox(orderId) {
 function markAsaasReview(orderId) {
   if (!claraPixEnabled() || providerMode() !== 'asaas_sandbox') return;
   const intent = intentFor(orderId);
-  if (!intent || intent.provider !== 'asaas_sandbox' || intent.status !== 'pending') return;
-  db.prepare("UPDATE clara_pix_intents SET provider_status='REVIEW',last_checked_at=? WHERE order_id=? AND status='pending'").run(nowISO(),orderId);
+  if (!intent || intent.provider !== 'asaas_sandbox' || (intent.status !== 'pending' && intent.billing_type !== 'CREDIT_CARD')) return;
+  db.prepare("UPDATE clara_pix_intents SET provider_status='REVIEW',last_checked_at=? WHERE order_id=?").run(nowISO(),orderId);
   const order = db.prepare('SELECT contact_id,responsible_id FROM orders WHERE id=?').get(orderId);
-  if (order) criarAviso({ chave: 'clara-asaas-review:' + orderId, tipo: 'sinal_revisao', titulo: '[TESTE] Pix Sandbox requer revisão', texto: 'Pedido #' + orderId + ': cobrança ou pagamento precisa de conferência humana. Nenhuma nova baixa automática foi registrada.', clienteId: order.contact_id, responsavelId: order.responsible_id, somenteInterno: true });
+  if (order) criarAviso({ chave: 'clara-asaas-review:' + orderId, tipo: 'sinal_revisao', titulo: '[TESTE] ' + (intent.billing_type === 'CREDIT_CARD' ? 'Cartão' : 'Pix') + ' Sandbox requer revisão', texto: 'Pedido #' + orderId + ': cobrança ou pagamento precisa de conferência humana. Nenhuma nova baixa automática foi registrada.', clienteId: order.contact_id, responsavelId: order.responsible_id, somenteInterno: true });
+}
+
+function captureCardIntent(intent,paymentId) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const current = intentFor(intent.order_id);
+    if (current.status !== 'pending' || current.provider_status === 'REVIEW') fail('Cartão em revisão humana.');
+    const {order,deposit} = assertIntentOriginal(current);
+    const now = nowISO();
+    db.prepare("UPDATE clara_pix_intents SET provider_payment_id=?,provider_status='CONFIRMED',captured_at=COALESCE(captured_at,?),last_checked_at=? WHERE order_id=?").run(paymentId,now,now,order.id);
+    if (!current.captured_at) {
+      const notice = criarAviso({chave:'clara-card-approved:'+order.id,tipo:'sinal_aprovado',titulo:'[TESTE] Cartão aprovado',
+        texto:'Pedido #'+order.id+': sinal aprovado no cartão, aguardando liquidação. Pode iniciar produção após aprovação da arte. Prazo mínimo: '+current.deadline_hours+'h.',
+        clienteId:order.contact_id,responsavelId:order.responsible_id,somenteInterno:true});
+      if (!notice) fail('Aviso de cartão divergente.');
+      db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)")
+        .run(uid('msg'),order.contact_id,'[TESTE] Sinal de '+money(deposit)+' aprovado no cartão. Prazo mínimo de '+current.deadline_hours+'h a partir da aprovação. Aguardando liquidação.',
+          JSON.stringify({simulated:true,claraHomologationReply:true,claraCardApproval:true,orderId:order.id}),now);
+      db.prepare('UPDATE contacts SET last_message_at=? WHERE id=?').run(now,order.contact_id);
+    }
+    const result=view(intentFor(order.id));
+    db.exec('COMMIT');
+    return result;
+  } catch(error) { db.exec('ROLLBACK'); throw error; }
+}
+
+export function claraCardState(orderId) {
+  const intent=intentFor(orderId);
+  if (intent?.billing_type !== 'CREDIT_CARD') return {cardCaptured:false,cardReview:false};
+  if (intent.provider_status === 'REVIEW') return {cardCaptured:false,cardReview:true};
+  if (intent.status === 'confirmed') return {cardCaptured:false,cardReview:false};
+  if (!cardEnabled() || (intent.captured_at && intent.provider_status !== 'CONFIRMED')) return {cardCaptured:false,cardReview:true};
+  try { assertIntentOriginal(intent); return {cardCaptured:Boolean(intent.captured_at),cardReview:false}; }
+  catch { return {cardCaptured:false,cardReview:true}; }
 }
 
 const sandboxPending = new Set(['PENDING','OVERDUE','CONFIRMED']);
 
 function acceptSandboxPayment(orderId, payment, actor) {
   const { intent, config } = requireSandbox(orderId);
-  if (intent.status === 'confirmed') return view(intent);
+  const card = intent.billing_type === 'CREDIT_CARD';
+  if (intent.status === 'confirmed' && !card) return view(intent);
   const checked = checkedSandboxPayment(payment, intent, config);
+  if (card && (intent.status === 'confirmed' || intent.captured_at) && !['CONFIRMED','RECEIVED'].includes(checked.status)) fail('Status do cartão exige revisão humana.');
+  if (card && intent.status === 'confirmed') {
+    if (checked.status !== 'RECEIVED') fail('Liquidação do cartão divergente; revisão humana necessária.');
+    db.prepare('UPDATE clara_pix_intents SET provider_status=\'RECEIVED\',last_checked_at=? WHERE order_id=?').run(nowISO(),orderId);
+    return view(intentFor(orderId));
+  }
+  if (card && checked.status === 'CONFIRMED') return captureCardIntent(intent,checked.id);
+  if (card) assertIntentOriginal(intent);
   db.prepare('UPDATE clara_pix_intents SET provider_payment_id=?,provider_status=?,last_checked_at=? WHERE order_id=? AND status=?')
     .run(checked.id, sandboxPending.has(checked.status) || checked.status === 'RECEIVED' ? checked.status : 'REVIEW', nowISO(), orderId, 'pending');
   if (checked.status === 'RECEIVED') return settleIntent({ provider: 'asaas_sandbox', reference: intent.reference, paymentReference: 'asaas_sandbox:' + checked.id, amountCents: intent.amount_cents }, actor);
   if (!sandboxPending.has(checked.status)) fail('Status do Asaas Sandbox exige revisão humana.');
-  return view(intentFor(orderId));
+  return { ...view(intentFor(orderId)), ...(checked.checkoutUrl ? {checkoutUrl:checked.checkoutUrl} : {}) };
 }
 
 export async function syncClaraAsaasSandbox(orderId, actor, { allowCreate = true } = {}) {
   let { intent, config } = requireSandbox(orderId);
-  if (intent.status === 'confirmed') return view(intent);
+  if (intent.status === 'confirmed' && intent.billing_type !== 'CREDIT_CARD') return view(intent);
   if (intent.provider_status === 'REVIEW') fail('Cobrança em revisão humana.');
   try {
     let payment;
@@ -186,6 +233,11 @@ export async function syncClaraAsaasSandbox(orderId, actor, { allowCreate = true
     } else if (intent.provider_create_attempted_at) {
       payment = await findSandboxPayment(config, intent);
       if (!payment) fail('Criação anterior inconclusiva; cobrança ainda não localizada. Consulte novamente sem criar outra.');
+      if (intent.billing_type === 'CREDIT_CARD') {
+        const found = checkedSandboxPayment(payment,intent,config);
+        db.prepare('UPDATE clara_pix_intents SET provider_payment_id=? WHERE order_id=?').run(found.id,orderId);
+        payment = await getSandboxPayment(config,found.id);
+      }
     } else {
       if (!allowCreate) return view(intent);
       assertIntentOriginal(intent);
@@ -197,11 +249,16 @@ export async function syncClaraAsaasSandbox(orderId, actor, { allowCreate = true
         .run(config.customerId, nowISO(), orderId).changes;
       if (!claimed) fail('Criação em andamento ou já iniciada. Consulte a cobrança.');
       payment = await createSandboxPayment(config, intent, localDate());
+      if (intent.billing_type === 'CREDIT_CARD') {
+        const created = checkedSandboxPayment(payment,intent,config);
+        db.prepare('UPDATE clara_pix_intents SET provider_payment_id=? WHERE order_id=?').run(created.id,orderId);
+        payment = await getSandboxPayment(config,created.id);
+      }
     }
     return acceptSandboxPayment(orderId, payment, actor);
   } catch (error) {
     const current = intentFor(orderId);
-    if (current?.provider === 'asaas_sandbox' && current.status === 'pending' && claraPixEnabled() && providerMode() === 'asaas_sandbox') {
+    if (current?.provider === 'asaas_sandbox' && (current.status === 'pending' || current.billing_type === 'CREDIT_CARD') && claraPixEnabled() && providerMode() === 'asaas_sandbox') {
       if (current.provider_payment_id && !error.temporary) markAsaasReview(orderId);
       else if (current.provider_create_attempted_at) db.prepare("UPDATE clara_pix_intents SET provider_status=?,last_checked_at=? WHERE order_id=? AND status='pending'")
         .run(current.provider_payment_id ? 'UNAVAILABLE' : 'RECOVERY',nowISO(),orderId);
@@ -212,7 +269,7 @@ export async function syncClaraAsaasSandbox(orderId, actor, { allowCreate = true
 
 export async function readClaraAsaasSandboxQr(orderId,actor) {
   const before = requireSandbox(orderId);
-  if (before.intent.status !== 'pending' || before.intent.provider_status !== 'PENDING' ||
+  if (before.intent.billing_type !== 'PIX' || before.intent.status !== 'pending' || before.intent.provider_status !== 'PENDING' ||
       !before.intent.provider_payment_id || before.intent.provider_confirm_attempted_at) fail('Gere uma cobrança pendente no Asaas Sandbox antes de consultar o QR.');
   assertIntentOriginal(before.intent);
   const fresh = await syncClaraAsaasSandbox(orderId,actor,{allowCreate:false});
@@ -230,6 +287,7 @@ export async function readClaraAsaasSandboxQr(orderId,actor) {
 
 export async function confirmClaraAsaasSandboxTest(orderId, actor) {
   const { intent } = requireSandbox(orderId);
+  if (intent.billing_type !== 'PIX') fail('Use o link de cartão do Sandbox; confirmação Pix não se aplica.');
   if (intent.status === 'confirmed') return view(intent);
   if (!intent.provider_payment_id || intent.provider_status === 'REVIEW') fail('Gere e confira a cobrança Sandbox antes de confirmar.');
   const fresh = await syncClaraAsaasSandbox(orderId, actor, { allowCreate: false });
@@ -244,9 +302,10 @@ export async function confirmClaraAsaasSandboxTest(orderId, actor) {
 
 export async function pollClaraAsaasSandbox() {
   if (!claraPixEnabled() || providerMode() !== 'asaas_sandbox' || !asaasSandboxConfig()) return;
-  const rows = db.prepare("SELECT order_id FROM clara_pix_intents WHERE provider='asaas_sandbox' AND status='pending' AND provider_payment_id IS NOT NULL AND provider_status IN ('PENDING','OVERDUE','CONFIRMED','RECEIVED','UNAVAILABLE') ORDER BY COALESCE(last_checked_at,created_at) LIMIT 3").all();
+  const rows = db.prepare("SELECT order_id FROM clara_pix_intents WHERE provider='asaas_sandbox' AND (billing_type='PIX' OR ?=1) AND (status='pending' OR (billing_type='CREDIT_CARD' AND status='confirmed')) AND provider_payment_id IS NOT NULL AND provider_status IN ('PENDING','OVERDUE','CONFIRMED','RECEIVED','UNAVAILABLE') ORDER BY COALESCE(last_checked_at,created_at) LIMIT 3").all(cardEnabled()?1:0);
   for (const {order_id} of rows) {
     if (!claraPixEnabled() || providerMode() !== 'asaas_sandbox') return;
+    if (intentFor(order_id).billing_type === 'CREDIT_CARD' && !cardEnabled()) continue;
     db.prepare('UPDATE clara_pix_intents SET last_checked_at=? WHERE order_id=?').run(nowISO(),order_id);
     try { await syncClaraAsaasSandbox(order_id,'sandbox-poll',{allowCreate:false}); } catch {}
   }

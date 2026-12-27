@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 
 type Finance = {
   receivedCents: number;
+  cardCaptured?: boolean;
+  cardReview?: boolean;
   outstandingCents: number;
   depositOutstandingCents: number;
   directCostCents: number | null;
   grossProfitCents: number | null;
   grossMarginPct: number | null;
-  claraPix?: { provider: "simulated" | "asaas_sandbox"; reference: string; status: "pending" | "confirmed"; amountCents: number; confirmedAt: string | null; deadlineHours: number; providerStatus?: string; providerPaymentId?: string | null; configured?: boolean; createAttempted?: boolean; confirmAttempted?: boolean };
+  claraPix?: { billingType: "PIX" | "CREDIT_CARD"; capturedAt: string | null; provider: "simulated" | "asaas_sandbox"; reference: string; status: "pending" | "confirmed"; amountCents: number; confirmedAt: string | null; deadlineHours: number; providerStatus?: string; providerPaymentId?: string | null; configured?: boolean; createAttempted?: boolean; confirmAttempted?: boolean };
   canRecordCost: boolean;
   canAuthorizeException: boolean;
   productionException: { id: string } | null;
@@ -28,10 +30,12 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
   const [saving, setSaving] = useState(false);
   const [pixQr, setPixQr] = useState<PixQr | null>(null);
   const [qrCopied, setQrCopied] = useState(false);
+  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
   const url = `/api/orders/${orderId}`;
 
   useEffect(() => {
     setPixQr(null);
+    setCheckoutUrl(null);
     const controller = new AbortController();
     fetch(`${url}/financial`, { signal: controller.signal }).then(async (response) => {
       if (response.status === 403) return;
@@ -48,9 +52,16 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
     return () => clearTimeout(timer);
   }, [pixQr]);
 
+  useEffect(() => {
+    if (!checkoutUrl) return;
+    const timer = setTimeout(() => setCheckoutUrl(null), 60000);
+    return () => clearTimeout(timer);
+  }, [checkoutUrl]);
+
   async function save(resource: string, body: object, form: HTMLFormElement) {
     setPixQr(null);
     setQrCopied(false);
+    setCheckoutUrl(null);
     setError('');
     setSaving(true);
     try {
@@ -58,6 +69,10 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       const { pixQr: nextQr, ...summary } = result;
+      if (resource === 'clara-asaas-sync' && summary.claraPix?.checkoutUrl) {
+        setCheckoutUrl(summary.claraPix.checkoutUrl);
+        delete summary.claraPix.checkoutUrl;
+      }
       setFinance((current) => current && { ...current, ...summary });
       if (resource === 'clara-asaas-qr' && nextQr) setPixQr(nextQr);
       form.reset();
@@ -92,8 +107,9 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
     {error && <p role="alert">{error}</p>}
     <dl>
       <dt>Recebido</dt><dd>{money(finance.receivedCents)}</dd>
-      <dt>Saldo em aberto</dt><dd>{money(finance.outstandingCents)}</dd>
-      <dt>Sinal pendente</dt><dd>{money(finance.depositOutstandingCents)}</dd>
+      <dt>{finance.cardCaptured ? "Saldo ainda não recebido" : "Saldo em aberto"}</dt><dd>{money(finance.outstandingCents)}</dd>
+      {finance.cardCaptured && finance.claraPix && <><dt>Saldo restante do cliente</dt><dd>{money(Math.max(0, finance.outstandingCents - finance.claraPix.amountCents))}</dd></>}
+      <dt>{finance.cardCaptured || finance.cardReview ? "Sinal" : "Sinal pendente"}</dt><dd>{finance.cardReview ? "Cartão em revisão humana" : finance.cardCaptured ? "Cartão aprovado; aguardando liquidação" : money(finance.depositOutstandingCents)}</dd>
       <dt>Custo total</dt><dd>{money(finance.directCostCents)}</dd>
       <dt>Lucro bruto</dt><dd>{money(finance.grossProfitCents)}</dd>
       <dt>Margem bruta</dt><dd>{finance.grossMarginPct === null ? 'A apurar' : `${finance.grossMarginPct.toLocaleString('pt-BR')}%`}</dd>
@@ -108,17 +124,21 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
       {finance.claraPix.confirmedAt && <p>Prazo mínimo: {finance.claraPix.deadlineHours}h a partir de {new Date(finance.claraPix.confirmedAt).toLocaleString("pt-BR")}</p>}
     </div>}
     {finance.claraPix?.provider === "asaas_sandbox" && <div>
-      <h5>Asaas Sandbox — Pix de teste</h5>
-      <p>{finance.claraPix.status === "confirmed" ? "Sinal recebido no Sandbox" : "Sinal pendente no Sandbox"}: {money(finance.claraPix.amountCents)}</p>
+      <h5>Asaas Sandbox — {finance.claraPix.billingType === "CREDIT_CARD" ? "Cartão de crédito" : "Pix"} de teste</h5>
+      <p>{finance.cardReview ? "Sinal em revisão" : finance.cardCaptured ? "Sinal aprovado no cartão" : finance.claraPix.status === "confirmed" ? "Sinal recebido no Sandbox" : "Sinal pendente no Sandbox"}: {money(finance.claraPix.amountCents)}</p>
       <small>Referência: {finance.claraPix.reference}</small>
       <p>Estado do provedor: {sandboxStatus[finance.claraPix.providerStatus || 'NOT_CREATED'] || 'Revisão humana'}</p>
       {finance.claraPix.providerPaymentId && <small>Identificador Asaas: {finance.claraPix.providerPaymentId}</small>}
       {!finance.claraPix.configured && <p>Configuração Sandbox pendente ou desativada. Nenhum dinheiro real será movimentado.</p>}
-      {finance.claraPix.configured && finance.claraPix.status === "pending" && finance.claraPix.providerStatus !== "REVIEW" && <>
+      {finance.claraPix.configured && (finance.claraPix.status === "pending" || finance.claraPix.billingType === "CREDIT_CARD") && finance.claraPix.providerStatus !== "REVIEW" && <>
         <form onSubmit={(event) => { event.preventDefault(); void save("clara-asaas-sync", {}, event.currentTarget); }}>
           <button type="submit" className="btn" disabled={saving}>{finance.claraPix.createAttempted ? "Consultar Asaas Sandbox" : "Gerar cobrança no Asaas Sandbox"}</button>
         </form>
-        {finance.claraPix.providerPaymentId && finance.claraPix.providerStatus === "PENDING" && !finance.claraPix.confirmAttempted && <>
+        {finance.claraPix.billingType === "CREDIT_CARD" && checkoutUrl && finance.claraPix.providerStatus === "PENDING" && <p>
+          <a className="btn" href={checkoutUrl} target="_blank" rel="noopener noreferrer">Abrir pagamento de teste no Asaas</a>
+          <small> Apenas dados fictícios de teste, nunca dados de cartão real.</small>
+        </p>}
+        {finance.claraPix.billingType === "PIX" && finance.claraPix.providerPaymentId && finance.claraPix.providerStatus === "PENDING" && !finance.claraPix.confirmAttempted && <>
           <form onSubmit={(event) => { event.preventDefault(); void save("clara-asaas-qr", {}, event.currentTarget); }}>
             <button type="submit" className="btn" disabled={saving}>Exibir QR Pix de teste</button>
           </form>
@@ -137,12 +157,12 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
             </div>
           </div>}
         </>}
-        {finance.claraPix.providerPaymentId && finance.claraPix.providerStatus === "PENDING" && !finance.claraPix.confirmAttempted && <form onSubmit={(event) => { event.preventDefault(); void save("clara-asaas-confirm-test", {}, event.currentTarget); }}>
+        {finance.claraPix.billingType === "PIX" && finance.claraPix.providerPaymentId && finance.claraPix.providerStatus === "PENDING" && !finance.claraPix.confirmAttempted && <form onSubmit={(event) => { event.preventDefault(); void save("clara-asaas-confirm-test", {}, event.currentTarget); }}>
           <button type="submit" className="btn" disabled={saving}>Confirmar pagamento de teste no Asaas</button>
         </form>}
       </>}
       {finance.claraPix.providerStatus === "REVIEW" && <p role="alert">Cobrança em revisão humana.</p>}
-      {finance.claraPix.confirmedAt && <p>Prazo mínimo: {finance.claraPix.deadlineHours}h a partir de {new Date(finance.claraPix.confirmedAt).toLocaleString("pt-BR")}</p>}
+      {(finance.claraPix.capturedAt || finance.claraPix.confirmedAt) && <p>Prazo mínimo: {finance.claraPix.deadlineHours}h a partir de {new Date(finance.claraPix.capturedAt || finance.claraPix.confirmedAt!).toLocaleString("pt-BR")}</p>}
       <small>Somente teste: não transfira dinheiro real.</small>
     </div>}
     {finance.canRecordCost && <form onSubmit={(event) => {
@@ -157,7 +177,7 @@ export default function OrderFinancialPanel({ orderId }: { orderId: string }) {
     </form>}
     {finance.directCosts.map((cost) => <p key={cost.id}>{cost.title} · {money(cost.amount_cents)} · {cost.actor} · {new Date(cost.created_at).toLocaleString('pt-BR')}</p>)}
     {finance.lines.filter((line) => !line.product_id).map((line) => <div key={line.id}><p>{line.item_name} · {line.ordered_qty} un · custo unitário: {line.unit_cost_cents === null ? 'A apurar' : money(line.unit_cost_cents)}</p>{finance.canRecordCost && <form onSubmit={(event) => { event.preventDefault(); void saveLineCost(line.id, event.currentTarget); }}><label>Custo unitário (R$) <input name="unitCost" type="number" step="0.01" min="0" required /></label><button type="submit" className="btn" disabled={saving}>Registrar custo</button></form>}</div>)}
-    {finance.canAuthorizeException && finance.depositOutstandingCents > 0 && !finance.productionException && <form onSubmit={(event) => {
+    {finance.canAuthorizeException && finance.depositOutstandingCents > 0 && !finance.cardCaptured && !finance.cardReview && !finance.productionException && <form onSubmit={(event) => {
       event.preventDefault();
       const form = event.currentTarget;
       void save('production-exception', { reason: new FormData(form).get('reason') }, form);

@@ -22,11 +22,11 @@ globalThis.fetch=async(input,init={})=>{
   calls.push({method,path:url.pathname,query:url.search});
   if(method==='GET'&&url.pathname==='/v3/customers/'+customerId)return response({id:customerId,externalReference:'zapflow-clara-test',notificationDisabled:customerSafe,email:null,phone:null,mobilePhone:null,additionalEmails:null,cpfCnpj:customerDocument});
   if(method==='POST'&&url.pathname==='/v3/payments'){
-    const b=JSON.parse(init.body);assert.equal(b.customer,customerId);assert.equal(b.billingType,'PIX');assert.equal(b.value,137.5);
+    const b=JSON.parse(init.body);assert.equal(b.customer,customerId);assert.ok(['PIX','CREDIT_CARD'].includes(b.billingType));assert.equal(b.value,b.billingType==='PIX'?137.5:140);assert.ok(!b.creditCard&&!b.creditCardHolderInfo&&!b.installmentCount);
     assert.ok(b.externalReference);assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(b.dueDate));assert.ok(!b.email&&!b.phone&&!b.cpfCnpj);
     if(failWithoutCreate){failWithoutCreate=false;throw new Error('timeout antes de criar');}
     created++;
-    const payment={id:'pay_fixture_'+(++sequence),customer:customerId,billingType:'PIX',value:b.value,externalReference:b.externalReference,status:'PENDING',deleted:false,originalValue:null};
+    const payment={id:'pay_fixture_'+(++sequence),customer:customerId,billingType:b.billingType,invoiceUrl:'https://sandbox.asaas.com/i/fixture_'+sequence,value:b.value,externalReference:b.externalReference,status:'PENDING',deleted:false,originalValue:null};
     payments.set(payment.id,payment);
     if(timeoutOnCreate){timeoutOnCreate=false;throw new Error('timeout após criar');}
     return response(payment);

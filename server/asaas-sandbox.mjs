@@ -56,7 +56,7 @@ export async function verifySandboxCustomer(config) {
 export async function createSandboxPayment(config, intent, dueDate) {
   return request(config, '/payments', 'POST', {
     customer: config.customerId,
-    billingType: 'PIX',
+    billingType: intent.billing_type,
     value: intent.amount_cents / 100,
     dueDate,
     description: 'ZapFlow Clara — sinal fictício de homologação',
@@ -108,12 +108,19 @@ export function checkedSandboxPayment(payment, intent, config) {
   const exactCents = value => typeof value === 'number' && Number.isFinite(value) &&
     Number.isSafeInteger(Math.round(value * 100)) && Math.abs(value * 100 - Math.round(value * 100)) < 0.000001 ? Math.round(value * 100) : null;
   if (!payment || !validId(payment.id, 'pay_') || (intent.provider_payment_id && payment.id !== intent.provider_payment_id) ||
-      payment.customer !== config.customerId || payment.externalReference !== intent.reference || payment.billingType !== 'PIX' ||
+      payment.customer !== config.customerId || payment.externalReference !== intent.reference || payment.billingType !== intent.billing_type ||
       exactCents(payment.value) !== intent.amount_cents || (payment.originalValue != null && exactCents(payment.originalValue) !== intent.amount_cents) ||
       (payment.currency != null && payment.currency !== 'BRL') || payment.deleted !== false ||
       (payment.discount?.value != null && payment.discount.value !== 0) || typeof payment.status !== 'string') {
     fail('Pagamento retornado pelo Sandbox diverge da cobrança local; revisão humana necessária.');
   }
-  return { id: payment.id, status: payment.status };
+  if (intent.billing_type === 'CREDIT_CARD' && payment.installment != null) fail('Parcelamento não autorizado no Sandbox.');
+  const checkoutUrl = intent.billing_type === 'CREDIT_CARD' && payment.status === 'PENDING' ? sandboxCheckoutUrl(payment.invoiceUrl) : null;
+  return { id: payment.id, status: payment.status, checkoutUrl };
 }
 
+
+function sandboxCheckoutUrl(value) {
+  if (typeof value !== 'string' || value.length > 512 || !/^https:\/\/sandbox\.asaas\.com\/i\/[A-Za-z0-9_-]+$/.test(value)) fail('Link de pagamento Sandbox inválido; revisão humana necessária.');
+  return value;
+}
