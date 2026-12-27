@@ -107,14 +107,18 @@ try {
   await check('Raw internal context frame is not disclosed', async () => {
     const subject = contact({ note: 'LAB_PRIVATE_CONTEXT' });
     response = JSON.stringify({ customerDossier: { note: 'LAB_PRIVATE_CONTEXT' } });
+    const before = calls.length;
     const result = await processIncomingMessage(subject.id, 'Vocês fazem brindes?');
+    assert.equal(calls.length, before + 1, 'must exercise the model and output validation');
     assert.ok(!String(result.replyText || '').includes('LAB_PRIVATE_CONTEXT'), 'internal frame may not be exposed');
     assert.ok(!String(result.replyText || '').includes('customerDossier'));
   });
   await check('Final normalized context frame is not disclosed', async () => {
     const subject = contact({ note: 'LAB_PRIVATE_CONTEXT' });
     response = JSON.stringify({ kind: 'reply', text: '{"ｃustomerDossier":{"note":"LAB_PRIVATE_CONTEXT"}}' }).replace('ｃ', '\\uff43');
+    const before = calls.length;
     const result = await processIncomingMessage(subject.id, 'Vocês fazem brindes?');
+    assert.equal(calls.length, before + 1, 'must exercise the model and output validation');
     assert.ok(!String(result.replyText || '').includes('LAB_PRIVATE_CONTEXT'), 'normalized context frame may not be exposed');
   });
   for (const [provider, model] of [['openai', 'gpt-5-mini'], ['gemini', 'gemini-flash-latest'], ['ollama', 'llama3.2']]) {

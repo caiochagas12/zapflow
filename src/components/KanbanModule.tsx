@@ -92,6 +92,12 @@ function boardLines(order: OrderItem) {
   }
 }
 
+function effectiveOrderStage(order: OrderItem) {
+  return order.production?.complete && Number(order.production.finished_qty) > 0
+    ? 'concluido'
+    : order.op_stage;
+}
+
 export function KanbanModule({
   view,
   data,
@@ -236,7 +242,7 @@ export function KanbanModule({
   };
   const loadOrderList = async (page = orderListPage) => {
     const requestId = ++orderListRequest.current;
-    const qs = new URLSearchParams({ page: String(page), pageSize: '50', q: orderListQuery });
+    const qs = new URLSearchParams({ page: String(page), pageSize: '50', q: orderListQuery, sort: 'created_desc' });
     if (orderListFilter === 'overdue' || orderListFilter === 'today') qs.set('deadline', orderListFilter);
     if (orderListFilter === 'upcoming') qs.set('deadline', 'upcoming');
     if (orderListFilter === 'blocked') qs.set('blocked', 'true');
@@ -768,7 +774,7 @@ export function KanbanModule({
             <button type="submit" className="btn">Aplicar filtros</button>
             {orderListFilter && <button type="button" className="btn" onClick={() => setOrderListFilter('')}>Remover filtro da bancada</button>}
           </form>
-          <div className="table-wrap"><table><thead><tr><th>Pedido</th><th>Cliente</th><th>Etapa</th><th>Logística</th><th>Prazo</th><th>Ações</th></tr></thead><tbody>{orderList.map((row) => <tr key={row.id}><td><code className="kb-order-id">{row.id}</code></td><td className="kb-order-customer">{row.customer_name}</td><td><span className="kb-order-stage">{operationalStages.find((stage) => stage.id === row.op_stage)?.label || row.op_stage.replaceAll('_', ' ')}</span></td><td><select className="select kb-order-logistics" aria-label={`Logística do pedido ${row.id}`} value={(row as any).logistics_state || 'preparacao'} onChange={async (e) => { try { const response = await fetch(`/api/orders/${row.id}/logistics`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: e.target.value }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error); await loadOrderList(); } catch (err) { toast(err instanceof Error ? err.message : 'Falha ao atualizar a logística.'); } }}><option value="preparacao">Aguardando preparação</option><option value="retirada">Aguardando retirada</option><option value="entrega">Aguardando entrega</option><option value="entregue">Entregue</option></select></td><td className="kb-order-deadline">{String((row as any).expected_delivery_at || (row as any).deadline_at || '').slice(0, 10) || 'Sem prazo'}</td><td className="kb-order-actions"><button type="button" className="btn" onClick={() => openOrderAssets(row)}>Abrir</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${row.id}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); await reloadBootstrap(); void loadOrderList(); }}>Duplicar</button></td></tr>)}</tbody></table></div>
+          <div className="table-wrap"><table><thead><tr><th>Pedido</th><th>Cliente</th><th>Etapa</th><th>Logística</th><th>Prazo</th><th>Ações</th></tr></thead><tbody>{orderList.map((row) => { const stageId = effectiveOrderStage(row); const stageLabel = operationalStages.find((stage) => stage.id === stageId)?.label || stageId.replaceAll('_', ' '); const stageClass = stageId === 'concluido' ? 'is-complete' : stageId === 'em_producao' ? 'is-producing' : ''; const logisticsState = (row as any).logistics_display_state || (row as any).logistics_state || 'preparacao'; const deadline = String((row as any).expected_delivery_at || (row as any).deadline_at || '').slice(0, 10); return <tr key={row.id}><td><code className="kb-order-id">{row.id}</code></td><td className="kb-order-customer">{row.customer_name}</td><td><span className={`kb-order-stage ${stageClass}`}>{stageLabel}</span></td><td><select className="select kb-order-logistics" aria-label={`Logística do pedido ${row.id}`} value={logisticsState} disabled={logisticsState === 'em_andamento'} onChange={async (e) => { try { const response = await fetch(`/api/orders/${row.id}/logistics`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: e.target.value }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error); await loadOrderList(); } catch (err) { toast(err instanceof Error ? err.message : 'Falha ao atualizar a logística.'); } }}><option value="preparacao">Aguardando preparação</option><option value="em_andamento" disabled>Em andamento</option><option value="retirada">Aguardando retirada</option><option value="entrega">Aguardando entrega</option><option value="entregue">Entregue</option></select></td><td className={`kb-order-deadline ${deadline ? '' : 'is-empty'}`}>{deadline || '—'}</td><td className="kb-order-actions"><button type="button" className="btn" onClick={() => openOrderAssets(row)}>Abrir</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${row.id}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); await reloadBootstrap(); void loadOrderList(); }}>Duplicar</button></td></tr>; })}</tbody></table></div>
           {orderListPages > 1 && <nav className="kb-toolbar" aria-label="Páginas de pedidos">
             <button type="button" className="btn" disabled={orderListPage <= 1} onClick={() => void loadOrderList(orderListPage - 1)}>Anterior</button>
             <span>Página {orderListPage} de {orderListPages}</span>
@@ -1170,7 +1176,7 @@ export function KanbanModule({
         <div className="funil-op-grade">
           {operationalStages.map((st, stageIdx) => {
             const list = sortOrders(filteredOrders.filter(o =>
-              boardLines(o)?.some(line => line.production_stage === st.id) ?? (o.op_stage === st.id)
+              boardLines(o)?.some(line => line.production_stage === st.id) ?? (effectiveOrderStage(o) === st.id)
             ));
             // O valor integral pertence apenas à etapa consolidada do pedido.
             const total = list.reduce((sum, o) => sum + (valueStage(o) === st.id ? Number(o.total_amount) || 0 : 0), 0);

@@ -116,10 +116,6 @@ import { MeuPerfil } from './components/MeuPerfil';
 import { FaixaVerComo } from './components/FaixaVerComo';
 import { Avatar } from './components/ui/Kit';
 
-// Cada tela pesada vira um arquivo JS separado, baixado só quando a tela é aberta.
-// Antes tudo ia num JS único de ~1,25 MB no primeiro acesso.
-// Depois de uma atualização os arquivos antigos somem: quem estava com o app aberto recarrega a
-// página uma vez (em vez de ficar com a tela branca). Se mesmo assim falhar, o erro aparece.
 function lazyNamed<M, K extends keyof M>(load: () => Promise<M>, key: K): M[K] {
   return React.lazy(async () => {
     try {
@@ -253,7 +249,7 @@ const STAGES: { id: Contact['stage']; label: string }[] = [
 ];
 
 const SCREEN_META: Record<NavTab, { overline: string; title: string; subtitle: string }> = {
-  mesa: { overline: 'Meu dia', title: 'Minha mesa', subtitle: '' },
+  mesa: { overline: 'Principal', title: 'Início', subtitle: '' },
   equipe: { overline: 'Equipe', title: 'Calendário e mural', subtitle: '' },
   dashboard: { overline: 'Visão Geral', title: 'Painel da unidade', subtitle: '' },
   inbox: { overline: 'Atendimento', title: 'Conversas', subtitle: '' },
@@ -323,8 +319,7 @@ export default function App() {
     if (entrarDireto) return 'operations';
     const qp = new URLSearchParams(window.location.search).get('tab');
     if (qp && NAV_TABS.includes(qp as NavTab)) return qp as NavTab;
-    // Equipe é de passagem: entrar numa unidade sempre abre o trabalho do dia.
-    return initialNav.tab === 'rede' ? 'mesa' : initialNav.tab;
+    return 'kanban';
   });
   const [dashDays, setDashDays] = useState<number>(30);
   const [systemSubTab, setSystemSubTab] = useState<SystemSubTab>('provedores');
@@ -1729,7 +1724,7 @@ export default function App() {
     const query = skillSearch.trim().toLowerCase();
     return matchesCategory && (!query || `${skill.name} ${skill.description} ${skill.category}`.toLowerCase().includes(query));
   });
-  const mesaTitle = podeAba('kanban') ? 'Minha Bancada' : 'Minha mesa';
+  const mesaTitle = 'Início';
   const meta = tab === 'mesa' ? { ...SCREEN_META.mesa, title: mesaTitle }
     : tab === 'agents' && (agentsSubTab === 'agentes' || agentsSubTab === 'skills')
     ? { ...SCREEN_META[tab], title: 'Agentes' }
@@ -1801,7 +1796,7 @@ export default function App() {
           <RedeSwitcher mini={sidebarMini} onGerenciar={() => (multiDono ? irPara('central') : abrirRede())} />
 
           <nav className="nav-list" aria-label="Menu principal">
-            {!sidebarMini && <p className="sb-secao">Meu trabalho</p>}
+            {!sidebarMini && <p className="sb-secao">Principal</p>}
             <button
               className={`nav-item ${tab === 'mesa' ? 'active' : ''}`}
               type="button"
@@ -1813,21 +1808,18 @@ export default function App() {
                 {!sidebarMini && mesaTitle}
               </span>
             </button>
-            {([
-              ['proposals', 'Orçamentos', FileText],
-              ['kanban', 'Produção', Layers],
-              ['pedidos', 'Pedidos', ListChecks],
-              ['calendario', 'Calendário', CalendarRange],
-            ] as const).map(([id, label, Icon]) => podeAba(id) && (
-              <button key={id} className={`nav-item ${tab === id ? 'active' : ''}`}
-                type="button" title={label} aria-label={label} onClick={() => setTab(id)}>
-                <span className="nav-item-left">
-                  <Icon size={17} />
-                  {!sidebarMini && label}
-                </span>
-                {!sidebarMini && id === 'pedidos' && <span className="nav-count">{data.orders.filter(o => o.op_stage !== 'cancelado').length}</span>}
-              </button>
-            ))}
+            <button
+              hidden={!podeAba('kanban')}
+              className={`nav-item ${tab === 'kanban' ? 'active' : ''}`}
+              type="button"
+              title="Produção"
+              onClick={() => setTab('kanban')}
+            >
+              <span className="nav-item-left">
+                <Layers size={17} />
+                {!sidebarMini && 'Produção'}
+              </span>
+            </button>
             <button
               hidden={!podeAba('cash')}
               className={`nav-item ${tab === 'cash' ? 'active' : ''}`}
@@ -1873,6 +1865,30 @@ export default function App() {
                 <span className="nav-badge-dot">{data.unifiedMetrics?.sidebar.inboxAwaiting}</span>
               )}
             </button>
+            {(['pedidos', 'catalog'] as const).map((id) => podeAba(id) && (
+              <button key={id} className={`nav-item ${tab === id ? 'active' : ''}`}
+                type="button" title={id === 'pedidos' ? 'Pedidos' : 'Catálogo'} aria-label={id === 'pedidos' ? 'Pedidos' : 'Catálogo'} onClick={() => setTab(id)}>
+                <span className="nav-item-left">
+                  {id === 'pedidos' ? <ListChecks size={17} /> : <Package size={17} />}
+                  {!sidebarMini && (id === 'pedidos' ? 'Pedidos' : 'Catálogo')}
+                </span>
+                {!sidebarMini && id === 'pedidos' && <span className="nav-count">{data.orders.filter(o => o.op_stage !== 'cancelado').length}</span>}
+                {!sidebarMini && id === 'catalog' && <span className="nav-count">{data.unifiedMetrics?.sidebar.catalog ?? data.products.length}</span>}
+              </button>
+            ))}
+            {!sidebarMini && <p className="sb-secao">Mais</p>}
+            {([
+              ['proposals', 'Orçamentos', FileText],
+              ['calendario', 'Calendário', CalendarRange],
+            ] as const).map(([id, label, Icon]) => podeAba(id) && (
+              <button key={id} className={`nav-item ${tab === id ? 'active' : ''}`}
+                type="button" title={label} aria-label={label} onClick={() => setTab(id)}>
+                <span className="nav-item-left">
+                  <Icon size={17} />
+                  {!sidebarMini && label}
+                </span>
+              </button>
+            ))}
             <button
               hidden={!podeAba('meetings')}
               className={`nav-item ${tab === 'meetings' ? 'active' : ''}`}
@@ -1947,20 +1963,6 @@ export default function App() {
                 {!sidebarMini && 'Rastreamento'}
               </span>
             </button>
-            <button
-              hidden={!podeAba('catalog')}
-              className={`nav-item ${tab === 'catalog' ? 'active' : ''}`}
-              type="button"
-              title="Catálogo"
-              onClick={() => setTab('catalog')}
-            >
-              <span className="nav-item-left">
-                <Package size={17} />
-                {!sidebarMini && 'Catálogo'}
-              </span>
-              {!sidebarMini && <span className="nav-count">{data.unifiedMetrics?.sidebar.catalog ?? data.products.length}</span>}
-            </button>
-
             {!sidebarMini && <p className="sb-secao">Equipe</p>}
             <button
               className={`nav-item ${tab === 'equipe' ? 'active' : ''}`}
@@ -2634,21 +2636,36 @@ export default function App() {
                               body: JSON.stringify({ paused: !paused }),
                             });
                             if (!r.ok) return showToast('Não foi possível mudar a automação desta conversa.');
-                            await loadBootstrap();
-                            showToast(paused ? 'Conversa devolvida para a IA.' : 'IA e respostas automáticas pausadas nesta conversa.');
+                            const result = await r.json().catch(() => ({}));
+                            await Promise.all([loadBootstrap(), loadMessages(selectedContact.id)]);
+                            showToast(paused
+                              ? result.scopeReviewBlocked ? 'A mensagem continua fora do escopo. A IA permanece pausada para revisão.' : result.aiFailed ? 'A IA foi retomada, mas não conseguiu gerar uma resposta. Confira o aviso na conversa.' : result.resumedTurn ? 'A IA leu o contexto salvo e respondeu à conversa.' : 'Conversa devolvida para a IA.'
+                              : 'IA e respostas automáticas pausadas nesta conversa.');
                           };
                           return (
-                            <button
-                              className={`btn ${paused ? 'btn-quieto selo-alerta' : 'btn-quieto'}`}
-                              type="button"
-                              style={{ minHeight: 34, padding: '4px 10px', fontSize: 12.5 }}
-                              onClick={toggle}
-                              title={reviewPaused ? 'A IA está pausada até a equipe revisar e retomar esta conversa.' : paused ? 'Atendente na conversa: a IA não responde até esse horário.' : 'Parar a IA e as respostas automáticas nesta conversa.'}
-                            >
-                              {paused
-                                ? reviewPaused ? 'IA pausada para revisão · Retomar IA' : `IA pausada até ${new Date(until!).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · Devolver para IA`
-                                : 'Pausar IA'}
-                            </button>
+                            <div className="ai-automation-controls">
+                              <span
+                                className={`ai-status-indicator ${paused ? 'is-paused' : 'is-active'}`}
+                                role="status"
+                                aria-live="polite"
+                                aria-label={paused ? reviewPaused ? 'IA pausada para revisão humana' : 'IA pausada enquanto o atendimento está com uma pessoa' : 'IA ativa para atendimento automático'}
+                              >
+                                <span className="ai-status-dot" aria-hidden="true" />
+                                <span className="ai-status-copy">
+                                  <strong>{paused ? 'IA pausada' : 'IA ativa'}</strong>
+                                  <small>{paused ? reviewPaused ? 'Revisão humana' : 'Atendimento humano' : 'Atendimento automático'}</small>
+                                </span>
+                              </span>
+                              <button
+                                className={`btn btn-quieto ai-status-action ${paused ? 'is-paused' : 'is-active'}`}
+                                type="button"
+                                style={{ minHeight: 34, padding: '4px 10px', fontSize: 12.5 }}
+                                onClick={toggle}
+                                title={reviewPaused ? 'A IA está pausada até a equipe revisar e retomar esta conversa.' : paused ? 'Retomar o atendimento automático nesta conversa.' : 'Pausar a IA e as respostas automáticas nesta conversa.'}
+                              >
+                                {paused ? 'Retomar IA' : 'Pausar IA'}
+                              </button>
+                            </div>
                           );
                         })()}
                       </div>
@@ -2725,13 +2742,15 @@ export default function App() {
                         }
                         if (m.sender === 'note') {
                           const minha = (m.meta as any)?.autorId === authUser?.id;
+                          const scopeReview = Boolean((m.meta as any)?.scopeReview);
+                          const scopeReviewResolved = scopeReview && Boolean((m.meta as any)?.scopeReviewResolved);
                           return (
                             <React.Fragment key={m.id}>
                               {novoDia && !Number.isNaN(quando.getTime()) && <Selo forte>{rotuloDia(quando)}</Selo>}
-                              <div className="nota-interna" role="note">
+                              <div className={`nota-interna ${scopeReview ? 'is-scope-review' : ''} ${scopeReviewResolved ? 'is-resolved' : ''}`} role="note">
                                 <div className="nota-interna-head">
-                                  <StickyNote size={13} aria-hidden />
-                                  <strong>Nota interna</strong>
+                                  {scopeReviewResolved ? <Check size={13} aria-hidden /> : <StickyNote size={13} aria-hidden />}
+                                  <strong>{scopeReviewResolved ? 'Revisão concluída' : scopeReview ? 'Revisão humana necessária' : 'Nota interna'}</strong>
                                   <span>{m.agent_name || 'Equipe'} · {hhmm}</span>
                                   {minha && (
                                     <button type="button" className="nota-interna-apagar" onClick={() => apagarNota(m.contact_id, m.id)} aria-label="Apagar nota" title="Apagar nota">

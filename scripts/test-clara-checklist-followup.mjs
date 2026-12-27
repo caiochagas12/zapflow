@@ -61,6 +61,7 @@ const { processIncomingMessage } = await import('../server/ai.mjs');
 simulated.add('client', '30', { simulated: true });
 const quantityReply = await processIncomingMessage(simulated.contactId, '30');
 assert.equal(quantityReply?.replyText, 'Ficam R$ 750,00 no total. Qual forma de pagamento você prefere?', 'resposta curta preserva a arte recebida e avança para pagamento');
+for (let index = 0; index < 30; index++) simulated.add('human', 'Nota de acompanhamento sem dados do pedido.', { simulated: true });
 simulated.add('client', 'No PIX', { simulated: true });
 const paymentReply = await processIncomingMessage(simulated.contactId, 'No PIX');
 assert.match(paymentReply?.replyText || '', /Confirmando: 30 unidades/);

@@ -89,13 +89,14 @@ function money(cents) {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100).replace(/\u00a0/g, ' ');
 }
 
-function orderConfirmation(products, customerTexts, profile) {
+export function orderConfirmationData(products, customerTexts, profile) {
   const allText = customerTexts.map((message) => typeof message === 'object' ? message?.body : message).join(' ');
   const matches = products.filter((product) => productMentions(allText, product));
-  if (!matches.length) return 'Preciso confirmar o produto e o valor com a equipe antes de fechar o pedido.';
+  if (!matches.length) return { text: 'Preciso confirmar o produto e o valor com a equipe antes de fechar o pedido.' };
   const payment = paymentMethodFromTexts(customerTexts);
   let totalCents = 0;
   const summary = [];
+  const items = [];
   for (const product of matches) {
     const quantity = quantityForProduct(customerTexts, product);
     const activeVariants = (product.variants || []).filter((variant) => variant.active !== false);
@@ -103,17 +104,21 @@ function orderConfirmation(products, customerTexts, profile) {
     const selectedVariant = activeVariants.find((variant) => normalize(variant.name) && normalizedTexts.includes(normalize(variant.name)));
     const price = Number(selectedVariant?.price ?? product.price);
     if (!quantity || !Number.isFinite(price) || price <= 0 || (activeVariants.length > 0 && !selectedVariant)) {
-      return 'Preciso confirmar a variação e o preço do produto com a equipe antes de fechar o valor.';
+      return { text: 'Preciso confirmar a variação e o preço do produto com a equipe antes de fechar o valor.' };
     }
-    totalCents += Math.round(price * 100) * quantity;
-    summary.push(`${quantity} ${quantity === 1 ? 'unidade' : 'unidades'} de ${product.name}`);
+    const unitPriceCents = Math.round(price * 100);
+    totalCents += unitPriceCents * quantity;
+    const variantText = selectedVariant ? ` (${selectedVariant.name})` : '';
+    summary.push(`${quantity} ${quantity === 1 ? 'unidade' : 'unidades'} de ${product.name}${variantText}`);
+    items.push({ product_id: product.id, variant_id: selectedVariant?.id ?? null, quantity, unit_price_cents: unitPriceCents });
   }
   let discountedCents = totalCents;
+  let discountCents = 0;
   let discountText = '';
   if (payment === 'PIX') {
     const discount = configuredPixDiscount(profile);
     if (discount) {
-      const discountCents = discount.type === 'percent'
+      discountCents = discount.type === 'percent'
         ? Math.min(totalCents, Math.round(totalCents * discount.value / 100))
         : Math.min(totalCents, discount.value);
       discountedCents -= discountCents;
@@ -121,10 +126,14 @@ function orderConfirmation(products, customerTexts, profile) {
     }
   }
   const depositCents = Math.ceil(discountedCents / 2);
-  return `Confirmando: ${summary.join(', ')}; pagamento via ${payment || 'a combinar'}. Total${discountText}: ${money(discountedCents)}. Sinal de 50%: ${money(depositCents)}. Está correto?`;
+  return { text: `Confirmando: ${summary.join(', ')}; pagamento via ${payment || 'a combinar'}. Total${discountText}: ${money(discountedCents)}. Sinal de 50%: ${money(depositCents)}. Está correto?`, items, discountCents, totalCents: discountedCents, payment };
 }
 
-function isConfirmationReply(text) {
+function orderConfirmation(products, customerTexts, profile) {
+  return orderConfirmationData(products, customerTexts, profile).text;
+}
+
+export function isConfirmationReply(text) {
   return /^(?:sim|(?:sim )?(?:confirmo|confirmado|correto|isso (?:mesmo|msm)|pode seguir|pode fazer|fechado|esta certo|pode confirmar))$/.test(normalize(text));
 }
 
@@ -132,16 +141,32 @@ function isRejectionReply(text) {
   return /^(?:n[aã]o|est[aá] errado|corrige|precisa corrigir|muda)(?:\b|[.!\s])/i.test(String(text || '').trim());
 }
 
-export function catalogPriceReply({ currentText = '', products = [], companyProfile = {} } = {}) {
+export function catalogAvailabilityReply({ currentText = '', products = [] } = {}) {
+  const normalized = normalize(currentText);
+  const inquiry = normalized.match(/\b(?:voces\s+|vcs\s+)?(?:faz(?:em|e)?|produz(?:em|e)?|trabalha(?:m)?\s+com|tem|vende(?:m)?)\s+([^?!.]+)\??$/);
+  if (!inquiry) return '';
+  const subject = inquiry[1].trim();
+  if (!products.length || !subject || /^(?:entrega|retirada|orcamento|pedido|pagamento|arte|prazo|impressao|personaliza(?:cao|coes)|personalizados?|brindes?|produtos?|servicos?)\b/i.test(subject)) return '';
+  const subjectWords = new Set(subject.split(/\s+/));
+  const knownProduct = products.some((product) => normalize(product?.name).split(' ')
+    .filter((word) => word.length > 2 && !PRODUCT_WORDS.has(word) && !/\d/.test(word))
+    .some((word) => subjectWords.has(word) || subjectWords.has(word.endsWith('s') ? word : `${word}s`)));
+  if (knownProduct) return '';
+  return 'Não fazemos.';
+}
+
+export function catalogPriceReply({ currentText = '', contextTexts = [], products = [], companyProfile = {} } = {}) {
   const text = String(currentText || '');
   const normalized = normalize(text);
   const asksPrice = /\bquanto\s+(?:fica|ficam|custa|custam|sai|saem|da|dao)\b|\b(?:fica|ficam|custa|custam|sai|saem|da|dao)\s+quanto\b|\b(?:qual|quais)\s+(?:e\s+)?(?:o\s+)?(?:preco|valor|total)\b|\b(?:me\s+passa|me\s+diz|manda)\s+(?:o\s+)?(?:preco|valor|total)\b/.test(normalized);
   if (!asksPrice) return '';
-  const matches = products.filter((product) => productMentions(text, product));
+  const customerTexts = [...(Array.isArray(contextTexts) ? contextTexts : [contextTexts]), text].map((value) => String(value || '')).filter(Boolean);
+  const context = customerTexts.join('\n');
+  const matches = products.filter((product) => productMentions(context, product));
   if (!matches.length) return '';
   let totalCents = 0;
   for (const product of matches) {
-    const quantity = quantityForProduct([text], product);
+    const quantity = quantityForProduct(customerTexts, product);
     const activeVariants = (product.variants || []).filter((variant) => variant.active !== false);
     const selectedVariant = activeVariants.find((variant) => normalize(variant.name) && normalized.includes(normalize(variant.name)));
     const price = Number(selectedVariant?.price ?? product.price);

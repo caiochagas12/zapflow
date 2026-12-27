@@ -2,11 +2,15 @@
 type: object
 status: verified
 universe: live
-revision: 3b4d158577c87b52371826a3caa7e0142580fc57
-verified: 2026-12-15
+revision: 134e5a3f5cc04aefab181c13942179ee6aa9e66d
+verified: 2026-12-23
 ---
 # Conversa, mensagem e persistência
 
 A conversa é identificada pelo contato. SQLite guarda mensagens ligadas por contact_id, remetente, nome do agente, corpo e metadados. O atendimento lê as últimas 12 em ordem cronológica. O agrupamento de entradas consecutivas lê até 20 e para no primeiro remetente diferente de cliente. O temporizador existe em memória. [db:202](../../../server/db.mjs) · [ai:613](../../../server/ai.mjs) · [inbound:214](../../../server/inbound.mjs) · [inbound:265](../../../server/inbound.mjs)
 
 **Impacto previsto.** Mudar a identidade da conversa afeta histórico, agrupamento e pausa. O Single-agent implementado preserva o histórico e o agrupamento atuais.
+
+Mensagem com imagem guarda só `imageUrl` e os metadados da legenda; o conteúdo binário permanece na pasta privada da unidade. No turno multimodal, Ollama recebe a imagem em base64 no campo `images`. Uma nova tentativa recupera o arquivo salvo pelo URL interno, sem depender de payload em memória ou enviar base64 ao banco. [mídia](../../../server/media-storage.mjs) · [entrada](../../../server/inbound.mjs) · [EVAL](../../../scripts/test-ai-image-context.mjs)
+
+O follow-up da checklist de orçamento usa um temporizador de 12 segundos ancorado na última mensagem persistida após a confirmação da foto. Antes de enviar, verifica a âncora e a pausa do contato; mensagem nova, resposta de equipe ou pausa tornam o temporizador obsoleto. Um temporizador por contato/unidade evita duplicação. Em simulação, persiste `checklistFollowup` com `simulated: true` e não chama transporte. [EVAL](../../../scripts/test-clara-checklist-followup.mjs)

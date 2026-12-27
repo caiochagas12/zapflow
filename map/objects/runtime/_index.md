@@ -2,6 +2,7 @@
 # Runtime
 
 - [Perfil e skills do agente](agent-and-skills.md) (verified)
+- [Runtime persistente do pedido da Clara](clara-order-runtime.md) (pending)
 - [Orçamento comercial](commercial-proposal.md) (verified)
 - [Conversa, mensagem e persistência](conversation-and-message.md) (verified)
 - [Aprovação humana comercial](human-approval.md) (verified)

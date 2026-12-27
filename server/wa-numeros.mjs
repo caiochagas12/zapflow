@@ -24,6 +24,9 @@ import { handleInboundMessage, recordOutgoingFromPhone } from './inbound.mjs';
 import { mensagemDaMidia } from './midia-recebida.mjs';
 import { transcribeAudio } from './transcribe.mjs';
 import { contatoPorTelefone } from './telefone.mjs';
+import { dataUrlDaMidia, pastaDeMidia } from './media-storage.mjs';
+
+export { pastaDeMidia };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
@@ -278,12 +281,6 @@ export function pastaDaSessao(unidadeId, numeroId) {
 export function temSessao(unidadeId, numeroId) {
   return fs.existsSync(path.join(pastaDaSessao(unidadeId, numeroId), 'creds.json'));
 }
-/** Mídia recebida: cada unidade na própria pasta (a principal mantém a de sempre). */
-export function pastaDeMidia(unidadeId) {
-  if (EM_MEMORIA) return path.join(RAIZ, 'media', String(unidadeId).replace(/[^\w-]/g, ''));
-  return unidadeId === ID_UNIDADE_PRINCIPAL ? path.join(DATA_DIR, 'media') : path.join(DATA_DIR, 'unidades', String(unidadeId).replace(/[^\w-]/g, ''), 'media');
-}
-
 export function estadoDoProcesso(unidadeId, numeroId) {
   const e = processos.get(chave(unidadeId, numeroId));
   return e ? { status: e.status, erro: e.erro, usuario: e.usuario, pid: e.proc?.pid || null, reinicios: e.reinicios } : null;
@@ -375,6 +372,7 @@ async function receberDoQr(numero, m) {
   if (m.lid) rememberJid(m.telefone, m.remoteJid);
   let texto = String(m.texto || '');
   let meta = {};
+  let imageDataUrl = '';
   let semTexto = false;
   if (!texto.trim()) {
     const md = m.midia || { kind: 'erro' };
@@ -389,7 +387,10 @@ async function receberDoQr(numero, m) {
     const r = mensagemDaMidia(md, { transcription });
     texto = r.text;
     meta = r.meta;
-    semTexto = !r.hasText;
+    if (md.kind === 'image' && md.arquivo && !md.unverified && !md.grandeDemais && /^image\/(?:jpeg|png|webp)$/i.test(md.mimetype || '')) {
+      imageDataUrl = dataUrlDaMidia(md.arquivo, md.mimetype, pastaDeMidia(unidadeAtualId()));
+    }
+    semTexto = !r.hasText && !imageDataUrl;
   }
   await handleInboundMessage({
     phone: m.telefone,
@@ -397,6 +398,7 @@ async function receberDoQr(numero, m) {
     text: texto,
     waId: m.waId,
     meta,
+    imageDataUrl,
     skipAutomation: semTexto,
     numeroId: numero.id,
     respostaAutomatica: Boolean(numero.resposta_automatica),

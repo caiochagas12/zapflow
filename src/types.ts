@@ -239,6 +239,7 @@ export interface OrderItem {
   responsible_id?: string | null;
   responsible_name?: string | null;
   logistics_state?: 'retirada' | 'entrega' | 'entregue' | 'preparacao';
+  logistics_display_state?: 'em_andamento' | 'retirada' | 'entrega' | 'entregue' | 'preparacao';
   delivery_address?: string | null;
   delivery_instructions?: string | null;
   sort_order?: number;

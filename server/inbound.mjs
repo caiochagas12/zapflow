@@ -355,7 +355,7 @@ async function replyWithAi(contactId, text, send, options = {}) {
   try {
     const approvalId = options.approvalId || null;
     const inputText = options.resumeText || pendingClientText(contactId) || text;
-    const reply = await processIncomingMessage(contactId, inputText, { live: true, isCurrent: current, approvalId, contextFromRowid: options.contextFromRowid, excludeMessageIds: options.excludeMessageIds, imageDataUrl: options.imageDataUrl });
+    const reply = await processIncomingMessage(contactId, inputText, { live: true, operational: !options.simulated, isCurrent: current, approvalId, contextFromRowid: options.contextFromRowid, excludeMessageIds: options.excludeMessageIds, imageDataUrl: options.imageDataUrl });
     const finalHandoffIsCurrent = () => reply?.handoffToHuman
       && (aiTurn.get(key) || 0) === ticket
       && !updatedSince(contactId, anchor);
@@ -497,7 +497,7 @@ export async function retryFailedAiTurn(contactId, failureMessageId, send, { aut
       return { ok: false, messageId: failure.id, replyText: failure.body, sent: false, error: resent.reason || 'Falha no envio pelo WhatsApp.' };
     }
     const excluded = recent.filter(message => message.sender === 'client' && classifyScopeReview(message.body)).map(message => message.id);
-    const reply = await processIncomingMessage(contactId, originalText, { live: !simulated, excludeMessageIds: [failure.id, ...excluded], isCurrent: current, approvalId });
+    const reply = await processIncomingMessage(contactId, originalText, { live: !simulated, operational: !simulated, excludeMessageIds: [failure.id, ...excluded], isCurrent: current, approvalId });
     if (!reply?.replyText) {
       if (approvalId) markContinuation(approvalId, 'failed', reply?.messageId || null);
       else if (reply?.messageId) db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.retryResolved', json('true')) WHERE id = ?").run(reply.messageId);

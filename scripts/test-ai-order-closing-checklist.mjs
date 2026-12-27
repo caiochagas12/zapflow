@@ -63,6 +63,7 @@ try {
   result = await processIncomingMessage(contactId, 'Sim, confirmo.');
   assert.equal(result?.replyText, 'Pedido confirmado. Vou passar para a equipe continuar.');
   assert.equal(result?.handoffToHuman, true, 'a confirmação explícita é repassada para a equipe');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE contact_id=?').get(contactId).n, 0, 'a simulação não cria pedido operacional');
   const finalReply = db.prepare("SELECT body FROM messages WHERE contact_id = ? AND sender = 'ai' ORDER BY rowid DESC LIMIT 1").get(contactId);
   assert.equal(finalReply?.body, result.replyText, 'a confirmação final fica persistida na conversa');
   assert.equal(db.prepare('SELECT ai_paused_until FROM contacts WHERE id = ?').get(contactId)?.ai_paused_until, '9999-12-31T23:59:59.999Z', 'após a confirmação a conversa é pausada para a equipe');

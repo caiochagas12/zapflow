@@ -1,6 +1,3 @@
-// Campo de escolher cliente por busca (no lugar do <select> com todos os clientes).
-// Com 10 mil clientes um <select> vira uma lista infinita e trava o celular; aqui a pessoa
-// digita parte do nome, telefone, e-mail ou documento e vê no máximo LIMITE resultados.
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 
@@ -23,6 +20,7 @@ export function BuscaCliente({
   disabled,
   detalhe,
   ariaLabel = 'Cliente',
+  buscarSomenteAoDigitar = false,
 }: {
   clientes: ClienteBusca[];
   valor: string;
@@ -35,6 +33,8 @@ export function BuscaCliente({
   /** Texto pequeno ao lado do nome na lista (etapa, telefone, valor…). */
   detalhe?: (c: ClienteBusca) => string;
   ariaLabel?: string;
+  /** Oculta resultados até a pessoa começar a digitar. */
+  buscarSomenteAoDigitar?: boolean;
 }) {
   const id = useId();
   const [texto, setTexto] = useState('');
@@ -51,7 +51,7 @@ export function BuscaCliente({
   );
   const { achados, total } = useMemo(() => {
     const q = normal(texto.trim());
-    if (!q) return { achados: clientes.slice(0, LIMITE), total: clientes.length };
+    if (!q) return buscarSomenteAoDigitar ? { achados: [], total: 0 } : { achados: clientes.slice(0, LIMITE), total: clientes.length };
     const termos = q.split(/\s+/).map((t) => (/^\+?[\d\s().-]+$/.test(t) ? t.replace(/\D/g, '') || t : t));
     const r: ClienteBusca[] = [];
     let n = 0;
@@ -64,7 +64,7 @@ export function BuscaCliente({
     // Quem começa com o que foi digitado vem antes.
     r.sort((a, b) => Number(!normal(a.name).startsWith(q)) - Number(!normal(b.name).startsWith(q)));
     return { achados: r, total: n };
-  }, [texto, indice, clientes]);
+  }, [texto, indice, clientes, buscarSomenteAoDigitar]);
 
   useEffect(() => setAtivo(0), [texto]);
   useEffect(() => {
@@ -87,7 +87,7 @@ export function BuscaCliente({
     setTexto('');
     setAberto(false);
   };
-  const opcoes: (ClienteBusca | null)[] = rotuloVazio && !texto.trim() ? [null, ...achados] : achados;
+  const opcoes: (ClienteBusca | null)[] = buscarSomenteAoDigitar && !texto.trim() ? [] : rotuloVazio && !texto.trim() ? [null, ...achados] : achados;
 
   const teclas = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') {
@@ -116,7 +116,7 @@ export function BuscaCliente({
         className="input busca-cli-campo"
         role="combobox"
         aria-label={ariaLabel}
-        aria-expanded={aberto}
+        aria-expanded={aberto && opcoes.length > 0}
         aria-controls={`${id}-lista`}
         aria-autocomplete="list"
         aria-activedescendant={aberto && opcoes.length ? `${id}-${ativo}` : undefined}
@@ -138,7 +138,7 @@ export function BuscaCliente({
           <X size={14} />
         </button>
       )}
-      {aberto && !disabled && (
+      {aberto && !disabled && (!buscarSomenteAoDigitar || Boolean(texto.trim())) && (
         <ul className="busca-cli-lista" role="listbox" id={`${id}-lista`} ref={lista}>
           {opcoes.map((c, i) => (
             <li
