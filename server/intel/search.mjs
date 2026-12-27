@@ -1,3 +1,4 @@
+import { schedulePeriodic } from '../shutdown.mjs';
 /**
  * Hybrid Search — FTS5 + embeddings locais (sempre) + API embed se BYOK.
  */
@@ -364,4 +365,4 @@ function indexarNaCarga() {
 }
 if (process.env.NODE_ENV === 'test') indexarNaCarga();
 // Depois da subida o banco exige unidade: a indexação da carga é da unidade principal.
-else setTimeout(() => naUnidade(unidadeAtualId(), indexarNaCarga), 1500).unref?.();
+else schedulePeriodic(() => naUnidade(unidadeAtualId(), indexarNaCarga), 1500, null);

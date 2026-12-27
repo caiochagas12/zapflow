@@ -64,3 +64,6 @@ Require zero unexplained rows. The two synthetic issues are not an operational a
 ## 5. Decision record
 
 Capture UTC timestamps, operator and approver, old/new digests, backup ID and checksum, unit list, manifest and log locations, exceptions, restore time, abort deadline, queue offsets, last old and first new write, GO/NO-GO, rollback outcome and observation sign-off. Store sensitive evidence in the approved restricted location.
+
+## Parada segura da foundation (P3)
+Antes de manutenção, bloquear novas entradas, pausar automações e desconectar QR sem apagar a sessão. Usar docker stop -t 40; prazo interno 30 s. Confirmar saída 0, log de shutdown concluído e integridade dos bancos antes de reiniciar/backup. Exit 1 ou 137 significa drenagem não confirmada: manter bloqueio de entradas, revisar trabalho pendente e consistência, não declarar sucesso. A instalação antiga ainda não tem o tratador e exige quiescência antes de parar. O ensaio não homologa WhatsApp/LLM reais ativos.

@@ -1,3 +1,4 @@
+import { schedulePeriodic, deferBackground } from './shutdown.mjs';
 // Regras "quando → então" (V2, Fase 2: Construtor). A empresa monta as automações dela.
 //
 // QUANDO (gatilho):
@@ -292,7 +293,7 @@ aoRegistrarEvento((ev) => {
   if (!EVENTOS.has(ev.tipo) || ev.autor?.origem === 'regra') return;
   const unidadeId = unidadeAtualId();
   pendentes += 1;
-  setImmediate(() =>
+  deferBackground(() =>
     naUnidade(unidadeId, () =>
       aoEvento(ev)
         .catch((e) => console.warn('[regras]', e.message))
@@ -349,8 +350,7 @@ export function iniciarRodadaDeRegras() {
     for (const id of idsDasUnidadesAtivas())
       await naUnidade(id, () => rodarRegrasDeTempo()).catch((e) => console.warn('[regras] unidade', id, e.message));
   };
-  setTimeout(rodar, 30_000).unref?.();
-  setInterval(rodar, 30 * 60_000).unref?.();
+  schedulePeriodic(rodar, 30_000, 30 * 60_000);
 }
 
 export function registerRegrasRoutes(app) {

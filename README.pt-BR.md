@@ -211,7 +211,7 @@ docker build -t zapflow .
 docker run -d --name zapflow --restart unless-stopped -p 4180:4180 -v zapflow-data:/app/data zapflow
 ```
 
-Abra <http://127.0.0.1:4180>. Para parar e iniciar de novo: `docker stop zapflow` e `docker start zapflow`. Os dados continuam no volume `zapflow-data`.
+Abra <http://127.0.0.1:4180>. Para parar e iniciar de novo: `docker stop -t 40 zapflow` e `docker start zapflow`. Antes de reiniciar, confirme código de saída 0 e o log de shutdown concluído. Pause entradas e desconecte números QR antes da parada; prazo de drenagem de 30 s, reservado timeout Docker de 40 s. Código diferente de 0 exige revisão de integridade e operações pendentes. Os dados continuam no volume `zapflow-data`.
 
 **No Dokploy:** crie um serviço do tipo **Application**, escolha **GitHub** como fonte e informe `https://github.com/matheusmongarde/zapflow`. O Dokploy acha o `Dockerfile` sozinho. Coloque a porta do container `4180`, ligue um domínio com HTTPS pelo proxy da plataforma e adicione um volume persistente com destino **`/app/data`**.
 

@@ -454,6 +454,12 @@ export async function pararNumero(unidadeId, numeroId, { apagarSessao = false } 
   return { ok: true };
 }
 
+export async function pararNumerosParaShutdown() {
+  const ativos = [...processos.values()].filter(e => e.proc || (!e.parado && !e.saiu));
+  await Promise.all(ativos.map(e => pararNumero(e.unidadeId, e.numeroId)));
+  if (ativos.length) throw new Error('Shutdown com números QR ativos não homologado; revisar entrega e sessões antes de retomar.');
+}
+
 /** Para todos os números de uma unidade (unidade arquivada). */
 export async function pararUnidade(unidadeId) {
   await Promise.all([...processos.values()].filter((e) => e.unidadeId === unidadeId).map((e) => pararNumero(unidadeId, e.numeroId)));

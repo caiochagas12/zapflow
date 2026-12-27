@@ -1,3 +1,4 @@
+import { deferBackground } from './shutdown.mjs';
 // Pacotes de sessões (V2).
 //
 // - Um item do catálogo pode ser um pacote ("10 sessões"): products.pacote_sessoes.
@@ -164,7 +165,7 @@ function aoCriarContrato(contratoId) {
 aoRegistrarEvento((ev) => {
   if (ev.tipo !== 'contrato.criado' || !ev.entidade?.id) return;
   const unidade = unidadeAtualId();
-  setImmediate(() =>
+  deferBackground(() =>
     naUnidade(unidade, () => {
       try {
         aoCriarContrato(ev.entidade.id);

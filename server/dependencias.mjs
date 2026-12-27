@@ -1,3 +1,4 @@
+import { deferBackground } from './shutdown.mjs';
 // Dependência entre processos (V2, R-PRO-22): uma etapa pode esperar outro processo, inclusive de
 // outro cliente (ex.: "Instalar no cliente B" espera "Fabricar o lote" do pedido A).
 //
@@ -193,7 +194,7 @@ let sincronizando = false;
 aoRegistrarEvento((ev) => {
   if (!GATILHOS.has(ev.tipo) || sincronizando) return;
   const unidade = unidadeAtualId();
-  setImmediate(() =>
+  deferBackground(() =>
     naUnidade(unidade, () => {
       sincronizando = true;
       try {

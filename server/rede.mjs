@@ -304,6 +304,13 @@ export function bancoDaUnidade(unidadeId) {
   return abrirBancoDaUnidade(unidadeId);
 }
 
+export function fecharBancosParaShutdown() {
+  for (const conn of conexoes.values()) conn.close();
+  conexoes.clear();
+  bancoPrincipal.close();
+  redeDb.close();
+}
+
 export function fecharBancoDaUnidade(unidadeId) {
   const conn = conexoes.get(unidadeId);
   // Banco em memória (testes) some ao fechar; arquivada já não abre de qualquer jeito.
