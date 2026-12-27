@@ -1,4 +1,4 @@
-import { BANCO_EM_MEMORIA, db, getSettingDaUnidade } from './db.mjs';
+import { BANCO_EM_MEMORIA, db, getSettingDaUnidade, uid } from './db.mjs';
 import { paymentChoiceFromText } from './ai-order-checklist.mjs';
 
 export function claraAutonomousOrderAllowedInLab() {
@@ -6,6 +6,24 @@ export function claraAutonomousOrderAllowedInLab() {
 }
 
 const normalize = (value) => String(value || '').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '');
+
+export function pauseClaraCancellationForReview(contactId, messageId, text) {
+  if (!claraAutonomousOrderAllowedInLab()) return false;
+  if (!/\b(?:cancel(?:ar|a|e|amento|ei|ad[oa])|desist(?:i|o|ir|encia|indo)|reembols(?:o|ar|e|ado)|estorn(?:o|ar|e|ado)|devolucao|devolver|devolva|nao quero mais)\b|\b(?:sinal|dinheiro|valor)\b.{0,50}\b(?:de volta|volta)\b/.test(normalize(text))) return false;
+  const now = new Date().toISOString();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare('UPDATE contacts SET ai_paused_until=? WHERE id=?').run('9999-12-31T23:59:59.999Z', contactId);
+    db.prepare("INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'note', 'Clara', ?, ?, ?)").run(
+      uid('msg'), contactId, 'Solicitação de cancelamento, desistência ou reembolso. A equipe deve revisar antes de qualquer decisão. Nenhum pedido ou pagamento foi alterado.',
+      JSON.stringify({ claraCancellationReview: true, internal: true, relatedMessageId: messageId }), now);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  return true;
+}
 
 /** Persistent working state for the active mug order. Stable rules stay in catalog/company settings. */
 export function readClaraOrderRuntime(contactId) {

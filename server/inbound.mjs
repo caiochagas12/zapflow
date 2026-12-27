@@ -10,6 +10,7 @@ import { claimApprovalContinuation, consumeApproval, getApproval, markContinuati
 import { finishOperationalSend, operationalGuardrailBlock, reserveOperationalSend, waitOperationalSpacing } from './operational-guardrails.mjs';
 import { listCatalogProducts } from './catalog-v3.mjs';
 import { nextOrderChecklistReply } from './ai-order-checklist.mjs';
+import { pauseClaraCancellationForReview } from './clara-order-runtime.mjs';
 
 const FUSO = 'America/Sao_Paulo';
 
@@ -683,6 +684,7 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   const scopeReview = await reviewInbound(contact.id, body, inboundId, imageDataUrl);
   if (scopeReview?.scopeReview) return { contactId: contact.id, paused: true, scopeReview: true };
   if (scopeReview?.alreadyPaused) return { contactId: contact.id, paused: true };
+  if (pauseClaraCancellationForReview(contact.id, inboundId, body)) return { contactId: contact.id, paused: true, cancellationReview: true };
 
   // O cliente respondeu algo que o sistema perguntou (aprovação, aceite, nota): registra antes de qualquer automação.
   // Vale mesmo com um atendente na conversa: é a decisão do cliente, não uma conversa.

@@ -79,6 +79,22 @@ try {
   assert.deepEqual(snapshot(), beforeOff, 'default-off leaves all business tables unchanged');
   assert.ok(db.prepare("SELECT id FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.orderClosingHandoff')=1").get(offStart.contactId));
   setSetting('clara_autonomous_order_enabled', true);
+  const cancellationCases = ['Quero cancelar e receber o sinal de volta.', 'Desisti do pedido.', 'Quero reembolso.', 'Pode estornar o sinal?', 'Nao quero mais a caneca.', 'Desisto.', 'Cancele meu pedido.', 'Devolva meu dinheiro.'];
+  for (const [index, text] of cancellationCases.entries()) {
+    const responses = [];
+    const sendTurn = (body, suffix) => handleInboundMessage({ phone: '556600001' + String(40 + index).padStart(3, '0'), name: 'EVAL cancelamento', text: body, waId: 'cancel-review-' + index + '-' + suffix, send: async message => (responses.push(message), { sent: true }) });
+    const started = await sendTurn('Quero 10 canecas personalizadas.', 'start');
+    const before = snapshot();
+    const count = responses.length;
+    const modelCalls = calls.length;
+    const result = await sendTurn(text, 'cancel');
+    assert.equal(result.paused, true, 'cancelamento deve pausar para revisao humana');
+    assert.equal(responses.length, count, 'sem resposta automatica sobre cancelamento');
+    assert.equal(calls.length, modelCalls, 'sem decisao do modelo');
+    assert.ok(db.prepare("SELECT id FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraCancellationReview')=1").get(started.contactId));
+    await sendTurn('Sim, confirmo.', 'after-cancel');
+    assert.deepEqual(snapshot(), before, 'cancelamento e confirmacao posterior nao alteram tabelas comerciais');
+  }
   calls.length = 0;
   db.prepare("INSERT INTO messages (id, contact_id, sender, body, meta_json, created_at) VALUES (?, ?, 'client', ?, '{}', ?)").run(uid('msg'), contactId, 'Minha ideia é usar a aquarela original.', now);
   await turn('Quero 10 canecas personalizadas. A ideia é uma ilustração botânica minimalista, com as folhas desenhadas pela minha filha; usar verde sálvia e o nome dela no verso.', 'eval-clara-creative-1');
@@ -125,6 +141,15 @@ try {
   await turn('Sim, confirmo.', 'eval-clara-confirm-replay');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE contact_id = ?').get(contactId).n, 1, 'repetir confirmação não duplica o pedido');
   assert.equal(calls.length, 0, 'fluxo de checklist e resumo determinístico não depende de resposta inventada do modelo');
+
+  const beforeCancel = snapshot();
+  const sentBeforeCancel = sent.length;
+  const resultCancel = await turn('Quero cancelar meu pedido e receber meu sinal de volta.', 'confirmed-cancel-review');
+  assert.equal(resultCancel.cancellationReview, true);
+  assert.deepEqual(snapshot(), beforeCancel, 'pedido confirmado e financeiro ficam intactos');
+  assert.equal(sent.length, sentBeforeCancel, 'sem decisao automatica sobre reembolso');
+  assert.ok(db.prepare("SELECT id FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraCancellationReview')=1").get(contactId));
+  assert.equal(calls.length, 0);
 
   const otherPhone = '556600000098';
   const other = (text, waId, image = false) => handleInboundMessage({
