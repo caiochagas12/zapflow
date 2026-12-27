@@ -28,12 +28,29 @@ async function request(config, suffix, method = 'GET', body) {
   }
 }
 
+function validSandboxDocument(value) {
+  if (typeof value !== 'string' || !/^[\d./-]+$/.test(value)) return false;
+  const digits = value.replace(/\D/g,'');
+  if (!/^(\d{11}|\d{14})$/.test(digits) || /^(\d)\1+$/.test(digits)) return false;
+  const n = [...digits].map(Number);
+  const base = n.slice(0,-2);
+  const check = (values,weights) => {
+    const r = values.reduce((sum,d,i)=>sum+d*weights[i],0)%11;
+    return r < 2 ? 0 : 11-r;
+  };
+  const w = digits.length===11 ? [10,9,8,7,6,5,4,3,2] : [5,4,3,2,9,8,7,6,5,4,3,2];
+  const first = check(base,w);
+  const second = check([...base,first], [digits.length===11 ? 11 : 6,...w]);
+  return n.at(-2)===first && n.at(-1)===second;
+}
+
 export async function verifySandboxCustomer(config) {
   const customer = await request(config, '/customers/' + encodeURIComponent(config.customerId));
   if (!customer || customer.id !== config.customerId || customer.externalReference !== 'zapflow-clara-test' ||
       customer.notificationDisabled !== true || customer.email || customer.phone || customer.mobilePhone || customer.additionalEmails) {
     fail('Use um cliente fictício do Sandbox com referência zapflow-clara-test, sem email/telefone e notificações desativadas.');
   }
+  if (!validSandboxDocument(customer.cpfCnpj)) fail('Complete o CPF ou CNPJ de teste no cliente fictício do Asaas Sandbox antes de gerar a cobrança.');
 }
 
 export async function createSandboxPayment(config, intent, dueDate) {
@@ -57,6 +74,29 @@ export async function findSandboxPayment(config, intent) {
 export async function getSandboxPayment(config, paymentId) {
   if (!validId(paymentId, 'pay_')) fail('Identificador de cobrança inválido.');
   return request(config, '/payments/' + encodeURIComponent(paymentId));
+}
+
+export async function getSandboxPixQr(config,paymentId) {
+  if (!validId(paymentId,'pay_')) fail('Identificador de cobrança inválido.');
+  const qr = await request(config, '/payments/' + encodeURIComponent(paymentId) + '/pixQrCode');
+  const {encodedImage,payload,expirationDate} = qr || {};
+  if (typeof encodedImage !== 'string' || encodedImage.length > 700000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encodedImage) ||
+      typeof payload !== 'string' || payload.length > 2048 || !/^000201[\x20-\x7e]+6304[0-9a-fA-F]{4}$/.test(payload) ||
+      typeof expirationDate !== 'string' || !/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})?$/.test(expirationDate)) fail('QR Pix Sandbox inválido; consulte a cobrança.');
+  const png = Buffer.from(encodedImage,'base64');
+  if (png.toString('base64') !== encodedImage || png.length < 24 ||
+      !png.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) || png.toString('ascii',12,16)!=='IHDR' ||
+      png.readUInt32BE(16)<1 || png.readUInt32BE(16)>2048 || png.readUInt32BE(20)<1 || png.readUInt32BE(20)>2048) fail('Imagem QR Pix Sandbox inválida.');
+  let crc=0xffff;
+  for (const c of payload.slice(0,-4)) {
+    crc^=c.charCodeAt(0)<<8;
+    for(let i=0;i<8;i++) crc=((crc&0x8000)?(crc<<1)^0x1021:crc<<1)&0xffff;
+  }
+  if(crc!==Number.parseInt(payload.slice(-4),16)) fail('Código Pix Sandbox inválido.');
+  const iso=expirationDate.replace(' ','T');
+  const expiry=new Date(/[+-]\d{2}:\d{2}$|Z$/.test(iso)?iso:iso+'-03:00');
+  if(!Number.isFinite(expiry.getTime())||expiry.getTime()<=Date.now()) fail('QR Pix Sandbox expirado; consulte a cobrança.');
+  return {encodedImage,payload,expiresAt:expiry.toISOString()};
 }
 
 export async function confirmSandboxPayment(config, paymentId) {

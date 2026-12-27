@@ -1,6 +1,6 @@
 import { db, aoAbrirUnidade, uid } from './db.mjs';
 import { registerEntryPayment, registerEntryRefund } from './finance-v3.mjs';
-import { claraPixRequestAllowed, readClaraPixIntent, confirmClaraPixSimulation, syncClaraAsaasSandbox, confirmClaraAsaasSandboxTest } from './clara-pix-homologation.mjs';
+import { claraPixRequestAllowed, readClaraPixIntent, confirmClaraPixSimulation, syncClaraAsaasSandbox, readClaraAsaasSandboxQr, confirmClaraAsaasSandboxTest } from './clara-pix-homologation.mjs';
 const toCents = (value) => Math.round(Number(value || 0) * 100);
 
 const TERMS = new Set(['upfront_50', 'upfront_100', 'delivery_100', 'custom']);
@@ -148,6 +148,14 @@ export function registerOrderFinancialRoutes(app) {
     if (!claraPixRequestAllowed(req) || !canSeeOrderFinance(req)) return res.status(403).json({ ok: false, error: 'Asaas Sandbox não autorizado.' });
     try { const claraPix = await syncClaraAsaasSandbox(req.params.id, req.authUser.id); res.json({ ok: true, ...orderFinancialSummary(req.params.id), claraPix }); }
     catch (err) { res.status(err.statusCode || 409).json({ ok: false, error: err.statusCode ? err.message : 'Consulta Sandbox inconclusiva; revise a cobrança.' }); }
+  });
+  app.post('/api/orders/:id/clara-asaas-qr', async (req, res) => {
+    res.set('Cache-Control','no-store');
+    if (!claraPixRequestAllowed(req) || !canSeeOrderFinance(req)) return res.status(403).json({ ok:false, error:'Asaas Sandbox não autorizado.' });
+    try {
+      const {claraPix,pixQr}=await readClaraAsaasSandboxQr(req.params.id,req.authUser.id);
+      res.json({ok:true,...orderFinancialSummary(req.params.id),claraPix,pixQr});
+    } catch(err) { res.status(err.statusCode||409).json({ok:false,error:err.statusCode?err.message:'QR Sandbox indisponível; consulte a cobrança.'}); }
   });
   app.post('/api/orders/:id/clara-asaas-confirm-test', async (req, res) => {
     if (!claraPixRequestAllowed(req) || !canSeeOrderFinance(req)) return res.status(403).json({ ok: false, error: 'Asaas Sandbox não autorizado.' });

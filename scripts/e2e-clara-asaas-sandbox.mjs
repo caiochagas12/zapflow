@@ -36,8 +36,20 @@ try {
   const generated=await financial();
   assert.equal(generated.depositOutstandingCents,13750);assert.equal(generated.claraPix.providerStatus,'PENDING');
   if(out)await page.screenshot({path:path.join(out,'01-asaas-pendente.png')});
+  await sheet.getByRole('button',{name:'Exibir QR Pix de teste',exact:true}).click();
+  await expect(sheet.getByAltText('QR Code Pix Sandbox de teste')).toBeVisible();
+  await expect(sheet.getByLabel('Pix copia e cola de teste')).toHaveValue(/^000201/);
+  await ctx.grantPermissions(['clipboard-read','clipboard-write'],{origin:base});
+  await sheet.getByRole('button',{name:'Copiar código de teste',exact:true}).click();
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),await sheet.getByLabel('Pix copia e cola de teste').inputValue());
+  await expect(sheet.getByText('Código de teste copiado.',{exact:true})).toBeVisible();
+  if(out){
+    await sheet.getByAltText('QR Code Pix Sandbox de teste').scrollIntoViewIfNeeded();
+    await sheet.getByAltText('QR Code Pix Sandbox de teste').locator('..').screenshot({path:path.join(out,'04-asaas-qr-teste.png')});
+  }
   await sheet.getByRole('button',{name:'Confirmar pagamento de teste no Asaas',exact:true}).click();
   await expect(sheet.getByText('Sinal recebido no Sandbox:',{exact:false})).toContainText('137,50');
+  await expect(sheet.getByAltText('QR Code Pix Sandbox de teste')).toHaveCount(0);
   const verified=await financial();
   assert.equal(verified.receivedCents,13750);assert.equal(verified.depositOutstandingCents,0);assert.equal(verified.outstandingCents,13750);
   if(out)await page.screenshot({path:path.join(out,'02-asaas-sinal-recebido.png')});
@@ -47,6 +59,6 @@ try {
   await expect(notice).toBeVisible({timeout:12000});
   await expect(notice).toContainText('Sinal recebido');
   if(out)await page.screenshot({path:path.join(out,'03-asaas-aviso.png')});
-  console.log('PASS Chromium: gerar cobrança mock Asaas, confirmar teste, reconciliar, saldo e aviso.');
+  console.log('PASS Chromium: cobrar, visualizar QR, copiar código, confirmar, reconciliar saldo e aviso.');
 } finally {await browser.close();}
 
