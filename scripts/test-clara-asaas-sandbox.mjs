@@ -76,7 +76,7 @@ try {
       assert.equal(f.claraPix.status,'confirmed');assert.equal(f.receivedCents,13750);assert.equal(f.outstandingCents,13750);
     }
     assert.equal(orders(principal).length,0);assert.equal(orders(other).length,0);
-    assert.equal((await api('/api/avisos',{unit})).json.avisos.filter(n=>n.titulo.includes('Sinal recebido')).length,4);
+    assert.equal((await api('/api/avisos',{unit})).json.avisos.filter(n=>n.titulo.includes('Sinal recebido')).length,5);
     const cards=naUnidade(unit,()=>db.prepare("SELECT * FROM clara_pix_intents WHERE billing_type='CREDIT_CARD'").all());
     const captured=cards.find(c=>c.provider_status==='CONFIRMED'&&c.status==='pending');
     assert.ok(captured);
@@ -85,6 +85,10 @@ try {
     const {assertProductionAuthorized}=await import('../server/order-financial-workflow.mjs');
     assert.doesNotThrow(()=>naUnidade(unit,()=>assertProductionAuthorized(captured.order_id,'em_producao')));
     assert.ok(cards.some(c=>c.status==='confirmed'&&c.provider_status==='REVIEW'));
+    const feeEntries=snapshot(unit).fin_entries.filter(e=>e.origin_type==='asaas_card_fee');
+    assert.equal(feeEntries.length,2);assert.equal(feeEntries.reduce((sum,e)=>sum+e.paid_cents,0),654);
+    assert.equal(cards.filter(c=>c.settled_net_cents===13673).length,2);
+    assert.equal(cards.filter(c=>c.settled_net_cents===14000).length,1);
     console.log('PASS: cobranças recebidas, saldo e avisos persistiram após reinício; nenhuma chamada ao provedor no restart do EVAL.');
     process.exit(0);
   }
@@ -257,6 +261,7 @@ try {
   cardPayment.status='CONFIRMED';
   cf=(await sync(cardId)).json;
   assert.equal(cf.cardCaptured,true);
+  assert.equal(cf.claraPix.netReceivedCents,null);assert.equal(cf.claraPix.feeCents,null);
   assert.equal(cf.receivedCents,0,'captura nao e saldo recebido');
   assert.equal(cf.outstandingCents,28000);
   assert.equal(cf.claraPix.checkoutUrl,undefined);
@@ -275,11 +280,30 @@ try {
   const approval=await api('/api/orders/'+cardId+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}});
   assert.equal(approval.status,200);
   const moved=await moveCard();assert.equal(moved.status,200,JSON.stringify(moved));assert.equal(orders(unit).find(o=>o.id===cardId).op_stage,'em_producao');
+  const balance=async()=>{const r=await api('/api/finance/v3/accounts',{unit});assert.equal(r.status,200);return r.json.accounts.reduce((sum,a)=>sum+a.balanceCents,0);};
+  const overview=async()=>{const r=await api('/api/finance/v3/overview',{unit});assert.equal(r.status,200);return r.json;};
+  const beforeCardBalance=await balance();
+  const beforeDre=await overview();
+  assert.equal(snapshot(unit).fin_entries.filter(e=>e.origin_type==='asaas_card_fee').length,0,'sem taxa antes de RECEIVED');
   cardPayment.status='RECEIVED';
   cf=(await sync(cardId)).json;
+  assert.equal(cf.claraPix.netReceivedCents,13673,'liquidação deve expor o líquido observado');
+  assert.equal(cf.claraPix.feeCents,327);
+  const feeEntries=()=>snapshot(unit).fin_entries.filter(e=>e.origin_type==='asaas_card_fee');
+  assert.equal(feeEntries().length,1);
+  assert.equal(feeEntries()[0].entry_type,'expense');
+  assert.equal(feeEntries()[0].paid_cents,327);
+  assert.equal(feeEntries()[0].status,'paid');
+  assert.equal(feeEntries()[0].fee_cents,0,'não contabilizar taxa duas vezes na DRE');
+  assert.equal(await balance(),beforeCardBalance+13673);
+  const afterDre=await overview();
+  assert.equal(Math.round((afterDre.summary.cashFlowNetBrl-beforeDre.summary.cashFlowNetBrl)*100),13673);
+  assert.equal(Math.round((afterDre.summary.paidExpensesBrl-beforeDre.summary.paidExpensesBrl)*100),327);
+  assert.equal(Math.round((afterDre.dre.operatingExpensesBrl-beforeDre.dre.operatingExpensesBrl)*100),327);
   assert.equal(cf.receivedCents,14000);assert.equal(cf.outstandingCents,14000);
   assert.equal(cf.claraPix.capturedAt,capturedAt);
   await sync(cardId);
+  assert.equal(feeEntries().length,1);assert.equal(await balance(),beforeCardBalance+13673);
   assert.equal(snapshot(unit).fin_entry_payments.filter(p=>p.entry_id===snapshot(unit).clara_pix_intents.find(i=>i.order_id===cardId).entry_id).length,1);
   cardPayment.status='CHARGEBACK_REQUESTED';
   assert.equal((await sync(cardId)).status,409);
@@ -325,11 +349,73 @@ try {
   const persistGen=await sync(persist.order.id);assert.equal(persistGen.status,200);
   fixture.payments.get(persistGen.json.claraPix.providerPaymentId).status='CONFIRMED';
   assert.equal((await sync(persist.order.id)).json.cardCaptured,true);
-  const visual=await createOrder('Cartao visual','Vou pagar no cartão de crédito');
+  const {checkedSandboxPayment}=await import('../server/asaas-sandbox.mjs');
+  const checkedIntent=snapshot(unit).clara_pix_intents.find(i=>i.order_id===cardId);
+  const validPayment={...cardPayment,status:'RECEIVED'};
+  for (const netValue of [undefined,null,'136.73',-1,0,140.01,136.731]) {
+    assert.throws(()=>checkedSandboxPayment({...validPayment,netValue},checkedIntent,asaasSandboxConfig()),/líquido/);
+  }
+  assert.throws(()=>checkedSandboxPayment({...validPayment,split:[{walletId:'fake'}]},checkedIntent,asaasSandboxConfig()),/repasse/);
+  assert.throws(()=>checkedSandboxPayment({...validPayment,anticipated:true},checkedIntent,asaasSandboxConfig()),/repasse/);
+  const invalidFee=await createOrder('Cartao taxa ausente','Crédito');
+  const invalidFeeGen=await sync(invalidFee.order.id);assert.equal(invalidFeeGen.status,200);
+  const invalidFeePayment=fixture.payments.get(invalidFeeGen.json.claraPix.providerPaymentId);
+  invalidFeePayment.status='RECEIVED';delete invalidFeePayment.netValue;
+  const feeBefore=feeEntries().length,balanceBeforeInvalid=await balance();
+  assert.equal((await sync(invalidFee.order.id)).status,409);
+  assert.equal((await financial(invalidFee.order.id)).json.receivedCents,0);
+  assert.equal(feeEntries().length,feeBefore);assert.equal(await balance(),balanceBeforeInvalid);
+  const rollback=await createOrder('Cartao taxa rollback','Crédito');
+  const rollbackGen=await sync(rollback.order.id);assert.equal(rollbackGen.status,200);
+  fixture.payments.get(rollbackGen.json.claraPix.providerPaymentId).status='RECEIVED';
+  const rollbackIntent=snapshot(unit).clara_pix_intents.find(i=>i.order_id===rollback.order.id);
+  const rollbackBalance=await balance();
+  naUnidade(unit,()=>db.exec("CREATE TRIGGER eval_fee_rollback BEFORE INSERT ON fin_entries WHEN NEW.origin_type='asaas_card_fee' BEGIN SELECT RAISE(ABORT,'EVAL rollback da taxa'); END"));
+  try {assert.equal((await sync(rollback.order.id)).status,409);}
+  finally {naUnidade(unit,()=>db.exec('DROP TRIGGER eval_fee_rollback'));}
+  assert.equal((await financial(rollback.order.id)).json.receivedCents,0);
+  assert.equal(snapshot(unit).fin_entry_payments.filter(p=>p.entry_id===rollbackIntent.entry_id).length,0);
+  assert.equal(feeEntries().length,feeBefore);assert.equal(await balance(),rollbackBalance);
+    const zero=await createOrder('Cartao taxa zero','Crédito');
+  const zeroGen=await sync(zero.order.id);const zeroPayment=fixture.payments.get(zeroGen.json.claraPix.providerPaymentId);
+  zeroPayment.netValue=140;zeroPayment.status='RECEIVED';
+  const zeroSync=await sync(zero.order.id);assert.equal(zeroSync.status,200);
+  assert.equal(zeroSync.json.claraPix.feeCents,0);assert.equal(zeroSync.json.claraPix.netReceivedCents,14000);
+  assert.equal(feeEntries().length,feeBefore);
+  const zeroBalance=await balance();
+  zeroPayment.netValue=139.99;
+  assert.equal((await sync(zero.order.id)).status,409);
+  assert.equal((await financial(zero.order.id)).json.cardReview,true);
+  assert.equal(feeEntries().length,feeBefore);assert.equal(await balance(),zeroBalance);
+  const legacy=await createOrder('Cartao taxa visual','Crédito');
+  const legacyGen=await sync(legacy.order.id);assert.equal(legacyGen.status,200);
+  const legacyPayment=fixture.payments.get(legacyGen.json.claraPix.providerPaymentId);
+  const legacyIntent=snapshot(unit).clara_pix_intents.find(i=>i.order_id===legacy.order.id);
+  const {registerEntryPayment}=await import('../server/finance-v3.mjs');
+  const legacyAt=new Date().toISOString();
+  naUnidade(unit,()=>{
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      registerEntryPayment(legacyIntent.entry_id,{amount_cents:14000,method:'credito',paid_at:legacyAt,note:'[TESTE] Asaas Sandbox: asaas_sandbox:'+legacyIntent.provider_payment_id,actor:'clara-pix-asaas_sandbox:fixture'});
+      db.prepare("UPDATE clara_pix_intents SET status='confirmed',confirmed_at=?,captured_at=?,payment_reference=?,confirmed_by='fixture',provider_status='RECEIVED' WHERE order_id=?").run(legacyAt,legacyAt,'asaas_sandbox:'+legacyIntent.provider_payment_id,legacy.order.id);
+      db.exec('COMMIT');
+    }catch(e){db.exec('ROLLBACK');throw e;}
+  });
+  legacyPayment.status='RECEIVED';
+  const legacyGrossBalance=await balance();
+  assert.equal((await financial(legacy.order.id)).json.claraPix.feeCents,null);
+  const legacySync=await sync(legacy.order.id);assert.equal(legacySync.status,200,JSON.stringify(legacySync));
+  assert.equal(legacySync.json.receivedCents,14000);assert.equal(legacySync.json.outstandingCents,14000);
+  assert.equal(legacySync.json.claraPix.feeCents,327);
+  assert.equal(await balance(),legacyGrossBalance-327);
+  await sync(legacy.order.id);assert.equal(await balance(),legacyGrossBalance-327);
+  assert.equal(feeEntries().length,feeBefore+1);
+  assert.equal(snapshot(unit).fin_entry_payments.filter(p=>p.entry_id===legacyIntent.entry_id).length,1);
+    const visual=await createOrder('Cartao visual','Vou pagar no cartão de crédito');
   assert.equal((await financial(visual.order.id)).json.claraPix?.billingType,'CREDIT_CARD');
   assert.deepEqual(snapshot(principal),mainBefore);assert.deepEqual(snapshot(other),otherBefore);
   assert.equal(fixture.modelCalls,0);
-  console.log('PASS: Pix somente RECEIVED; cartão crédito CONFIRMED libera sem baixa, RECEIVED liquida uma vez, revisão e cancelamento bloqueiam, link validado, opt-in e isolamento.');
+  console.log('PASS: Pix preservado; cartão aprovado sem baixa, sinal bruto R$140, taxa R$3,27, caixa líquido R$136,73, DRE, taxa zero, divergência, legado e idempotência.');
   process.exit(0);
 } catch(error){console.error(error);process.exit(1);}
 
