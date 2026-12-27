@@ -74,3 +74,11 @@ Referências: [OWASP LLM01:2026](https://genai.owasp.org/llm2026/llm012026-promp
 Comando **manual**, somente após autorização para usar o modelo local: `npm run test:clara-eval -- --model=<modelo-local>`. Não é pré-requisito para os testes determinísticos da CI. O nome histórico “EVAL 50” não é uma contagem garantida; os totais são calculados na execução.
 
 A reconciliação inicial não importa persistência automática de pedidos, mudanças de estoque, financeiro ou interface. Nenhum atendimento real é necessário.
+
+## Trajectory Evals simulados (quality gate)
+
+O [avaliador de dez jornadas](../../scripts/test-clara-trajectories.mjs) percorre o fluxo real de entrada e de decisões humanas com dados sintéticos, SQLite em memória, transporte falso e respostas de provedor programadas. Cada passo verifica resposta e persistência, quantidade de chamadas e ausência de efeitos em pedido, estoque e Financeiro. O relatório JSON informa a primeira divergência, tempo, uso sintético e medição de tokens, histórico de retries e custo indisponível como nulo. Gasto de API da simulação é zero; esses números não medem um modelo real.
+
+Cenários: T01 contexto; T02 pagamento sem conversão de pergunta em escolha; T03 catálogo, variante e centavos (inclui plural de palavras terminadas em -al); T04 anexo inválido e upload válido com OCR; T05 autorização humana e catálogo alterado; T06 fronteiras de confiança; T07 retries e envio ambíguo; T08 repasse e retomada; T09 isolamento entre contatos e unidades; T10 replay/idempotência. Asserções críticas não são compensadas por médias.
+
+`npm run test:clara-trajectories` executa todos; `npm run test:clara-trajectories -- --case=T03` repete uma jornada. A descoberta de `npm test` inclui o arquivo automaticamente. A CI instala Tesseract por+eng, e a falta de OCR na CI reprova T04. Sem OCR local, o cenário de anexo bloqueado permanece testado, mas o upload positivo fica explicitamente inconclusivo; não substitui o teste real de imagem. Nenhum modelo pago nem WhatsApp real é acessado; pedidos autônomos e avaliação com modelo real ficam fora deste gate.
