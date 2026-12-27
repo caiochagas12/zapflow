@@ -283,6 +283,7 @@ app.post('/api/kanban/move', (req, res) => {
       override: Boolean(req.body?.override),
       overrideReason: String(req.body?.overrideReason || ''),
       expectedVersion: req.body?.expectedVersion ?? req.body?.aggregate_version,
+      reopenCompleted: req.body?.reopenCompleted === true,
     });
     res.json(out);
   } catch (err) {

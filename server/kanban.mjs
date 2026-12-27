@@ -10,7 +10,7 @@ import { logFinanceAudit, syncOrderToFinance } from './finance-v3.mjs';
 import { applyOrderStockLifecycle } from './catalog-v3.mjs';
 import { listOrderLines } from './order-lines.mjs';
 import { todasAsEtapas, funilDaEtapa, PRINCIPAL } from './funis.mjs';
-import { activeProductionStages, getProductionStages, recordProductionEvent, validateProductionCompletion, validateProductionTransition } from './production-workflow.mjs';
+import { activeProductionStages, getProductionStages, productionSummary, recordProductionEvent, validateProductionCompletion, validateProductionTransition } from './production-workflow.mjs';
 import { assertProductionAuthorized } from './order-financial-workflow.mjs';
 import { assertProductionAssetsReady } from './order-assets.mjs';
 
@@ -162,6 +162,7 @@ export function moveKanbanCard({
   override = false,
   overrideReason = '',
   expectedVersion,
+  reopenCompleted = false,
   skipTransaction = false,
 }) {
   if (!['commercial', 'operational'].includes(board)) {
@@ -292,18 +293,21 @@ export function moveKanbanCard({
     const err = new Error('O pedido foi alterado por outra pessoa. Atualize antes de mover.');
     err.statusCode = 409; err.code = 'ORDER_VERSION_CONFLICT'; err.currentVersion = Number(cur.aggregate_version || 1); throw err;
   }
-  const orderStageChanged = fromStage !== toStage;
+  const effectiveStage = productionSummary(entityId).order_stage;
+  const reopening = fromStage !== 'cancelado' && toStage !== 'concluido' && toStage !== 'cancelado' && (effectiveStage === 'concluido' || cur.logistics_state === 'entregue');
+  if (reopening && (reopenCompleted !== true || expectedVersion === undefined)) throw Object.assign(new Error('Confirme a reabertura do pedido concluído.'), { statusCode: 409, code: 'ORDER_REOPEN_CONFIRMATION_REQUIRED' });
+  const orderStageChanged = fromStage !== toStage || reopening;
   const itemLines = cur.production_mode === 'item' && orderStageChanged && fromStage !== 'cancelado' && toStage !== 'cancelado'
     ? listOrderLines(entityId).filter((line) => Number(line.cancelled_qty || 0) < Number(line.ordered_qty || 0))
     : [];
-  if (itemLines.length && new Set(itemLines.map((line) => line.production_stage || fromStage)).size > 1) {
+  if (!reopening && itemLines.length && new Set(itemLines.map((line) => line.production_stage || fromStage)).size > 1) {
     const err = new Error('As etapas dos itens divergem. Mova cada item separadamente antes de mover o pedido.');
     err.statusCode = 409;
     throw err;
   }
   if (itemLines.length) {
-    for (const line of itemLines) validateProductionTransition({ orderId: entityId, fromStage: line.production_stage || fromStage, toStage, override, overrideReason, actor });
-  } else validateProductionTransition({ orderId: entityId, fromStage, toStage, override, overrideReason, actor });
+    for (const line of itemLines) validateProductionTransition({ orderId: entityId, fromStage: reopening ? effectiveStage : line.production_stage || fromStage, toStage, override, overrideReason, actor });
+  } else validateProductionTransition({ orderId: entityId, fromStage: reopening ? effectiveStage : fromStage, toStage, override, overrideReason, actor });
   // Pedidos governados pelo R04 validam o sinal em qualquer entrada produtiva,
   // inclusive pelos IDs legados. Pedidos sem termos permanecem compatíveis.
   assertProductionAuthorized(entityId, toStage);
@@ -325,15 +329,25 @@ export function moveKanbanCard({
 
   let financeSyncNote = '';
   let stockRestored = false;
+  let reopenHistory = null;
 
   if (!skipTransaction) db.exec('BEGIN');
   try {
-    db.prepare('UPDATE orders SET op_stage = ?, sort_order = ?, aggregate_version = aggregate_version + 1, updated_at = ? WHERE id = ?').run(
+    db.prepare('UPDATE orders SET op_stage = ?, production_reopened = ?, sort_order = ?, aggregate_version = aggregate_version + 1, updated_at = ? WHERE id = ?').run(
       toStage,
+      reopening ? 1 : ['concluido', 'cancelado'].includes(toStage) ? 0 : cur.production_reopened || 0,
       insertAt,
       now,
       entityId
     );
+    if (reopening) {
+      if (cur.logistics_state === 'entregue') {
+        db.prepare("UPDATE orders SET logistics_state='preparacao', actual_delivery_at=NULL, delivery_recipient=NULL WHERE id=?").run(entityId);
+        db.prepare('INSERT INTO order_logistics_history (id, order_id, from_state, to_state, expected_delivery_at, actual_delivery_at, recipient, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(uid('log'), entityId, 'entregue', 'preparacao', cur.expected_delivery_at || null, cur.actual_delivery_at || null, cur.delivery_recipient || null, actor, now);
+      }
+      reopenHistory = recordKanbanHistory({ board, entityId, entityName: `${cur.customer_name} – ${cur.item_name}`, fromStage: effectiveStage, toStage, fromPosition, toPosition: insertAt, actor, note: 'Reabertura confirmada do pedido.', meta: { production: true, reopened: true } });
+    }
     for (const line of itemLines) {
       if (line.production_stage === toStage) continue;
       db.prepare('UPDATE order_lines SET production_stage=?, updated_at=? WHERE id=? AND order_id=?').run(toStage, now, line.id, entityId);
@@ -387,7 +401,7 @@ export function moveKanbanCard({
     }
 
     // Execução/confirmação de pedido: converte reserva em baixa definitiva (sem duplicar!)
-    if (toStage !== 'cancelado' && toStage !== 'recebido' && fromStage !== toStage) {
+    if (!reopening && toStage !== 'cancelado' && toStage !== 'recebido' && fromStage !== toStage) {
       const latestForStock = db.prepare('SELECT * FROM orders WHERE id = ?').get(entityId);
       const lines = listOrderLines(entityId);
       if (lines.length) {
@@ -438,7 +452,7 @@ export function moveKanbanCard({
 
   const updated = db.prepare('SELECT * FROM orders WHERE id = ?').get(entityId);
   // Garante vínculo no Financeiro (sempre pendente até confirmação real de pagamento)
-  if (toStage !== 'cancelado') {
+  if (!reopening && toStage !== 'cancelado') {
     try { syncOrderToFinance(updated); } catch {}
   }
 
@@ -449,8 +463,8 @@ export function moveKanbanCard({
 
   const stageChanged = fromStage !== toStage;
   const posChanged = fromPosition !== insertAt;
-  let historyEntry = null;
-  if (stageChanged || posChanged) {
+  let historyEntry = reopenHistory;
+  if (!reopening && (stageChanged || posChanged)) {
     const stageLabel = stageDef?.label || (toStage === 'cancelado' ? 'Cancelado' : toStage);
     historyEntry = recordKanbanHistory({
       board: 'operational',
@@ -477,6 +491,7 @@ export function moveKanbanCard({
     ok: true,
     board: 'operational',
     entity: updated,
+    production: productionSummary(entityId),
     financeEntry: finEntry || null,
     stockRestored,
     paymentNotice:
