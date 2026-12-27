@@ -8,15 +8,17 @@ const FIELD_PROMPTS = {
   especificacoes: 'Quais detalhes você quer definir para esse produto?',
 };
 
+const pluralFor = token => token.endsWith('s') ? token : token.endsWith('al') ? token.slice(0, -2) + 'ais' : token + 's';
+
 function aliasesFor(product) {
   const tokens = normalize(product?.name).split(' ').filter((token) => token.length > 2 && !PRODUCT_WORDS.has(token));
-  return tokens.flatMap((token) => [token, token.endsWith('s') ? token : `${token}s`]);
+  return tokens.flatMap((token) => [token, pluralFor(token)]);
 }
 
 function productMentions(text, product) {
   const words = normalize(text).split(' ');
   const productWords = normalize(product?.name).split(' ').filter((token) => token.length > 2 && !PRODUCT_WORDS.has(token));
-  return productWords.length > 0 && productWords.every((token) => words.includes(token) || words.includes(token.endsWith('s') ? token : `${token}s`));
+  return productWords.length > 0 && productWords.every((token) => words.includes(token) || words.includes(pluralFor(token)));
 }
 
 function quantityForProduct(customerMessages, product) {
