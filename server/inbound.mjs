@@ -1,3 +1,4 @@
+import { scheduleBackground, runBackground } from './shutdown.mjs';
 // Entrada única de mensagens do WhatsApp (Baileys/QR e API oficial/webhook).
 // Salva o contato e a mensagem, roda a resposta automática por regras
 // (palavra-chave, boas-vindas, fora do horário) e, se nada bater, a IA.
@@ -306,7 +307,7 @@ export function scheduleChecklistFollowup(contactId, send, { simulated = false }
   });
   if (!question || !/^(?:Qual quantidade voc[eê] precisa\?|Qual forma de pagamento voc[eê] prefere\?|Pode nos enviar a arte quando desejar\.)$/i.test(question)) return;
   const anchor = latestMessageRow(contactId);
-  const timer = setTimeout(async () => {
+  const timer = scheduleBackground(async () => {
     if (checklistFollowups.get(key)?.anchor !== anchor) return;
     checklistFollowups.delete(key);
     const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
@@ -389,7 +390,7 @@ async function replyWithAi(contactId, text, send, options = {}) {
     const pending = aiPending.get(key);
     if (pending) {
       aiPending.delete(key);
-      queueMicrotask(() => { void replyWithAi(pending.contactId, pending.text, pending.send, pending.options); });
+      queueMicrotask(() => runBackground(() => replyWithAi(pending.contactId, pending.text, pending.send, pending.options)));
     }
   }
 }
@@ -534,7 +535,7 @@ export async function retryFailedAiTurn(contactId, failureMessageId, send, { aut
     const pending = aiPending.get(key);
     if (pending) {
       aiPending.delete(key);
-      queueMicrotask(() => { void replyWithAi(pending.contactId, pending.text, pending.send, pending.options); });
+      queueMicrotask(() => runBackground(() => replyWithAi(pending.contactId, pending.text, pending.send, pending.options)));
     }
   }
 }
@@ -571,7 +572,7 @@ function scheduleAiReply(contactId, text, send, waitMs, options = {}) {
   const chaveTurno = `${unidadeAtualId()}:${contactId}`; // ids se repetem entre unidades
   const ticket = (aiTurn.get(chaveTurno) || 0) + 1;
   aiTurn.set(chaveTurno, ticket);
-  setTimeout(async () => {
+  scheduleBackground(async () => {
     if (aiTurn.get(chaveTurno) !== ticket) return; // chegou mensagem mais nova: ela responde
     try {
       await replyWithAi(contactId, text, send, options);

@@ -1,11 +1,12 @@
 import { comprimirMiddleware } from './comprimir.mjs';
+import { installShutdown, shutdownGate, schedulePeriodic, runBackground } from './shutdown.mjs';
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, localDate, setSetting, uid, fecharBoot, naUnidade, comUnidade, unidadeAtualId, versaoDosContatos } from './db.mjs';
-import { escolherUnidadeMiddleware, manterUnidade, conferirAcessoAUnidade, ID_UNIDADE_PRINCIPAL, idsDasUnidadesAtivas, ehDono, podeAbrirUnidade, redeDb } from './rede.mjs';
+import { escolherUnidadeMiddleware, manterUnidade, conferirAcessoAUnidade, ID_UNIDADE_PRINCIPAL, idsDasUnidadesAtivas, ehDono, podeAbrirUnidade, redeDb, fecharBancosParaShutdown } from './rede.mjs';
 import { registerRedeRoutes } from './rede-routes.mjs';
 import { registerEquipeRoutes } from './equipe-routes.mjs';
 import { exigirPermissaoMiddleware, filtrarBootstrap, filtrarMetricas, pode } from './permissoes.mjs';
@@ -35,7 +36,7 @@ import {
 } from './ai.mjs';
 import { NICHE_PACKS, queryDataJudProcess, auditLeadWebsite, runNutriAssessment } from './packs.mjs';
 import { connectWhatsApp, disconnectWhatsApp, sendWhatsAppAudio } from './baileys.mjs';
-import { numeroDoTelefone, pastaDeMidia, retomarNumerosDaUnidade } from './wa-numeros.mjs';
+import { numeroDoTelefone, pastaDeMidia, retomarNumerosDaUnidade, pararNumerosParaShutdown } from './wa-numeros.mjs';
 import { registerNumerosRoutes } from './wa-numeros-routes.mjs';
 import { registerMapaRoutes } from './mapa.mjs';
 import { registerOperacaoRoutes } from './operacao.mjs';
@@ -133,6 +134,7 @@ app.set('strict routing', true);
 const TRUST_PROXY = process.env.TRUST_PROXY || 'loopback, linklocal, uniquelocal';
 app.set('trust proxy', /^\d+$/.test(TRUST_PROXY) ? Number(TRUST_PROXY) : TRUST_PROXY === 'true' ? true : TRUST_PROXY);
 // Primeiro filtro: em qual unidade esta requisição roda (banco, configurações, tudo).
+app.use(shutdownGate);
 app.use(escolherUnidadeMiddleware);
 app.use(securityHeadersMiddleware);
 app.use(strictCorsMiddleware);
@@ -2232,7 +2234,7 @@ app.use((error, _req, res, _next) => {
 
 const HOST = process.env.HOST || '0.0.0.0';
 fecharBoot();
-app.listen(PORT, HOST, () => {
+const mainServer = app.listen(PORT, HOST, () => {
   console.log(`[ZapFlow OS] rodando em http://127.0.0.1:${PORT} (bind ${HOST})`);
   console.log(`[ZapFlow OS] MCP server em http://127.0.0.1:${PORT}/mcp`);
   // Depois de reiniciar (deploy, queda de energia), o WhatsApp por QR volta sozinho.
@@ -2240,7 +2242,7 @@ app.listen(PORT, HOST, () => {
   // Cada número por QR de cada unidade volta no próprio processo.
   if (process.env.NODE_ENV !== 'test') {
     let recovering = false;
-    setInterval(async () => {
+    schedulePeriodic(async () => {
       if (recovering) return;
       recovering = true;
       try {
@@ -2253,11 +2255,11 @@ app.listen(PORT, HOST, () => {
       } finally {
         recovering = false;
       }
-    }, 10000).unref();
+    }, null, 10000);
     for (const unidadeId of idsDasUnidadesAtivas()) {
       try {
         retomarNumerosDaUnidade(unidadeId);
-        void naUnidade(unidadeId, async () => {
+        runBackground(() => naUnidade(unidadeId, async () => {
           for (const approval of recoverInterruptedApprovals()) {
             await continueAfterHumanApproval(approval.id, (text) => {
               const contact = db.prepare('SELECT phone FROM contacts WHERE id = ?').get(approval.contactId);
@@ -2265,7 +2267,7 @@ app.listen(PORT, HOST, () => {
               return sendWhatsAppText(contact.phone, text, { typing: false });
             });
           }
-        });
+        }));
       } catch (err) {
         console.error('[whatsapp] não reconectou os números da unidade', unidadeId, err?.message || err);
       }
@@ -2274,9 +2276,11 @@ app.listen(PORT, HOST, () => {
 });
 
 // Aponte o proxy HTTPS público somente para esta porta opcional.
+let collectorServer;
 if (process.env.TRACKING_PUBLIC_PORT) {
   const collector = express();
   collector.disable('x-powered-by');
+  collector.use(shutdownGate);
   collector.use((req, res, next) => {
     const read = req.method === 'GET' && (req.path === '/t/sdk.js' || /^\/r\/[a-zA-Z0-9_-]+$/.test(req.path));
     const collect = ['POST', 'OPTIONS'].includes(req.method) && req.path === '/t/collect';
@@ -2286,5 +2290,7 @@ if (process.env.TRACKING_PUBLIC_PORT) {
   collector.use(express.json({ limit: '16kb',verify:captureTrackingBody }));
   collector.use((req, res) => req.body?.is_test ? res.sendStatus(403) : app(req, res));
   collector.use((error, _req, res, _next) => res.status(Number(error?.status) === 400 ? 400 : 500).type('text/plain').send('Requisição inválida.'));
-  collector.listen(Number(process.env.TRACKING_PUBLIC_PORT), process.env.TRACKING_PUBLIC_HOST || '127.0.0.1');
+  collectorServer = collector.listen(Number(process.env.TRACKING_PUBLIC_PORT), process.env.TRACKING_PUBLIC_HOST || '127.0.0.1');
 }
+
+installShutdown({ servers: [mainServer, ...(collectorServer ? [collectorServer] : [])], stopExternal: pararNumerosParaShutdown, closeDatabases: fecharBancosParaShutdown });

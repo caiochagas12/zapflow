@@ -40,9 +40,18 @@ jobs:
 
       - name: Sobrevive a reinício
         run: |
-          docker restart zapflow
+          docker stop -t 40 zapflow
+          test "$(docker inspect -f '{{.State.ExitCode}}' zapflow)" = 0
+          docker logs zapflow 2>&1 | grep -q '\[shutdown\] concluído'
+          docker start zapflow
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4180/api/auth/status >/dev/null && break; sleep 2; done
           curl -fsS http://127.0.0.1:4180/api/auth/status
+
+      - name: EVAL de encerramento com persistência e rede isolada
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,size=256m \
+            --mount "type=bind,source=$PWD/scripts/test-shutdown-http.mjs,target=/app/scripts/test-shutdown-http.mjs,readonly" \
+            --entrypoint node zapflow /app/scripts/test-shutdown-http.mjs
 
       - name: Healthcheck do Docker
         run: |

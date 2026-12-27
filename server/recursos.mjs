@@ -1,3 +1,4 @@
+import { schedulePeriodic, deferBackground } from './shutdown.mjs';
 // Recursos do processo (V2, Fase 4): materiais, compras, despesas, custo real, margem e parcela por etapa.
 //
 // - Materiais: quando o processo nasce de um item de contrato, a composição fotografada na venda vira
@@ -623,7 +624,7 @@ aoRegistrarEvento((ev) => {
   const unidade = unidadeAtualId();
   const processoId = ev.entidade.id;
   const etapaId = ev.depois?.etapaId;
-  setImmediate(() =>
+  deferBackground(() =>
     naUnidade(unidade, () => {
       try {
         const p = db.prepare('SELECT * FROM processos WHERE id = ?').get(processoId);
@@ -656,8 +657,7 @@ export function iniciarRodadaDeRecursos() {
       }
     }
   };
-  setTimeout(rodar, 90_000).unref?.();
-  setInterval(rodar, 30 * 60_000).unref?.();
+  schedulePeriodic(rodar, 90_000, 30 * 60_000);
 }
 
 // ── catálogo: o que acontece quando é vendido ────────────────────────────

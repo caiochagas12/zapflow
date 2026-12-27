@@ -1,3 +1,4 @@
+import { schedulePeriodic, deferBackground } from './shutdown.mjs';
 // Avisos da V2 (o sino): etapa atrasada, processo em risco, trava parada, cliente recebido de outra unidade.
 //
 // - Cada aviso nasce uma vez (chave única): a mesma etapa atrasada na mesma data não avisa de novo;
@@ -43,7 +44,7 @@ export function criarAviso({ chave, tipo, titulo, texto = '', clienteId = null, 
     .run(id, String(chave).slice(0, 300), tipo, String(titulo).slice(0, 200), String(texto).slice(0, 600), clienteId, processoId, responsavelId, new Date().toISOString());
   if (r.changes > 0) {
     const unidade = unidadeAtualId();
-    setImmediate(() =>
+    deferBackground(() =>
       naUnidade(unidade, () => avisarPorWhatsApp({ id, tipo, titulo: String(titulo).slice(0, 200), texto: String(texto).slice(0, 600), responsavelId, unidade })).catch?.((e) => console.warn('[avisos/whats]', e.message))
     );
   }
@@ -297,7 +298,6 @@ export function iniciarRodadaDeAvisos() {
         console.warn('[avisos] unidade', id, e.message);
       }
   };
-  setTimeout(rodar, 20_000).unref?.();
-  setInterval(rodar, 30 * 60_000).unref?.();
+  schedulePeriodic(rodar, 20_000, 30 * 60_000);
 }
 

@@ -1,3 +1,4 @@
+import { schedulePeriodic, deferBackground } from './shutdown.mjs';
 // Carteira e continuidade (V2, Fase 5).
 //
 // - Vendedor dono: cada cliente tem um, diferente de quem atende a conversa. Trocar fica no
@@ -626,7 +627,7 @@ aoRegistrarEvento((ev) => {
   const tipos = ['contrato.criado', 'proposta.aceita', 'processo.criado', 'processo.concluido', 'processo.cancelado', 'avaliacao.respondida', 'etapa.concluida'];
   if (!tipos.includes(ev.tipo) || !ev.clienteId) return;
   const unidade = unidadeAtualId();
-  setImmediate(() =>
+  deferBackground(() =>
     naUnidade(unidade, () => {
       try {
         // Quem fechou a venda vira o dono, se o cliente ainda não tem.
@@ -660,8 +661,7 @@ export function iniciarRodadaDaCarteira() {
   const rodar = async () => {
     for (const id of idsDasUnidadesAtivas()) await naUnidade(id, () => rodarCarteira()).catch((e) => console.warn('[carteira] unidade', id, e.message));
   };
-  setTimeout(rodar, 120_000).unref?.();
-  setInterval(rodar, 3 * 3600_000).unref?.();
+  schedulePeriodic(rodar, 120_000, 3 * 3600_000);
 }
 
 // ── rotas ────────────────────────────────────────────────────────────────

@@ -1342,13 +1342,13 @@ export function KanbanModule({
                             <div className="lead-foot">
                               {valueStage(o) === st.id && <span className="lead-valor">{fmtMoney(o.total_amount || 0)}</span>}
                               <div className="lead-acoes">
-                                <button className="lead-btn" type="button" title="Abrir orçamento para impressão" onClick={() => window.open(`/api/orders/${o.id}/documents/quotation`, '_blank', 'noopener,noreferrer')}>
+                                <button className="lead-btn" type="button" title="Abrir orçamento para impressão" onClick={(e) => { e.stopPropagation(); window.open(`/api/orders/${o.id}/documents/quotation`, '_blank', 'noopener,noreferrer'); }}>
                                   <FileText size={13} />
                                 </button>
-                                <button className="lead-btn" type="button" title="Abrir ordem de serviço — cliente" onClick={() => window.open(`/api/orders/${o.id}/documents/service-order`, '_blank', 'noopener,noreferrer')}>
+                                <button className="lead-btn" type="button" title="Abrir ordem de serviço — cliente" onClick={(e) => { e.stopPropagation(); window.open(`/api/orders/${o.id}/documents/service-order`, '_blank', 'noopener,noreferrer'); }}>
                                   <FileText size={13} />
                                 </button>
-                                <button className="lead-btn" type="button" title="Abrir ordem de serviço — interna" onClick={() => window.open(`/api/orders/${o.id}/documents/internal-service-order`, '_blank', 'noopener,noreferrer')}>
+                                <button className="lead-btn" type="button" title="Abrir ordem de serviço — interna" onClick={(e) => { e.stopPropagation(); window.open(`/api/orders/${o.id}/documents/internal-service-order`, '_blank', 'noopener,noreferrer'); }}>
                                   <FileText size={13} />
                                 </button>
                                 {!lines && prevOpStage && st.id !== 'cancelado' && (

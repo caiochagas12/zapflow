@@ -1,3 +1,4 @@
+import { schedulePeriodic, deferBackground } from './shutdown.mjs';
 // Cliente no loop (V2, Fase 3): aprovação de entregas, nota e NPS, status do processo.
 //
 // Aprovação:
@@ -277,18 +278,18 @@ aoRegistrarEvento((ev) => {
   if (ev.tipo === 'entregavel.aprovado' && lerAjuste('avaliacao.nota_entrega')) {
     const entregavelId = ev.depois?.entregavelId;
     const processoId = ev.entidade?.id;
-    setImmediate(() => {
+    deferBackground(() => {
       const x = db.prepare('SELECT nome FROM processo_entregaveis WHERE id = ?').get(entregavelId);
       if (!x) return;
-      pedirAvaliacao({ clienteId: ev.clienteId, processoId, tipo: 'entrega', ref: `entrega:${entregavelId}`, pergunta: `Obrigado por aprovar "${x.nome}"! De 0 a 10, quanto você ficou satisfeito com essa entrega?` }).catch((e) => console.warn('[avaliacao]', e.message));
+      return pedirAvaliacao({ clienteId: ev.clienteId, processoId, tipo: 'entrega', ref: `entrega:${entregavelId}`, pergunta: `Obrigado por aprovar "${x.nome}"! De 0 a 10, quanto você ficou satisfeito com essa entrega?` }).catch((e) => console.warn('[avaliacao]', e.message));
     });
   }
   if (ev.tipo === 'processo.concluido' && lerAjuste('avaliacao.nps')) {
     const processoId = ev.entidade?.id;
-    setImmediate(() => {
+    deferBackground(() => {
       const p = db.prepare('SELECT titulo FROM processos WHERE id = ?').get(processoId);
       if (!p) return;
-      pedirAvaliacao({ clienteId: ev.clienteId, processoId, tipo: 'nps', ref: `nps:${processoId}`, pergunta: `Terminamos “${p.titulo}”! 🎉 De 0 a 10, quanto você recomendaria a gente para um amigo?` }).catch((e) => console.warn('[nps]', e.message));
+      return pedirAvaliacao({ clienteId: ev.clienteId, processoId, tipo: 'nps', ref: `nps:${processoId}`, pergunta: `Terminamos “${p.titulo}”! 🎉 De 0 a 10, quanto você recomendaria a gente para um amigo?` }).catch((e) => console.warn('[nps]', e.message));
     });
   }
 });
@@ -392,8 +393,7 @@ export function iniciarRodadaDoClienteNoLoop() {
   const rodar = async () => {
     for (const id of idsDasUnidadesAtivas()) await naUnidade(id, () => rodarStatusSemanal()).catch((e) => console.warn('[status] unidade', id, e.message));
   };
-  setTimeout(rodar, 60_000).unref?.();
-  setInterval(rodar, 30 * 60_000).unref?.();
+  schedulePeriodic(rodar, 60_000, 30 * 60_000);
 }
 
 export function registerClienteNoLoopRoutes(app) {
