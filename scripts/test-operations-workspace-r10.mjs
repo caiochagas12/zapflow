@@ -136,7 +136,7 @@ try {
   await ok(`/api/orders/${pickupOrder.id}/production-exception`, { method: 'POST', body: { reason: 'Autorização isolada R10' } });
   await ok(`/api/production/orders/${pickupOrder.id}/progress`, { method: 'POST', body: { lineId: pickupOrder.items[0].id, completedQty: 1, cancelledQty: 0 } });
   let latestOrder = (await ok(`/api/operations/orders?q=${pickupOrder.id}`, undefined, vera)).orders.find((row) => row.id === pickupOrder.id);
-  let moved = await ok('/api/kanban/move', { method: 'POST', body: { board: 'operational', entityId: pickupOrder.id, toStage: 'preparo', expectedVersion: latestOrder.aggregate_version } });
+  let moved = await ok('/api/kanban/move', { method: 'POST', body: { board: 'operational', entityId: pickupOrder.id, toStage: 'preparo', expectedVersion: latestOrder.aggregate_version, override: true, reopenCompleted: true } });
   await ok('/api/kanban/move', { method: 'POST', body: { board: 'operational', entityId: pickupOrder.id, toStage: 'conferencia', expectedVersion: moved.entity.aggregate_version, override: true, overrideReason: 'Conferência de retirada R10' } });
   const readyForPickup = await ok('/api/operations/workspace', undefined, vera);
   assert.ok(readyForPickup.awaitingPickup.some((row) => row.id === pickupOrder.id), 'retirada aparece após concluir quantidade e conferência');

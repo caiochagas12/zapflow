@@ -29,6 +29,7 @@ export function initProductionWorkflowSchema() {
     "ALTER TABLE orders ADD COLUMN production_priority TEXT NOT NULL DEFAULT 'normal'",
     'ALTER TABLE orders ADD COLUMN deadline_at TEXT',
     "ALTER TABLE orders ADD COLUMN production_mode TEXT NOT NULL DEFAULT 'order'",
+    'ALTER TABLE orders ADD COLUMN production_reopened INTEGER NOT NULL DEFAULT 0',
   ]) { try { db.exec(sql); } catch {} }
   db.exec(`
     CREATE TABLE IF NOT EXISTS production_blockers (
@@ -96,7 +97,7 @@ function lineSummary(orderId) {
 }
 
 export function productionSummary(orderId) {
-  const order = db.prepare('SELECT op_stage, production_mode, aggregate_version FROM orders WHERE id=?').get(orderId);
+  const order = db.prepare('SELECT op_stage, production_mode, aggregate_version, production_reopened FROM orders WHERE id=?').get(orderId);
   const lines = lineSummary(orderId);
   const blockers = db.prepare("SELECT * FROM production_blockers WHERE order_id = ? AND status = 'open' ORDER BY created_at").all(orderId);
   const total = lines.reduce((n, l) => n + Number(l.ordered_qty || 0), 0);
@@ -104,13 +105,13 @@ export function productionSummary(orderId) {
   const complete = total > 0 && done >= total && lines.some((line) => Number(line.completed_qty || 0) > 0);
   return {
     mode: order?.production_mode || 'order',
-    order_stage: complete ? 'concluido' : order?.op_stage || 'recebido',
+    order_stage: complete && !order?.production_reopened && order?.op_stage !== 'cancelado' ? 'concluido' : order?.op_stage || 'recebido',
     aggregate_version: Number(order?.aggregate_version || 1),
     lines: lines.map((line) => ({
       ...line,
-      production_stage: line.remaining_qty === 0 && Number(line.completed_qty || 0) > 0
+      production_stage: !order?.production_reopened && line.remaining_qty === 0 && Number(line.completed_qty || 0) > 0
         ? 'concluido'
-        : line.production_stage || order?.op_stage || 'recebido',
+        : order?.production_reopened && order?.production_mode !== 'item' ? order.op_stage || 'recebido' : line.production_stage || order?.op_stage || 'recebido',
     })),
     blockers,
     total_qty: total,
@@ -165,9 +166,9 @@ export function moveProductionLine({ orderId, lineId, toStage, expectedVersion, 
       .run(toStage, new Date().toISOString(), lineId, orderId, order.op_stage || 'recebido', fromStage);
     if (!changed.changes) throw Object.assign(new Error('A etapa do item mudou. Atualize antes de mover.'), { statusCode: 409, code: 'ORDER_VERSION_CONFLICT' });
     recordProductionEvent({ orderId, lineId, fromStage, toStage, actor, reason: overrideReason });
-    const aligned = db.prepare('SELECT COUNT(*) AS count, COUNT(DISTINCT production_stage) AS stages, MIN(production_stage) AS stage FROM order_lines WHERE order_id=?').get(orderId);
+    const aligned = db.prepare('SELECT COUNT(*) AS count, COUNT(DISTINCT production_stage) AS stages, MIN(production_stage) AS stage FROM order_lines WHERE order_id=? AND (?=0 OR (cancelled_qty<ordered_qty AND NOT EXISTS (SELECT 1 FROM order_line_exchanges WHERE order_line_exchanges.order_id=order_lines.order_id AND original_line_id=order_lines.id)))').get(orderId, order.production_reopened || 0);
     if (aligned.count && aligned.stages === 1 && aligned.stage !== order.op_stage) {
-      db.prepare('UPDATE orders SET op_stage=? WHERE id=?').run(aligned.stage, orderId);
+      db.prepare("UPDATE orders SET op_stage=?, production_reopened=CASE WHEN ?='concluido' THEN 0 ELSE production_reopened END WHERE id=?").run(aligned.stage, aligned.stage, orderId);
       recordProductionEvent({ orderId, fromStage: order.op_stage, toStage: aligned.stage, actor, reason: 'Todos os itens alinhados na mesma etapa.' });
     }
     db.exec('COMMIT');
@@ -203,9 +204,9 @@ export function moveProductionStageGroup({ orderId, fromStage, toStage, expected
       if (!changed.changes) throw Object.assign(new Error('A etapa do item mudou. Atualize antes de mover.'), { statusCode: 409, code: 'ORDER_VERSION_CONFLICT' });
       recordProductionEvent({ orderId, lineId: line.id, fromStage, toStage, actor });
     }
-    const aligned = db.prepare('SELECT COUNT(*) AS count, COUNT(DISTINCT production_stage) AS stages, MIN(production_stage) AS stage FROM order_lines WHERE order_id=?').get(orderId);
+    const aligned = db.prepare('SELECT COUNT(*) AS count, COUNT(DISTINCT production_stage) AS stages, MIN(production_stage) AS stage FROM order_lines WHERE order_id=? AND (?=0 OR (cancelled_qty<ordered_qty AND NOT EXISTS (SELECT 1 FROM order_line_exchanges WHERE order_line_exchanges.order_id=order_lines.order_id AND original_line_id=order_lines.id)))').get(orderId, order.production_reopened || 0);
     if (aligned.count && aligned.stages === 1 && aligned.stage !== order.op_stage) {
-      db.prepare('UPDATE orders SET op_stage=? WHERE id=?').run(aligned.stage, orderId);
+      db.prepare("UPDATE orders SET op_stage=?, production_reopened=CASE WHEN ?='concluido' THEN 0 ELSE production_reopened END WHERE id=?").run(aligned.stage, aligned.stage, orderId);
       recordProductionEvent({ orderId, fromStage: order.op_stage, toStage: aligned.stage, actor, reason: 'Todos os itens alinhados na mesma etapa.' });
     }
     db.exec('COMMIT');

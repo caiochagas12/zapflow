@@ -88,14 +88,12 @@ interface Props {
 
 function boardLines(order: OrderItem) {
   if (order.op_stage !== 'cancelado' && order.production?.mode === 'item' && order.production.lines?.length) {
-    return order.production.lines;
+    return order.production.complete ? order.production.lines.filter(line => Number(line.cancelled_qty || 0) < Number(line.ordered_qty)) : order.production.lines;
   }
 }
 
 function effectiveOrderStage(order: OrderItem) {
-  return order.production?.complete && Number(order.production.finished_qty) > 0
-    ? 'concluido'
-    : order.op_stage;
+  return order.production?.order_stage || order.op_stage;
 }
 
 export function KanbanModule({
@@ -484,6 +482,12 @@ export function KanbanModule({
   ) => {
     const snapshotContacts = data.contacts;
     const snapshotOrders = data.orders;
+    const order = board === 'operational' ? snapshotOrders.find((o) => o.id === entityId) : undefined;
+    const reopening = !!order && !['concluido', 'cancelado'].includes(toStage) && (effectiveOrderStage(order) === 'concluido' || order.logistics_state === 'entregue');
+    if (reopening) {
+      const destination = operationalStages.find((stage) => stage.id === toStage)?.label || toStage;
+      if (!window.confirm(order.logistics_state === 'entregue' ? `Este pedido foi marcado como entregue. Retornar para ${destination}?` : `Este pedido foi concluído. Retornar para ${destination}?`)) return;
+    }
     setBusyId(entityId);
 
     // Atualização otimista imediata (preserva fluidez visual)
@@ -530,12 +534,13 @@ export function KanbanModule({
     }
 
     try {
-      const { response: res, out } = await sendStageMove('/api/kanban/move', 'POST', { board, entityId, toStage, toIndex, expectedVersion: board === 'operational' ? snapshotOrders.find((o) => o.id === entityId)?.aggregate_version : undefined });
+      const { response: res, out } = await sendStageMove('/api/kanban/move', 'POST', { board, entityId, toStage, toIndex, expectedVersion: order?.aggregate_version, reopenCompleted: reopening });
       if (!res.ok || !out.ok) {
         throw new Error(out.error || 'Não foi possível movimentar o registro.');
       }
+      if (reopening && out.production?.order_stage !== toStage) throw new Error('A etapa efetiva do pedido não mudou.');
       await reloadBootstrap();
-      emitZapFlowSync(['kanban', 'finance', 'customers', 'dashboard']);
+      emitZapFlowSync(['kanban', 'finance', 'customers', 'dashboard', 'operations']);
       if (historyOpen) await loadHistory();
 
       if (out.paymentNotice) {
@@ -555,6 +560,7 @@ export function KanbanModule({
   };
 
   const moveItemStageGroup = async (order: OrderItem, fromStage: string, toStage: string) => {
+    if (fromStage === 'concluido' && effectiveOrderStage(order) === 'concluido') return moveCard('operational', order.id, toStage);
     setBusyId(order.id);
     try {
       const response = await fetch(`/api/production/orders/${order.id}/stage-group`, {
