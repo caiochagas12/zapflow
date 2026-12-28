@@ -1341,7 +1341,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     ? checklistReply || 'Recebi a arte, obrigado.'
     : '';
   const missingOrderContextReply = missingOrderContextArtReply(text, hasKnownOrderContext);
-  let directReply = orderSupport.reply || deliveryCoverageReply || deadlineReply || explicitCardInquiry || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || imageConfirmedPrice || checklistReply || imageReceiptReply;
+  let directReply = orderSupport.reply || deliveryCoverageReply || deadlineReply || explicitCardInquiry || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || (confirming ? checklistReply : imageConfirmedPrice) || checklistReply || imageReceiptReply;
   let claraQuote;
   const orderModule = !approvalId && !approvalContext.pending.length && autonomousOrder && (directReply === closing || /^Confirmando:/i.test(checklistReply)) ? await import('./clara-operational-order.mjs') : null;
   if (orderModule && /^Confirmando:/i.test(checklistReply) && (directReply === checklistReply || orderModule.logisticsChoiceFromText(text))) {

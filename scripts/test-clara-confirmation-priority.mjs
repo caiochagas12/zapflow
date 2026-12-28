@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+if(process.env.NODE_ENV!=='test'||process.env.ZAPFLOW_TEST_MEMORY!=='1')throw new Error('Somente banco de teste isolado.');
+process.env.ZAPFLOW_TESTE_PASTA_WA=fs.mkdtempSync(path.join(os.tmpdir(),'clara-confirmation-priority-'));
+const {db,setSetting,unidadeAtualId}=await import('../server/db.mjs');
+const {createCatalogProduct}=await import('../server/catalog-v3.mjs');
+const {handleInboundMessage}=await import('../server/inbound.mjs');
+const {pastaDeMidia}=await import('../server/media-storage.mjs');
+await import('../server/kanban.mjs');
+await import('../server/operations-workspace.mjs');
+const png='iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAAAAABVicqIAAAAPUlEQVR4nO3NAQkAAAwDoPUvvbU4HLSA6YFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUTyPxkx2OsrwSn2FgAAAABJRU5ErkJggg==';
+const imageName='img_confirmation_fixture.png';
+const dir=pastaDeMidia(unidadeAtualId());
+fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,imageName),Buffer.from(png,'base64'));
+createCatalogProduct({name:'Caneca personalizada',price:28,unit:'un',item_type:'service',track_stock:false,category:'Personalizados'});
+setSetting('ai_config',{provider:'ollama',model:'qwen3.5:9b',baseUrl:'http://127.0.0.1:11434',autoReply:true});
+setSetting('agent_routing',{mode:'single',primaryAgentId:'ag_sdr'});
+setSetting('auto_reply_rules',{aiDebounceSec:0});
+setSetting('company_profile',{companyName:'Gráfica Horizonte',serviceRules:'Aceitamos Pix e cartões de crédito e débito. CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1-15 un. 24h; 16-30 un. 48h; 31-100 un. 72h. Desconto via PIX: R$ 5,00 por pedido.'});
+setSetting('clara_autonomous_order_enabled',true);
+const originalFetch=globalThis.fetch;
+let calls=0;
+globalThis.fetch=async()=>{calls++;throw new Error('Modelo não deve decidir confirmação de pedido.');};
+let index=0;const sent=[];
+const turn=(phone,text,image=false)=>handleInboundMessage({phone,name:'Cliente sintético',text,waId:'fixture-'+(++index),send:async message=>(sent.push(message),{sent:true}),...(image?{meta:{imageUrl:'/api/media/'+imageName},imageDataUrl:'data:image/png;base64,'+png}:{})});
+const count=()=>db.prepare('SELECT COUNT(*) n FROM orders').get().n;
+const start=count();
+let passes=0;
+try{
+  const a='556600000071';
+  await turn(a,'Quero 15 canecas personalizadas.');
+  await turn(a,'Segue a arte.',true);
+  await turn(a,'Pix');
+  await turn(a,'Vou retirar na loja.');
+  await turn(a,'Na verdade, 16');
+  assert.match(sent.at(-1),/Confirmando: 16 unidades.*443,00/s);
+  assert.equal(count(),start);
+  await turn(a,'Isso mesmo.');
+  try{
+    assert.equal(count(),start+1,'RED_CONFIRMATION_AFTER_ART: resumo confirmado não cria pedido');
+    assert.match(sent.at(-1),/Pedido confirmado/);
+    const contact=db.prepare('SELECT id FROM contacts WHERE phone=?').get(a).id;
+    const order=db.prepare('SELECT * FROM orders WHERE contact_id=?').get(contact);
+    assert.equal(order.deposit_required_cents,22150);
+    assert.equal(db.prepare('SELECT ordered_qty FROM order_lines WHERE order_id=?').get(order.id).ordered_qty,16);
+    await turn(a,'Isso mesmo.');
+    assert.equal(count(),start+1,'não duplica o pedido');
+    console.log('PASS RED_CONFIRMATION_AFTER_ART');passes++;
+  }catch(e){console.log('FAIL RED_CONFIRMATION_AFTER_ART '+e.message);}
+  const before=count(),b='556600000072';
+  await turn(b,'Quero 8 canecas personalizadas.');
+  await turn(b,'Segue a arte.',true);
+  await turn(b,'Isso mesmo.');
+  assert.equal(count(),before,'sem resumo confirmado não cria pedido');
+  assert.equal(calls,0);
+  console.log('PASS PRESERVE_NO_SUMMARY');passes++;
+}finally{globalThis.fetch=originalFetch;}
+if(passes!==2){console.log('FAIL_CONFIRMATION_PRIORITY '+passes+'/2');process.exit(1);}
+console.log('PASS_CONFIRMATION_PRIORITY 2/2');
