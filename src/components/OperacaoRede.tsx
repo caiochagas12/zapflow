@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowRight, ArrowUpDown, RefreshCw, Search } from 'lucide-react';
 import { abrirConversaNaUnidade, abrirUnidade, chamarRede } from '../lib/rede';
 
-type Alerta = { tipo: 'whatsapp' | 'espera' | 'fila' | 'meta'; texto: string };
+type Alerta = { tipo: 'whatsapp' | 'espera' | 'fila' | 'meta' | 'unidades'; texto: string };
 export type LinhaPlacar = {
   id: string;
   nome: string;
@@ -15,7 +15,6 @@ export type LinhaPlacar = {
   cidade: string;
   uf: string;
   esperando: number;
-  semDono: number;
   maisAntigo: string | null;
   respostaMin: number | null;
   fechados: number;
@@ -44,11 +43,13 @@ export type ItemFila = {
   nome: string;
   trecho: string;
   desde: string;
-  atendente: string | null;
-  meu: boolean;
   etapa: string;
   valor: number | null;
 };
+export function semAlertasDeDistribuicao(linhas: LinhaPlacar[]) {
+  return linhas.map((linha) => ({ ...linha, alertas: linha.alertas.filter((alerta) => alerta.tipo !== 'fila') }));
+}
+
 type Periodo = 'hoje' | '7d' | '30d';
 
 const num = (v: number) => v.toLocaleString('pt-BR');
@@ -113,7 +114,7 @@ export function PlacarRede({ onVerFila, onAbrirAqui, extra }: { onVerFila: (unid
   const carregar = useCallback(() => {
     pegar<{ unidades: LinhaPlacar[] }>(`/api/rede/operacao/placar?periodo=${periodo}`).then(
       (j) => {
-        setLinhas(j.unidades);
+        setLinhas(semAlertasDeDistribuicao(j.unidades));
         setErro('');
       },
       (e) => setErro((e as Error).message)
@@ -152,7 +153,6 @@ export function PlacarRede({ onVerFila, onAbrirAqui, extra }: { onVerFila: (unid
         cidade: '',
         uf: '',
         esperando: soma((l) => l.esperando),
-        semDono: soma((l) => l.semDono),
         maisAntigo: antigos[0] || null,
         respostaMin: respostas.length ? Math.round((respostas.reduce((a, b) => a + b, 0) / respostas.length) * 10) / 10 : null,
         fechados,
@@ -165,7 +165,7 @@ export function PlacarRede({ onVerFila, onAbrirAqui, extra }: { onVerFila: (unid
         whatsapp: { total: soma((l) => l.whatsapp.total), conectados: soma((l) => l.whatsapp.conectados) },
         meta: algum((l) => l.meta),
         podeMeta: false,
-        alertas: comProblema ? [{ tipo: 'fila', texto: `${comProblema} de ${us.length} ${us.length === 1 ? 'unidade pede' : 'unidades pedem'} atenção` }] : [],
+        alertas: comProblema ? [{ tipo: 'unidades', texto: `${comProblema} de ${us.length} ${us.length === 1 ? 'unidade pede' : 'unidades pedem'} atenção` }] : [],
         grupo: { unidades: us.length, comProblema },
       };
     });
@@ -192,14 +192,13 @@ export function PlacarRede({ onVerFila, onAbrirAqui, extra }: { onVerFila: (unid
   const t = doFiltro.reduce(
     (s, l) => ({
       esperando: s.esperando + l.esperando,
-      semDono: s.semDono + l.semDono,
       fechados: s.fechados + l.fechados,
       fechadoValor: s.fechadoValor + (l.fechadoValor || 0),
       mesa: s.mesa + (l.mesaValor || 0),
       problema: s.problema + (l.alertas.length ? 1 : 0),
       antigo: l.maisAntigo && (!s.antigo || l.maisAntigo < s.antigo) ? l.maisAntigo : s.antigo,
     }),
-    { esperando: 0, semDono: 0, fechados: 0, fechadoValor: 0, mesa: 0, problema: 0, antigo: null as string | null }
+    { esperando: 0, fechados: 0, fechadoValor: 0, mesa: 0, problema: 0, antigo: null as string | null }
   );
   const veValores = doFiltro.some((l) => l.fechadoValor !== null);
 
@@ -260,15 +259,15 @@ export function PlacarRede({ onVerFila, onAbrirAqui, extra }: { onVerFila: (unid
 
       <dl className="pg-resumo">
         <div className={t.esperando ? urgencia(t.antigo, agora) : ''}>
-          <dt>Esperando resposta</dt>
+          <dt>Aguardando resposta</dt>
           <dd className="num">{num(t.esperando)}</dd>
           <p>
             {t.esperando ? (
               <>
                 o mais antigo {espera(t.antigo, agora) === 'agora' ? 'chegou agora' : `há ${espera(t.antigo, agora)}`}
-                {t.semDono ? ` · ${t.semDono} sem atendente` : ''} ·{' '}
+                {' · '}
                 <button type="button" className="pg-link" onClick={() => onVerFila()}>
-                  ver a fila
+                  ver conversas
                 </button>
               </>
             ) : (
@@ -349,7 +348,7 @@ export function PlacarRede({ onVerFila, onAbrirAqui, extra }: { onVerFila: (unid
               </span>
               <span role="cell" className="pg-celula">
                 {l.esperando ? (
-                  <button type="button" className={`pg-espera ${urgencia(l.maisAntigo, agora)}`} onClick={() => onVerFila(l.grupo ? undefined : l.id)} title="Ver na fila">
+                  <button type="button" className={`pg-espera ${urgencia(l.maisAntigo, agora)}`} onClick={() => onVerFila(l.grupo ? undefined : l.id)} title="Ver conversas aguardando resposta">
                     <b className="num">{l.esperando}</b>
                     <small>{espera(l.maisAntigo, agora) === 'agora' ? 'agora' : `há ${espera(l.maisAntigo, agora)}`}</small>
                   </button>
@@ -486,7 +485,6 @@ export function FilaRede({ unidadeInicial, onAbrirAqui }: { unidadeInicial?: str
   const [total, setTotal] = useState(0);
   const [erro, setErro] = useState('');
   const [unidade, setUnidade] = useState(unidadeInicial || '');
-  const [soSemDono, setSoSemDono] = useState(false);
   const [q, setQ] = useState('');
   const [abrindo, setAbrindo] = useState('');
   const agora = useAgora();
@@ -525,7 +523,6 @@ export function FilaRede({ unidadeInicial, onAbrirAqui }: { unidadeInicial?: str
   const visiveis = (itens || []).filter(
     (i) =>
       (!unidade || i.unidadeId === unidade) &&
-      (!soSemDono || !i.atendente) &&
       (!busca || `${i.nome} ${i.trecho} ${i.unidade}`.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(busca))
   );
 
@@ -537,7 +534,7 @@ export function FilaRede({ unidadeInicial, onAbrirAqui }: { unidadeInicial?: str
       <div className="pg-barra">
         <label className="pg-busca">
           <Search size={15} aria-hidden />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar cliente ou mensagem" aria-label="Buscar na fila" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar cliente ou mensagem" aria-label="Buscar conversas aguardando resposta" />
         </label>
         <select className="pg-select" value={unidade} onChange={(e) => setUnidade(e.target.value)} aria-label="Unidade">
           <option value="">Todas as unidades ({num(itens.length)})</option>
@@ -547,9 +544,6 @@ export function FilaRede({ unidadeInicial, onAbrirAqui }: { unidadeInicial?: str
             </option>
           ))}
         </select>
-        <label className="pg-check">
-          <input type="checkbox" checked={soSemDono} onChange={(e) => setSoSemDono(e.target.checked)} /> Só sem atendente
-        </label>
         <span className="pg-barra-fim">
           <span className="pg-mudo">
             {num(visiveis.length)} {visiveis.length === 1 ? 'conversa' : 'conversas'}
@@ -566,12 +560,11 @@ export function FilaRede({ unidadeInicial, onAbrirAqui }: { unidadeInicial?: str
           <div className="pg-vazio">{itens.length ? 'Nada com esses filtros.' : 'Ninguém esperando resposta em nenhuma unidade.'}</div>
         </div>
       ) : (
-        <div className="pg-tabela is-fila" role="table" aria-label="Conversas esperando resposta">
+        <div className="pg-tabela is-fila" role="table" aria-label="Conversas aguardando resposta">
           <div className="pg-linha is-cabeca" role="row">
             <span role="columnheader">Esperando</span>
             <span role="columnheader">Cliente e última mensagem</span>
             <span role="columnheader">Unidade</span>
-            <span role="columnheader">Com quem</span>
             <span role="columnheader">
               <span className="pg-sr">Abrir</span>
             </span>
@@ -588,9 +581,6 @@ export function FilaRede({ unidadeInicial, onAbrirAqui }: { unidadeInicial?: str
               <span role="cell" className="pg-unidade-nome">
                 <i className="pg-cor" style={{ background: i.cor }} aria-hidden />
                 <span>{i.unidade}</span>
-              </span>
-              <span role="cell" className={i.atendente ? '' : 'pg-sem-dono'}>
-                {i.meu ? 'Você' : i.atendente || 'Sem atendente'}
               </span>
               <span role="cell" className="pg-acoes">
                 <button

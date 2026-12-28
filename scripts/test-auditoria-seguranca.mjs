@@ -7,9 +7,9 @@
  *   node scripts/test-auditoria-seguranca.mjs
  */
 import assert from 'node:assert/strict';
-import { startTestServer } from './lib/servidor-de-teste.mjs';
+import { startLegacyTestServer } from './lib/servidor-legado-teste.mjs';
 
-const { api, stop, novoCliente, base } = await startTestServer();
+const { api, stop, novoCliente, base, legado } = await startLegacyTestServer();
 try {
   const rede = (await api('/api/rede')).json;
   const E = rede.empresaAtual.id;
@@ -71,7 +71,11 @@ try {
   const anaId = await pessoa('ana@t.local', [{ tipo: 'unidade', alvoId: A, cargoId: atendente }]);
   const biaId = await pessoa('bia@t.local', [{ tipo: 'unidade', alvoId: A, cargoId: atendente }]);
   const ana = await entra('ana@t.local');
-  const fin = (await api('/api/conversas/setores', { method: 'POST', body: { nome: 'Financeiro', membros: [biaId] } })).json.setor;
+  const fin={id:'setor_financeiro_fixture'};
+  legado(A,db=>{
+    db.prepare('INSERT INTO wa_setores(id,nome,cor,ordem,criado_em) VALUES (?,?,?,?,?)').run(fin.id,'Financeiro','#64748b',1,new Date().toISOString());
+    db.prepare('INSERT INTO wa_setor_membros(setor_id,user_id) VALUES (?,?)').run(fin.id,biaId);
+  });
   void anaId;
   // A mensagem chega pelo webhook, como de um cliente de verdade, e fica esperando resposta.
   await api('/api/settings/auto-reply', { method: 'POST', body: { enabled: false } });
@@ -81,7 +85,7 @@ try {
   const chegou = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ wa_id: tel, profile: { name: 'Cliente Boleto' } }], messages: [{ from: tel, id: 'wamid.aud1', text: { body: 'Quero pagar o boleto' } }] } }] }] }) });
   assert.equal(chegou.status, 200, await chegou.text());
   const contato = (await api('/api/contacts')).json.find((x) => x.phone === tel);
-  assert.equal((await api(`/api/conversas/${contato.id}/atendimento`, { method: 'POST', body: { acao: 'setor', setorId: fin.id } })).status, 200);
+  legado(A,db=>db.prepare('UPDATE contacts SET setor_id=? WHERE id=?').run(fin.id,contato.id));
   const naFila = async (cli) => (await cli('/api/rede/operacao/fila')).json.itens.some((i) => i.contatoId === contato.id);
   assert.equal(await naFila(ana), false, 'a Ana não está no Financeiro: não vê');
   const bia = await entra('bia@t.local');
