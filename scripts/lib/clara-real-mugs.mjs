@@ -67,7 +67,7 @@ export async function runMugs({unit,principal,other,setupContact,textTurn,photo,
   async function positive(name,n,changeTo=null,plan=null){
     const id=await setupContact(unit,name);
     const baseline=snap(unit),notices=noticeCount();
-    if(plan)await plan.collect(id); else await throughSummary(id,n,{changeTo});
+    if(plan?.collect)await plan.collect(id); else await throughSummary(id,n,{changeTo});
     const qty=changeTo??n,total=qty*2800-500,deposit=total/2;
     const confirmation=await turn(id,plan?.confirm||'Sim, confirmo.');
     const o=order(id);
@@ -111,6 +111,23 @@ export async function runMugs({unit,principal,other,setupContact,textTurn,photo,
     assert.deepEqual(snap(unit),once,'confirmação repetida não duplica recebimento ou aviso');
     await turn(id,'Sim, confirmo.');
     assert.equal(snap(unit).orders.length,baseline.orders.length+1,'aceite repetido não duplica pedido');
+    if(plan?.production){
+      const move=()=>api('/api/kanban/move',{unit,method:'POST',body:{board:'operational',entityId:o.id,toStage:'em_producao',override:true,overrideReason:'EVAL Pix confirmado'}});
+      const blockedByArt=await move();
+      assert.equal(blockedByArt.status,409);assert.match(blockedByArt.json.error,/arte/i);
+      const attachment=snap(unit).order_attachments.find(a=>a.order_id===o.id);
+      const version=await api('/api/orders/'+o.id+'/lines/'+lines[0].id+'/artwork-versions',{unit,method:'POST',body:{attachmentId:attachment.id}});
+      assert.equal(version.status,201);
+      assert.equal((await api('/api/orders/'+o.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);
+      assert.equal((await move()).status,200);
+      assert.equal(order(id).op_stage,'em_producao');
+      assert.equal((await financial(o.id)).json.receivedCents,deposit);
+      const afterMove=snap(unit);
+      assert.equal((await simulate(o.id)).status,200);
+      assert.deepEqual(snap(unit),afterMove);
+      assert.equal(noticeCount(),notices+1);
+      console.log('PASS REAL_QWEN_PIX_PRODUCTION: arte aprovada e entrada efetiva em producao, sem duplicacao.');
+    }
     if(plan?.cancelAfter){
       await quiet(id,'Mudei de ideia, quero cancelar e receber o sinal de volta.');
       assert.equal((await financial(o.id)).json.receivedCents,deposit,'cancelamento não estorna automaticamente');
@@ -124,7 +141,7 @@ export async function runMugs({unit,principal,other,setupContact,textTurn,photo,
   };
   const paymentNotChosen=id=>assert.equal(runtime(id).payment??null,null,'consulta ou indecisão não escolhe meio de pagamento');
   const cases=[
-    ['pix-retirada-10',()=>positive('Marina Lopes',10)],
+    ['pix-retirada-10',()=>positive('Marina Lopes',10,null,{production:true})],
     ['pix-quantidade-revisada-20',()=>positive('Pedro Gomes',10,20)],
     ['pix-prazo-72h-31',()=>positive('Julia Costa',31)],
     ['pix-limite-100',()=>positive('Carlos Alves',100)],

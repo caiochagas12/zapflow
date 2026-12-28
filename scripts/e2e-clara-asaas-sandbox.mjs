@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { chromium, expect } from '@playwright/test';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 
 const base=process.env.ZAPFLOW_CLARA_ASAAS_E2E_URL;
 if(process.env.ZAPFLOW_CLARA_ASAAS_E2E_FIXTURE !== '1' || base !== 'http://127.0.0.1:4197') throw new Error('Use somente o servidor local descartável com mock Asaas na porta 4197.');
 const out=process.env.ZAPFLOW_CLARA_ASAAS_E2E_OUT;
-const browser=await chromium.launch({channel:'chrome',headless:true});
+const browser=await chromium.launch({...(existsSync('/.dockerenv')?{}:{channel:'chrome'}),headless:true});
 try {
   const ctx=await browser.newContext({baseURL:base,viewport:{width:1440,height:900},extraHTTPHeaders:{Origin:base}});
   await ctx.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
