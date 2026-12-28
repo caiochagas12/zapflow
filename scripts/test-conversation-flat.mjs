@@ -67,17 +67,12 @@ try {
   await expect(page.getByRole('complementary',{name:'Perfil do contato'}).getByText('EVAL Lista Beta')).toBeVisible();
   await expect(list.getByRole('button',{name:'Respostas automáticas'})).toBeVisible();
   await expect(list.getByRole('button',{name:'Adicionar contato'})).toBeVisible();
-  await list.getByRole('button',{name:'Configurar atendimento'}).click();
-  const settings = page.getByRole('dialog',{name:'Setores do atendimento'});
-  await expect(settings).toBeVisible();
-  await expect(settings.getByRole('switch',{name:'Distribuição automática'})).toBeVisible();
-  await settings.getByRole('button',{name:'Fechar',exact:true}).click();
-  await expect(settings).toHaveCount(0);
-  const presenca = list.getByRole('button',{name:/Disponível para atendimento|Ausente do atendimento/});
-  const antes = await presenca.getAttribute('aria-pressed');
-  assert.ok(antes === 'true' || antes === 'false');
-  await presenca.click();
-  await expect(presenca).toHaveAttribute('aria-pressed',antes === 'true' ? 'false' : 'true');
+  await expect(list.getByRole('button',{name:'Configurar atendimento'})).toHaveCount(0);
+  await expect(page.getByRole('dialog',{name:'Setores do atendimento'})).toHaveCount(0);
+  await expect(list.getByRole('button',{name:/Disponível para atendimento|Ausente do atendimento/})).toHaveCount(0);
+  await expect(list.getByText('com você',{exact:true})).toHaveCount(0);
+  await expect(list.getByText('com Ana fixture',{exact:true})).toHaveCount(0);
+  await expect(list.getByText('com Bia fixture',{exact:true})).toHaveCount(0);
   await context.close();
 
   const restrito = await abrir(ana.api);
@@ -99,7 +94,7 @@ try {
   await mensagens.getByRole('button',{name:/Conversas/}).click();
   await expect(celular.list).toBeVisible();
   await celular.context.close();
-  console.log('PASS: lista única autorizada, busca, abertura, gestão, presença e retorno no celular.');
+  console.log('PASS: lista única autorizada, busca, abertura, controles de distribuição ausentes e retorno no celular.');
 } finally {
   await browser?.close();
   t.stop();

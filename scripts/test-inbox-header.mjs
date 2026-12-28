@@ -65,12 +65,11 @@ try {
   await profile.getByRole('button',{name:'Alterar etapa'}).click();
   await expect(profile.locator('.gaveta-corpo select').first()).toBeVisible();
   await profile.getByRole('button',{name:'Alterar etapa'}).click();
-  const acoes = profile.getByRole('button',{name:'Ações do atendimento'});
-  await expect(acoes).toHaveAttribute('aria-expanded','false');
-  await acoes.click();
-  await expect(acoes).toHaveAttribute('aria-expanded','true');
-  await expect(profile.getByRole('combobox',{name:'Transferir conversa'})).toBeVisible();
-  for(const label of ['Devolver à fila','Finalizar','Follow-up']) await expect(profile.getByRole('button',{name:label,exact:true})).toBeVisible();
+  await expect(profile.getByRole('button',{name:'Ações do atendimento'})).toHaveCount(0);
+  await expect(profile.getByRole('combobox',{name:'Transferir conversa'})).toHaveCount(0);
+  await expect(profile.getByRole('combobox',{name:'Setor da conversa'})).toHaveCount(0);
+  for(const label of ['Assumir','Devolver à fila','Finalizar','Reabrir']) await expect(profile.getByRole('button',{name:label,exact:true})).toHaveCount(0);
+  await expect(profile.getByRole('button',{name:'Follow-up',exact:true})).toBeVisible();
   await profile.getByRole('button',{name:'Cobrar Pix'}).click();
   await expect(chat.getByRole('button',{name:'Gerar Pix'})).toBeVisible();
   await profile.getByRole('button',{name:'Cobrar Pix'}).click();
@@ -111,7 +110,7 @@ try {
       await expect(mobile.chat).toBeHidden();
       const voltar = mobile.profile.getByRole('button',{name:'Voltar à conversa'});
       await expect(voltar).toBeFocused();
-      await mobile.profile.getByRole('button',{name:'Ações do atendimento'}).click();
+      await expect(mobile.profile.getByRole('button',{name:'Ações do atendimento'})).toHaveCount(0);
       await expect(mobile.profile.getByRole('button',{name:'Follow-up',exact:true})).toBeVisible();
       if(artifactDir) await mobile.page.screenshot({path:join(artifactDir,`inbox-profile-${width}.png`)});
       await voltar.click();
@@ -122,7 +121,7 @@ try {
       await expect(mobile.chat.getByRole('button',{name:'Gerar Pix'})).toBeVisible();
       await mostrar.click();
       const followup = mobile.profile.getByRole('button',{name:'Follow-up',exact:true});
-      if(!await followup.isVisible()) await mobile.profile.getByRole('button',{name:'Ações do atendimento'}).click();
+      await expect(followup).toBeVisible();
       await followup.click();
       await expect(mobile.chat.locator('.composer-bar input[placeholder]')).toHaveValue('Olá EVAL, podemos continuar?');
       await expect(mobile.chat.locator('.composer-bar input[placeholder]')).toBeFocused();
