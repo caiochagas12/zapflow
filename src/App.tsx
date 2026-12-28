@@ -10,7 +10,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
-  CreditCard,
   FileText,
   Github,
   GitBranch,
@@ -80,7 +79,6 @@ import { RedeSwitcher } from './components/RedeSwitcher';
 import { RedeModule } from './components/RedeModule';
 import { CentralMultiempresa, EscolhaEntrada } from './components/CentralMultiempresa';
 import { ChatInterno, useChatNaoLidas } from './components/ChatInterno';
-import { GerenciarSetores, useCentralAtendimento } from './components/CentralAtendimento';
 import { MapaDaUnidade } from './components/MapaModule';
 import { PainelUnidade } from './components/PainelUnidade';
 import { MaisItens, useAosPoucos } from './components/ui/AosPoucos';
@@ -464,6 +462,9 @@ export default function App() {
   const [showContactPanel, setShowContactPanel] = useState(true);
   // No celular a lista e a conversa ocupam a tela inteira, uma de cada vez.
   const [mobileConversationOpen, setMobileConversationOpen] = useState(false);
+  const [mobileContactPanelOpen, setMobileContactPanelOpen] = useState(false);
+  const mobileContactButton = useRef<HTMLButtonElement>(null);
+  const mobileContactBack = useRef<HTMLButtonElement>(null);
   const [recordingMic, setRecordingMic] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [uploadingMedia, setUploadingMedia] = useState(false);
@@ -1269,67 +1270,22 @@ export default function App() {
     [data, selectedContactId]
   );
 
-  const [gerindoSetores, setGerindoSetores] = useState(false);
-  const { central, recarregar: recarregarCentral } = useCentralAtendimento(tab === 'inbox');
   const [atendimento, setAtendimento] = useState<{
     status: 'carregando' | 'pronto' | 'erro';
     eu: string | null;
     veTodas: boolean;
-    atendentes: { id: string; nome: string }[];
     setores: { id: string; nome: string; cor: string; membros: string[] }[];
     numeros: { id: string; nome: string; cor: string; status: string }[];
-  }>({ status: 'carregando', eu: null, veTodas: false, atendentes: [], setores: [], numeros: [] });
+  }>({ status: 'carregando', eu: null, veTodas: false, setores: [], numeros: [] });
   const carregarAtendimento = useCallback(() => {
     setAtendimento((prev) => ({ ...prev, status: 'carregando' }));
     Promise.all(['/api/conversas/atendentes', '/api/conversas/numeros'].map((url) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)))
-      .then(([a, n]) => setAtendimento({ status: a?.ok ? 'pronto' : 'erro', eu: a?.eu || null, veTodas: Boolean(a?.veTodas), atendentes: a?.atendentes || [], setores: a?.setores || [], numeros: n?.numeros || [] }));
+      .then(([a, n]) => setAtendimento({ status: a?.ok ? 'pronto' : 'erro', eu: a?.eu || null, veTodas: Boolean(a?.veTodas), setores: a?.setores || [], numeros: n?.numeros || [] }));
   }, []);
   useEffect(() => {
     if (tab !== 'inbox') return;
     carregarAtendimento();
   }, [tab, carregarAtendimento]);
-  async function mudarAtendimento(contactId: string, acao: 'assumir' | 'liberar' | 'transferir' | 'setor' | 'finalizar' | 'reabrir', userId?: string, setorId?: string | null) {
-    const r = await fetch(`/api/conversas/${contactId}/atendimento`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao, userId, setorId }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) return showToast(j.error || 'Não foi possível mudar o atendimento.');
-    const setorNome = atendimento.setores.find((x) => x.id === setorId)?.nome;
-    showToast(
-      acao === 'assumir'
-        ? 'Conversa com você.'
-        : acao === 'liberar'
-          ? 'Conversa devolvida para a fila.'
-          : acao === 'setor'
-            ? setorNome ? `Conversa na fila de ${setorNome}.` : 'Conversa sem setor.'
-            : acao === 'finalizar'
-              ? 'Atendimento finalizado. Se o cliente voltar a escrever, ele reabre.'
-              : acao === 'reabrir'
-                ? 'Atendimento reaberto.'
-                : `Conversa transferida para ${j.atendenteNome}.`
-    );
-    // Finalizar pode ter mandado a mensagem de encerramento: ela aparece na conversa.
-    await Promise.all([loadBootstrap(), recarregarCentral(), acao === 'finalizar' ? loadMessages(contactId) : null]);
-  }
-  // Distribuição automática: avisa quando chega conversa nova para mim.
-  const minhasAntes = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    const minhas = central?.eu?.minhas;
-    if (!minhas) return;
-    const agora = new Set(minhas.map((m) => m.id));
-    const antes = minhasAntes.current;
-    minhasAntes.current = agora;
-    if (!antes || !central?.distribuicao?.ligada) return;
-    const novas = minhas.filter((m) => !antes.has(m.id));
-    if (novas.length === 1) showToast(`Conversa nova para você: ${novas[0].nome}`);
-    else if (novas.length > 1) showToast(`${novas.length} conversas novas para você.`);
-    if (novas.length) void loadBootstrap();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [central]);
-  async function mudarDisponivel(disponivel: boolean) {
-    await fetch('/api/conversas/presenca', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ disponivel }) });
-    showToast(disponivel ? 'Você está disponível.' : 'Você está ausente.');
-    await recarregarCentral();
-  }
-
   const contatosDaCaixa = useMemo(() => {
     if (atendimento.status !== 'pronto') return [];
     const eu = atendimento.eu;
@@ -2324,34 +2280,12 @@ export default function App() {
         {/* TELA 1: CONVERSAS — Inbox Pro em 3 colunas (com painel direito recolhível + foto + gravar voz) */}
         {tab === 'inbox' && (
           <div className="miolo-flush">
-            <div className={`prontuario-grid ${showContactPanel && conversaAutorizada ? '' : 'sem-ficha'} ${mobileConversationOpen && conversaAutorizada ? 'mostra-conversa' : ''}`}>
+            <div className={`prontuario-grid ${showContactPanel && conversaAutorizada ? '' : 'sem-ficha'} ${mobileConversationOpen && conversaAutorizada ? 'mostra-conversa' : ''} ${mobileConversationOpen && mobileContactPanelOpen && conversaAutorizada ? 'mostra-ficha' : ''}`}>
               {/* COLUNA 1: lista única de conversas */}
               <section className="prontuario-lista" aria-label="Lista de conversas">
-                {gerindoSetores && (
-                  <GerenciarSetores
-                    atendentes={atendimento.atendentes}
-                    cores={central?.cores || ['#16a34a', '#2563eb', '#ea580c', '#ca8a04', '#9333ea']}
-                    fechar={() => setGerindoSetores(false)}
-                    mudou={() => {
-                      carregarAtendimento();
-                      void recarregarCentral();
-                    }}
-                    onToast={showToast}
-                  />
-                )}
                 <div className="inbox-list-head">
                   <div className="inbox-list-top">
                     <strong>Conversas <span className="num">{contatosDaCaixa.length}</span></strong>
-                    {central?.eu && (
-                      <button className="bento-arrow inbox-presenca" type="button" aria-pressed={central.eu.disponivel} aria-label={central.eu.disponivel ? 'Disponível para atendimento' : 'Ausente do atendimento'} title={central.eu.disponivel ? 'Disponível para atendimento' : 'Ausente do atendimento'} onClick={() => mudarDisponivel(!central.eu.disponivel)}>
-                        <Activity size={15} />
-                      </button>
-                    )}
-                    {central?.podeOrganizar && (
-                      <button className="bento-arrow" type="button" aria-label="Configurar atendimento" title="Configurar atendimento" onClick={() => setGerindoSetores(true)}>
-                        <Wrench size={15} />
-                      </button>
-                    )}
                     <button
                       className="bento-arrow ar-trigger"
                       type="button"
@@ -2424,6 +2358,7 @@ export default function App() {
                       onClick={() => {
                         setSelectedContactId(c.id);
                         setMobileConversationOpen(true);
+                        setMobileContactPanelOpen(false);
                         // No celular, a conversa aberta ocupa a tela: rola até ela para o campo de digitar ficar visível.
                         if (window.matchMedia('(max-width: 768px)').matches) {
                           requestAnimationFrame(() => document.querySelector('.prontuario-grid')?.scrollIntoView({ block: 'start' }));
@@ -2441,13 +2376,10 @@ export default function App() {
                         <span className="fio-preview">
                           {c.dossier?.pain || c.phone}
                         </span>
-                        {(c.atendente_nome || (c.wa_numero_id && atendimento.numeros.length > 1)) && (
+                        {c.wa_numero_id && atendimento.numeros.length > 1 && (
                           <span className="fio-atendimento">
-                            {c.wa_numero_id && atendimento.numeros.length > 1 && (
-                              <span className="fila-cor" style={{ background: atendimento.numeros.find((n) => n.id === c.wa_numero_id)?.cor || 'var(--tinta-3)' }} aria-hidden="true" />
-                            )}
-                            {c.wa_numero_id && atendimento.numeros.length > 1 ? atendimento.numeros.find((n) => n.id === c.wa_numero_id)?.nome : ''}
-                            {c.atendente_nome ? `${c.wa_numero_id && atendimento.numeros.length > 1 ? ' · ' : ''}${c.atendente_id === atendimento.eu ? 'com você' : `com ${c.atendente_nome}`}` : ''}
+                            <span className="fila-cor" style={{ background: atendimento.numeros.find((n) => n.id === c.wa_numero_id)?.cor || 'var(--tinta-3)' }} aria-hidden="true" />
+                            {atendimento.numeros.find((n) => n.id === c.wa_numero_id)?.nome || ''}
                           </span>
                         )}
                       </div>
@@ -2462,89 +2394,10 @@ export default function App() {
                 {selectedContact && conversaAutorizada ? (
                   <>
                     <div className="conversa-cabecalho">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <div className="conversa-cabecalho-principal">
                         <button className="btn btn-quieto so-celular" type="button" onClick={() => setMobileConversationOpen(false)}>
                           ← Conversas
                         </button>
-                        <button
-                          className="btn btn-quieto"
-                          type="button"
-                          style={{ minHeight: 34, padding: '4px 10px', fontSize: 12.5 }}
-                          onClick={() => handleMoveStage(selectedContact.id, 'fechado')}
-                        >
-                          <Check size={14} /> Mover p/ Fechado
-                        </button>
-                        <span className="selo selo-ok" style={{ fontSize: 11.5 }}>
-                          {todasEtapasComerciais.find((s) => s.id === selectedContact.stage)?.label || selectedContact.stage}
-                        </span>
-                        <div className="atendimento-barra">
-                          {!selectedContact.atendente_id ? (
-                            <>
-                              <span className="selo">Na fila</span>
-                              <button className="btn btn-acao" type="button" onClick={() => mudarAtendimento(selectedContact.id, 'assumir')}>
-                                Assumir
-                              </button>
-                            </>
-                          ) : selectedContact.atendente_id === atendimento.eu ? (
-                            <>
-                              <span className="selo selo-ok">Com você</span>
-                              <select
-                                className="input atendimento-transferir"
-                                aria-label="Transferir conversa"
-                                value=""
-                                onChange={(e) => e.target.value && mudarAtendimento(selectedContact.id, 'transferir', e.target.value)}
-                              >
-                                <option value="">Transferir para…</option>
-                                {atendimento.atendentes
-                                  .filter((a) => a.id !== atendimento.eu)
-                                  .map((a) => (
-                                    <option key={a.id} value={a.id}>
-                                      {a.nome}
-                                    </option>
-                                  ))}
-                              </select>
-                              <button className="btn btn-quieto" type="button" onClick={() => mudarAtendimento(selectedContact.id, 'liberar')}>
-                                Devolver à fila
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <span className="selo">Com {selectedContact.atendente_nome}</span>
-
-                              {atendimento.veTodas && (
-                                <button className="btn btn-quieto" type="button" onClick={() => mudarAtendimento(selectedContact.id, 'assumir')}>
-                                  Assumir
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </div>
-                        {(atendimento.setores.length > 0 || selectedContact.setor_id) && (
-                          <select
-                            className="input atendimento-transferir"
-                            aria-label="Setor da conversa"
-                            value={selectedContact.setor_id || ''}
-                            onChange={(e) => mudarAtendimento(selectedContact.id, 'setor', undefined, e.target.value || null)}
-                          >
-                            <option value="">Sem setor</option>
-                            {atendimento.setores.map((x) => (
-                              <option key={x.id} value={x.id}>
-                                Setor: {x.nome}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                        {selectedContact.finalizada_em && Date.parse(selectedContact.finalizada_em) >= Date.parse(selectedContact.last_message_at || '') ? (
-                          <button className="btn btn-quieto" type="button" title="Finalizada. Reabra para voltar à fila." onClick={() => mudarAtendimento(selectedContact.id, 'reabrir')}>
-                            Reabrir
-                          </button>
-                        ) : (
-                          (!selectedContact.atendente_id || selectedContact.atendente_id === atendimento.eu || atendimento.veTodas) && (
-                            <button className="btn btn-quieto" type="button" onClick={() => mudarAtendimento(selectedContact.id, 'finalizar')}>
-                              <Check size={14} /> Finalizar
-                            </button>
-                          )
-                        )}
                         {(() => {
                           const until = selectedContact.ai_paused_until;
                           const paused = Boolean(until && Date.parse(until) > Date.now());
@@ -2589,25 +2442,30 @@ export default function App() {
                           );
                         })()}
                       </div>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                        <button className="btn" type="button" style={{ minHeight: 34, padding: '4px 11px', fontSize: 12.5 }} onClick={() => setShowPixBar((v) => !v)}>
-                          <CreditCard size={14} /> Pix
-                        </button>
-                        <button className="btn" type="button" style={{ minHeight: 34, padding: '4px 11px', fontSize: 12.5 }} onClick={() => handleFollowup(selectedContact.id)} disabled={draftingFollowup} title="Monta uma mensagem de follow-up no campo abaixo para você revisar antes de enviar">
-                          <Sparkles size={14} /> {draftingFollowup ? 'Escrevendo…' : 'Follow-up'}
-                        </button>
-                        <button className="btn btn-acao" type="button" style={{ minHeight: 34, padding: '4px 13px', fontSize: 12.5 }} onClick={() => handleGenerateProposal(selectedContact.id, selectedContact.recommended_product_id)}>
-                          <FileText size={14} /> Proposta
-                        </button>
+                      <div className="conversa-cabecalho-ficha">
                         <button
-                          className="topbar-circle-btn"
+                          className="topbar-circle-btn ficha-toggle-desktop"
                           type="button"
                           style={{ width: 34, height: 34 }}
-                          onClick={() => setShowContactPanel((v) => !v)}
+                          onClick={() => { setMobileContactPanelOpen(false); setShowContactPanel((v) => !v); }}
+                          aria-expanded={showContactPanel}
                           title={showContactPanel ? 'Esconder dados do cliente' : 'Mostrar dados do cliente'}
                           aria-label={showContactPanel ? 'Esconder dados do cliente' : 'Mostrar dados do cliente'}
                         >
                           {showContactPanel ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+                        </button>
+                        <button
+                          className="btn btn-quieto so-celular"
+                          type="button"
+                          ref={mobileContactButton}
+                          aria-label="Mostrar dados do cliente"
+                          aria-expanded={mobileContactPanelOpen}
+                          onClick={() => {
+                            setMobileContactPanelOpen(true);
+                            requestAnimationFrame(() => mobileContactBack.current?.focus());
+                          }}
+                        >
+                          <PanelRightOpen size={15} /> Cliente
                         </button>
                       </div>
                     </div>
@@ -2929,10 +2787,21 @@ export default function App() {
               </section>
 
               {/* COLUNA 3: Perfil do Contato (recolhível via botão no cabeçalho do chat) */}
-              {showContactPanel && conversaAutorizada && (
+              {(showContactPanel || mobileContactPanelOpen) && conversaAutorizada && (
               <aside className="ficha-coluna" aria-label="Perfil do contato">
                 {selectedContact && (
                   <>
+                    <button
+                      className="btn btn-quieto so-celular"
+                      type="button"
+                      ref={mobileContactBack}
+                      onClick={() => {
+                        setMobileContactPanelOpen(false);
+                        requestAnimationFrame(() => mobileContactButton.current?.focus());
+                      }}
+                    >
+                      ← Voltar à conversa
+                    </button>
                     <div className="ficha-perfil-head">
                       {renderAgentAvatar(selectedContact.name, 0)}
                       <div style={{ minWidth: 0 }}>
@@ -2946,7 +2815,7 @@ export default function App() {
                     </div>
 
                     <div className="ficha-acoes-row">
-                      <button className="btn" type="button" style={{ padding: 0, minHeight: 36 }} title="Cobrar Pix" onClick={() => setShowPixBar((v) => !v)}>
+                      <button className="btn" type="button" style={{ padding: 0, minHeight: 36 }} title="Cobrar Pix" aria-label="Cobrar Pix" onClick={() => { setMobileContactPanelOpen(false); setShowPixBar((v) => !v); }}>
                         <QrCode size={15} />
                       </button>
                       <button className="btn" type="button" style={{ padding: 0, minHeight: 36 }} title="Agendar Meet" onClick={() => { setTab('meetings'); setMeetContactId(selectedContact.id); setShowNewMeetForm(true); }}>
@@ -2956,6 +2825,10 @@ export default function App() {
                         Gerar proposta
                       </button>
                     </div>
+
+                    <button className="btn" type="button" onClick={() => { setMobileContactPanelOpen(false); void handleFollowup(selectedContact.id); }} disabled={draftingFollowup} title="Monta uma mensagem de follow-up no campo abaixo para você revisar antes de enviar">
+                      <Sparkles size={14} /> {draftingFollowup ? 'Escrevendo…' : 'Follow-up'}
+                    </button>
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       <div className="ficha-stat-row">

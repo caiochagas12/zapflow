@@ -475,7 +475,7 @@ export function decideApproval({ contactId, approvalId, action, expectedVersion,
   const updated = db.prepare(`UPDATE human_approvals SET status = ?, decision_json = ?, decided_at = ?, decided_by_id = ?, decided_by_name = ?, version = version + 1, continuation_status = ?, updated_at = ? WHERE id = ? AND contact_id = ? AND status = 'pending' AND version = ?`)
     .run(status, JSON.stringify(decision), now, req.authUser.id, req.authUser.name, action === 'assume' ? 'blocked' : 'pending', now, approvalId, contactId, approval.version);
   if (!updated.changes) throw Object.assign(new Error('Outra pessoa decidiu esta solicitação primeiro.'), { status: 409, code: 'DECISAO_CONCORRENTE' });
-  if (action === 'assume') db.prepare('UPDATE contacts SET atendente_id = ?, atendente_nome = ?, atendente_em = ?, ai_paused_until = ? WHERE id = ?').run(req.authUser.id, req.authUser.name, now, new Date(Date.now() + 12 * 3600_000).toISOString(), contactId);
+  if (action === 'assume') db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE id = ?').run(new Date(Date.now() + 12 * 3600_000).toISOString(), contactId);
   registrarEvento({ clienteId: contactId, entidade: { tipo: 'human_approval', id: approvalId }, tipo: 'decidido', resumo: `${APPROVAL_CATEGORIES[approval.category].label}: ${status}`, antes: { status: approval.status, version: approval.version }, depois: { status, version: approval.version + 1, decision }, autor: autorDaRequisicao(req) });
   return getApproval(approvalId, contactId);
 }

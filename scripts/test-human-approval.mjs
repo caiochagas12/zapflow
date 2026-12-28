@@ -109,10 +109,11 @@ assert.throws(() => decideApproval({ contactId: selfContact, approvalId: selfApp
 const assumeContact = newContact('Assumir atendimento');
 clientMessage(assumeContact);
 const assumeApproval = request(assumeContact).approval;
+db.prepare('UPDATE contacts SET atendente_id=?,atendente_nome=?,atendente_em=? WHERE id=?').run(unauthorizedId,'Sem Permissão',now,assumeContact);
 const assumed = decideApproval({ contactId: assumeContact, approvalId: assumeApproval.id, action: 'assume', expectedVersion: 1, body: {}, req: ownerReq });
 assert.equal(assumed.status, 'assumed');
 const assumedContact = db.prepare('SELECT atendente_id, ai_paused_until FROM contacts WHERE id = ?').get(assumeContact);
-assert.equal(assumedContact.atendente_id, owner.id);
+assert.equal(assumedContact.atendente_id, unauthorizedId, 'assumir aprovação não transfere ACL legado');
 assert.ok(Date.parse(assumedContact.ai_paused_until) > Date.now(), 'assumir reutiliza pausa da IA');
 
 let decisionHandler = null;

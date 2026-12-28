@@ -34,6 +34,7 @@ const msgs = (cid) => db.prepare('SELECT sender, body, meta_json FROM messages W
 }
 
 // 2. Boas-vindas ligada (o padrão): a primeira resposta da IA sai, e o pedido ao Claude é válido.
+setSetting('company_profile', { businessHours: 'Cortamos de terça a sábado.' });
 const ia = ligarIaSimulada({ resposta: 'Oi! Cortamos de terça a sábado.' });
 saveAutoReplyConfig({ enabled: true, aiFallback: true, aiDebounceSec: 0, welcome: { enabled: true }, away: { enabled: false }, keywords: [] });
 const enviados = [];
