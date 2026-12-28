@@ -50,16 +50,16 @@ function client(contactId, body = 'Quero desconto') {
   return id;
 }
 
-function request(contactId, overrides = {}) {
+function request(contactId, overrides = {}, selectedProduct = product) {
   return registerApprovalRequest({
     contactId,
     agent,
-    products: [product],
+    products: [selectedProduct],
     contract: {
       kind: 'approval_request',
       category: 'discount',
       summary: 'Cliente solicitou uma condicao comercial especial.',
-      productId: product.id,
+      productId: selectedProduct.id,
       orderId: uid('ord'),
       original: {},
       requested: { amount: 200, currency: 'BRL' },
@@ -129,10 +129,15 @@ assert.equal(db.prepare("SELECT COUNT(*) count FROM avisos WHERE chave = ?").get
 
 const deliveryContact = contact('Falha WhatsApp');
 client(deliveryContact);
-const deliveryDecision = approve(deliveryContact, request(deliveryContact).approval);
+const deliveryProduct = { ...product, id: 'prd_b01234567890' };
+db.prepare("INSERT INTO products (id, name, category, description, price, active, created_at) VALUES (?, ?, 'Teste', '', ?, 1, ?)").run(deliveryProduct.id, 'Produto Referência', deliveryProduct.price, new Date().toISOString());
+const deliveryRequest = request(deliveryContact, {}, deliveryProduct).approval;
+const fixtureId = 'hap_a01234567890';
+db.prepare('UPDATE human_approvals SET id=? WHERE id=?').run(fixtureId, deliveryRequest.id);
+const deliveryDecision = approve(deliveryContact, { ...deliveryRequest, id: fixtureId });
 const deliveryAi = ligarIaSimulada({ resposta: JSON.stringify({ kind: 'authorized_reply', approvalId: deliveryDecision.id, terms: deliveryDecision.decision.terms, nextAction: 'none', text: 'R$ 1' }) });
 const deliveryResult = await continueAfterHumanApproval(deliveryDecision.id, async () => ({ sent: false, reason: 'transporte indisponivel' }));
-assert.equal(deliveryResult.ok, true);
+assert.equal(deliveryResult.ok, true, 'RED_APPROVAL_INTERNAL_METADATA: ' + JSON.stringify(deliveryResult));
 const failedDelivery = db.prepare('SELECT rowid, * FROM messages WHERE id = ?').get(deliveryResult.messageId);
 const failedDeliveryMeta = JSON.parse(failedDelivery.meta_json);
 assert.equal(failedDeliveryMeta.approvalDeliveryFailed, true);
@@ -144,8 +149,29 @@ const deliveryRetry = await retryFailedAiTurn(deliveryContact, failedDelivery.id
 assert.equal(deliveryRetry.ok, true);
 assert.equal(deliveryRetry.reusedGeneratedReply, true);
 assert.equal(resent[0], failedDelivery.body);
+assert.match(resent[0], /R\$\s*200,00/);
+assert.ok(!resent[0].includes(deliveryDecision.id));
+assert.ok(!resent[0].includes(deliveryProduct.id));
 assert.ok(getApproval(deliveryDecision.id).consumedAt);
 deliveryAi.desligar();
+for (const scenario of ['private-text', 'wrong-terms', 'wrong-id']) {
+  const target = contact(scenario);
+  client(target);
+  const requested = request(target).approval;
+  const id = `hap_${{ 'private-text': 'b', 'wrong-terms': 'c', 'wrong-id': 'd' }[scenario]}01234567890`;
+  db.prepare('UPDATE human_approvals SET id=? WHERE id=?').run(id, requested.id);
+  const decision = approve(target, { ...requested, id });
+  const model = ligarIaSimulada({ resposta: JSON.stringify({ kind: 'authorized_reply', approvalId: scenario === 'wrong-id' ? fixtureId : id, terms: scenario === 'wrong-terms' ? { ...decision.decision.terms, amount: 1 } : decision.decision.terms, nextAction: 'none', ...(scenario === 'private-text' ? { text: 'teste@example.com' } : {}) }) });
+  const sent = [];
+  try {
+    const result = await continueAfterHumanApproval(id, async text => { sent.push(text); return { sent: true }; });
+    assert.equal(result.ok, false, scenario);
+    assert.equal(sent.length, 0, scenario);
+    assert.equal(getApproval(id).consumedAt, null, scenario);
+    assert.equal(model.chamadas.length, 1, scenario);
+    assert.ok(!db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND sender='ai' AND json_extract(meta_json,'$.sent')=1").get(target),scenario);
+  } finally { model.desligar(); }
+}
 
 const ambiguousSendContact = contact('Envio WhatsApp ambiguo');
 client(ambiguousSendContact);
@@ -258,4 +284,5 @@ assert.throws(() => decideApproval({ contactId: multiContact, approvalId: deadli
 
 assert.equal(db.prepare("SELECT COUNT(*) count FROM messages WHERE sender = 'ai' AND (body LIKE '%approval_request%' OR body LIKE '%authorized_reply%' OR body LIKE '%human_approvals%')").get().count, 0);
 
-console.log('OK Human Approval adversarial: 10 cenarios protegidos pelo backend');
+console.log('PASS_APPROVAL_INTERNAL_METADATA 4/4');
+console.log('OK Human Approval adversarial: cenarios de autorização, privacidade e entrega protegidos pelo backend');

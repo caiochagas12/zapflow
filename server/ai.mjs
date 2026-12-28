@@ -1415,9 +1415,20 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     replyText = `${replyText.replace(/[.!?\s]+$/, '')}. Pode nos enviar a arte quando desejar.`;
   }
   try {
-    const checkedOutput = await inspectSecurity({ text: String(replyText || ''), direction: 'output' });
+    const candidate = parseApprovalContract(replyText);
+    const boundApproval = candidate?.kind === 'authorized_reply' && approvalContext.approved && validateApprovalReply(candidate, approvalContext).ok;
+    const productRef = boundApproval && typeof candidate.terms?.productId === 'string' && products.some(product => product.id === candidate.terms.productId) ? candidate.terms.productId : null;
+    const envelope = boundApproval ? { ...candidate, approvalId: '', ...(productRef ? { terms: { ...candidate.terms, productId: '' } } : {}) } : null;
+    const checkedOutput = await inspectSecurity({ text: envelope ? JSON.stringify(envelope) : String(replyText || ''), direction: 'output' });
     if (!checkedOutput || checkedOutput.blocked) return pauseForSecurity(checkedOutput?.reason || 'Saída bloqueada');
     replyText = String(checkedOutput.text ?? '');
+    if (envelope) {
+      const checked = JSON.parse(replyText);
+      if (checked.approvalId !== '' || (productRef && checked.terms?.productId !== '')) return pauseForSecurity('Falha ao validar referência interna');
+      checked.approvalId = approvalContext.approved.id;
+      if (productRef) checked.terms.productId = productRef;
+      replyText = JSON.stringify(checked);
+    }
   } catch { return pauseForSecurity('Falha ao validar saída'); }
   const validatedModelReply = replyText;
   if (!isCurrent()) return { stale: true, replyText: null };
@@ -1447,7 +1458,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     replyText = checkedReply.ok ? checkedReply.text : null;
     if (!checkedReply.ok) res.error = checkedReply.error;
   }
-  if (replyText && replyText !== validatedModelReply) {
+  if (replyText && (replyText !== validatedModelReply || approvalContract?.kind === 'authorized_reply')) {
     try {
       const checkedReply = await inspectSecurity({ text: replyText, direction: 'output' });
       if (!isCurrent()) return { stale: true, replyText: null };
