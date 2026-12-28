@@ -3,23 +3,39 @@ import net from 'node:net';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {spawnSync} from 'node:child_process';
 
 const realReception = process.argv.includes('--real-reception');
-if (realReception) {
-  if (fs.existsSync('/.dockerenv')) throw new Error('EVAL de recepção exige Ollama no host local.');
+const realMugs = process.argv.includes('--real-mugs');
+const boundedReal = realReception || realMugs;
+if (boundedReal) {
+  const inDocker=fs.existsSync('/.dockerenv');
+  if (realReception && inDocker) throw new Error('EVAL de recepção exige Ollama no host local.');
+  if (realMugs) {
+    const ocr=spawnSync('tesseract',['--list-langs'],{encoding:'utf8',windowsHide:true});
+    if(ocr.status!==0 || !/\bpor\b/.test(ocr.stdout||'') || !/\beng\b/.test(ocr.stdout||'')){
+      console.error('BLOCKED: OCR português/inglês indisponível. Nenhuma pontuação.');
+      process.exit(2);
+    }
+    if(inDocker){
+      const routes=fs.readFileSync('/proc/net/route','utf8').trim().split('\n').slice(1);
+      const routes6=fs.readFileSync('/proc/net/ipv6_route','utf8').trim().split('\n');
+      if(routes.some(l=>l.trim().split(/\s+/)[1]==='00000000')||routes6.some(l=>l.trim().split(/\s+/)[1]==='00'&&!l.trim().endsWith('lo')))throw new Error('EVAL de canecas em Docker exige rede interna sem rota externa.');
+    }
+  }
   process.env.NODE_ENV = 'test';
   process.env.ZAPFLOW_TEST_MEMORY = '1';
   delete process.env.TRACKING_PUBLIC_PORT;
-  await import('./lib/test-network-isolation.mjs');
+  if(!inDocker)await import('./lib/test-network-isolation.mjs');
 }
 if (process.env.NODE_ENV !== 'test') throw new Error('Somente EVAL isolado.');
 const disk = process.env.ZAPFLOW_TEST_MEMORY !== '1';
-const realModel = realReception || process.argv.includes('--real-model');
+const realModel = boundedReal || process.argv.includes('--real-model');
 if (realModel && disk) throw new Error('EVAL real exige banco em memória.');
 const modelBase = realModel && fs.existsSync('/.dockerenv') ? 'http://host.docker.internal:11434' : 'http://127.0.0.1:11434';
 if (disk && (!fs.existsSync('/.dockerenv') || !/^\/tmp\/clara-homologation-eval-[\w-]+$/.test(process.env.ZAPFLOW_DATA_DIR || ''))) throw new Error('Disco exige Docker descartável e diretório temporário exclusivo.');
 if (!disk) process.env.ZAPFLOW_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'clara-homologation-eval-'));
-if (realReception) {
+if (boundedReal) {
   const temporary = path.resolve(process.env.ZAPFLOW_DATA_DIR);
   const root = path.resolve(os.tmpdir());
   process.on('exit',()=>{
@@ -41,7 +57,7 @@ const realFetch = globalThis.fetch;
 const receptionStarted = Date.now();
 const receptionMetrics = [];
 let receptionBlocked = false;
-if (realReception) {
+if (boundedReal) {
   try {
     const tags = await realFetch(modelBase+'/api/tags',{signal:AbortSignal.timeout(10000),redirect:'error'});
     assert.ok(tags.ok && (await tags.json()).models.some(m=>m.name==='qwen3.5:9b'));
@@ -59,7 +75,7 @@ globalThis.fetch = async (input, init) => {
   if (realModel && url.href === modelBase+'/api/chat') {
     modelCalls++;
     modelRequests.push(JSON.parse(init.body));
-    if (!realReception) return realFetch(input,{...init,redirect:'error'});
+    if (!boundedReal) return realFetch(input,{...init,redirect:'error'});
     if (receptionMetrics.length >= 30 || Date.now()-receptionStarted>360000) {
       receptionBlocked=true;
       throw new Error('Orçamento local do EVAL atingido');
@@ -84,7 +100,7 @@ globalThis.fetch = async (input, init) => {
     modelRequests.push(body);
     return new Response(JSON.stringify({model:body.model,message:{content:modelResponses.shift()},prompt_eval_count:10,eval_count:5}),{status:200,headers:{'Content-Type':'application/json'}});
   }
-  if (realReception) receptionBlocked=true;
+  if (boundedReal) receptionBlocked=true;
   modelCalls++;
   throw new Error('EVAL não permite conexão externa: '+url.origin);
 };
@@ -112,7 +128,7 @@ const tables = ['orders','order_lines','fin_entries','stock_movements','order_at
 const snapshot = id => naUnidade(id, () => Object.fromEntries(tables.map(t => [t,db.prepare('SELECT * FROM '+t+' ORDER BY rowid').all()])));
 const orders = id => snapshot(id).orders;
 async function setupContact(unit, label) {
-  const result = await api('/api/contacts',{method:'POST',unit,body:{name:realReception?label:'EVAL '+label,phone:'556600000'+String(phoneCounter++)}});
+  const result = await api('/api/contacts',{method:'POST',unit,body:{name:boundedReal?label:'EVAL '+label,phone:'556600000'+String(phoneCounter++)}});
   assert.equal(result.status,200,JSON.stringify(result)); return result.json.id;
 }
 async function textTurn(unit, id, text) {
@@ -169,7 +185,7 @@ try {
   for (const id of [principal,unit,other]) naUnidade(id,()=>{
     setSettingDaUnidade('clara_autonomous_order_enabled',true);
     setSettingDaUnidade('auto_reply_rules',{enabled:true,aiFallback:true,aiDebounceSec:0,welcome:{enabled:true,text:'Boas-vindas por regra (fixture)'},away:{enabled:false},keywords:[]});
-    setSettingDaUnidade('ai_config',{ provider:'ollama',model:'qwen3.5:9b',baseUrl:'http://127.0.0.1:11434',autoReply:true });
+    setSettingDaUnidade('ai_config',{ provider:'ollama',model:'qwen3.5:9b',baseUrl:boundedReal?modelBase:'http://127.0.0.1:11434',autoReply:true });
     setSettingDaUnidade('company_profile',{companyName:'Fixture',serviceRules:'Aceitamos Pix e cartões de crédito e débito. CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1-15 un. 24h; 16-30 un. 48h; 31-100 un. 72h. Desconto via PIX: R$ 5,00 por pedido.'});
     createCatalogProduct({name:'Caneca personalizada',price:28,unit:'un',item_type:'service',track_stock:false,category:'Personalizados'});
   });
@@ -260,6 +276,11 @@ try {
     assert.ok(naUnidade(unit,()=>db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(cancel).ai_paused_until));
     console.log('PASS: retomada de pausa manual com contexto, sem duplicar, cancelamento em revisão silenciosa.');
     if(process.argv.includes('--resume-only'))process.exit(0);
+  }
+  if (realMugs) {
+    const {runMugs}=await import('./lib/clara-real-mugs.mjs');
+    const code=await runMugs({unit,principal,other,setupContact,textTurn,photo,api,db,naUnidade,setSettingDaUnidade,modelRequests,metrics:receptionMetrics,blocked:()=>receptionBlocked,started:receptionStarted});
+    process.exit(code);
   }
   if (realReception) {
     const {runReception}=await import('./lib/clara-real-reception.mjs');
