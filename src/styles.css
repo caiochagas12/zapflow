@@ -2695,6 +2695,7 @@ html.sem-transicao *::after {
   flex-wrap: wrap;
 }
 
+.conversa-cabecalho-principal, .conversa-cabecalho-ficha { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ai-automation-controls { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .ai-status-indicator {
   display: inline-flex;
@@ -18328,6 +18329,28 @@ html[data-theme='dark'] .auth-error {
     min-height: 0;
     height: 100%;
   }
+  .conversa-cabecalho {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    padding: 8px 14px;
+  }
+  .conversa-cabecalho-principal,
+  .conversa-cabecalho-ficha { display: contents; }
+  .conversa-cabecalho-principal > .so-celular { grid-row: 1; grid-column: 1; justify-self: start; }
+  .conversa-cabecalho-ficha > .so-celular { grid-row: 1; grid-column: 2; }
+  .conversa-cabecalho .ai-automation-controls { grid-row: 2; grid-column: 1 / -1; }
+  .prontuario-grid.mostra-ficha .conversa-coluna,
+  .ficha-toggle-desktop {
+    display: none;
+  }
+  .prontuario-grid.mostra-ficha .ficha-coluna {
+    display: flex;
+    min-height: 0;
+  }
+}
+@media (min-width: 769px) {
+  .prontuario-grid.sem-ficha .ficha-coluna { display: none; }
 }
 
 /* ─── ZapFlow Rede: seletor de unidade e tela de empresas/unidades ─────────── */
@@ -19379,6 +19402,13 @@ html[data-theme='dark'] .auth-error {
   padding: 4px 11px;
   font-size: 12.5px;
 }
+.ficha-atendimento-acoes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.ficha-atendimento-acoes .atendimento-transferir { max-width: 100%; }
 .atendimento-transferir {
   width: auto;
   min-height: 34px;
