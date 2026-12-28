@@ -60,6 +60,12 @@ export function readClaraOrderRuntime(contactId) {
   try { return { productId: row.product_id, ...JSON.parse(row.state_json), updatedAt: row.updated_at }; } catch { return null; }
 }
 
+function shortQuantity(value) {
+  const text=normalize(value).replace(/[.!?]/g,'').trim();
+  if (/^[1-9]\d{0,2}$/.test(text)) return Number(text);
+  const number = ({um:1,uma:1,dois:2,duas:2,tres:3,quatro:4,cinco:5,seis:6,sete:7,oito:8,nove:9,dez:10,onze:11,doze:12,treze:13,catorze:14,quatorze:14,quinze:15,dezesseis:16,dezessete:17,dezoito:18,dezenove:19,vinte:20,trinta:30,quarenta:40,cinquenta:50,sessenta:60,setenta:70,oitenta:80,noventa:90,cem:100})[text];
+  return Number.isInteger(number) ? number : null;
+}
 export function updateClaraOrderRuntime(contactId, { product, customerMessages = [], currentText = '', currentMessageId = null, currentImage = false, awaitingConfirmation = false, priorAi = '' } = {}) {
   const body = String(currentText || '');
   const normalized = normalize(body);
@@ -76,8 +82,12 @@ export function updateClaraOrderRuntime(contactId, { product, customerMessages =
   const qty = normalized.match(/\b([1-9]\d{0,2})\s*(?:unidades?\s+de\s+)?canecas?\b/) || normalized.match(/\b([1-9]\d{0,2})\s+caneca\b/);
   const correctingSummary = /^confirmando:.*esta correto\?$/is.test(normalize(priorAi));
   const revisedQty = correctingSummary && normalized.match(/^(?:nao[, ]+)?(?:mude para|troque para|quero|sao|na verdade|serao)\s+([1-9]\d{0,2})[.! ]*$/i);
-  if (qty || revisedQty) state.quantity = Number((qty || revisedQty)[1]);
-  else if (state.phase === 'collecting' && /^\s*[1-9]\d{0,2}\s*$/.test(body) && /^qual quantidade voce precisa\?$/.test(normalize(priorAi))) state.quantity = Number(body.trim());
+  const confirmedArtQty = (currentImage || (customerMessages || []).some(m=>m?.hasImage)) && normalized.match(/^(?:essa mesma|e essa|isso mesmo|e isso|sim)[, ]+(?:sao|serao)\s+([1-9]\d{0,2})(?: unidades?)?[.! ]*$/i);
+  if (qty || revisedQty || confirmedArtQty) state.quantity = Number((qty || revisedQty || confirmedArtQty)[1]);
+  else if (state.phase === 'collecting' && /^(?:qual quantidade voce precisa|quantas unidades|quantas canecas)(?: voce precisa)?[?!. ]*$/.test(normalize(priorAi))) state.quantity = shortQuantity(body) || state.quantity;
+  if (!state.quantity) {
+    state.quantity = [...(customerMessages||[])].reverse().filter(m=>m.answersQuantity).map(m=>shortQuantity(m.body)).find(Boolean) || null;
+  }
   const paymentChoice = paymentChoiceFromText(body);
   if (paymentChoice) state.payment = paymentChoice;
   const receivedArt = (customerMessages || []).find((message) => message?.hasImage);

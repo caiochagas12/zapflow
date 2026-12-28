@@ -26,7 +26,7 @@ db.prepare("INSERT INTO messages (id, contact_id, sender, body, meta_json, creat
 db.prepare("INSERT INTO messages (id, contact_id, sender, body, meta_json, created_at) VALUES (?, ?, 'ai', 'Ficam R$ 75,00 no total. Você já tem a arte pronta?', '{}', ?)")
   .run(uid('msg'), contactId, new Date(Date.now() + 1).toISOString());
 
-const simulation = ligarIaSimulada({ resposta: 'Sim, aceitamos cartão de crédito e débito. A arte já foi recebida?' });
+const simulation = ligarIaSimulada({ resposta: body => body.messages.at(-1)?.content?.includes('horas') ? 'Atendemos das 8h às 18h, de segunda a sábado.' : 'Personalização significa adaptar o produto ao seu pedido.' });
 assert.equal(knownDeliveryDeadlineReply('daqui 7 dias tem como?', [{ sender: 'client', body: 'eu quero 20 canecas' }], { serviceRules }), 'Sim.');
 assert.equal(knownDeliveryDeadlineReply('qual o prazo mínimo pra entregar 15 canecas?', [], { serviceRules }), 'São 24h após o pagamento do sinal, que é 50% do valor.');
 assert.equal(knownDeliveryDeadlineReply('qual o prazo de 20 canecas?', [], { serviceRules }), 'São 48h após o pagamento do sinal, que é 50% do valor.');
@@ -50,6 +50,9 @@ try {
   assert.equal(missingOrderContextArtReply('Já tenho a arte pronta.', false), 'Qual produto e quantas unidades você precisa?', 'sem produto ou quantidade, primeiro coleta contexto e não pede o arquivo');
   assert.equal(missingOrderContextArtReply('Já tenho a arte pronta.', true), '', 'não interrompe um pedido cujo produto e quantidade já estão registrados');
   assert.equal(missingOrderContextArtReply('Ainda não tenho arte, vocês criam?', false), '', 'arte pendente não é confundida com confirmação de arte pronta');
+  assert.equal(simulation.chamadas.length, 0,'consulta composta de cartão usa o fato cadastrado, sem chamar o modelo');
+  const general = await processIncomingMessage(contactId,'O que significa personalização?');
+  assert.equal(general.replyText,'Personalização significa adaptar o produto ao seu pedido.');
   assert.equal(simulation.chamadas.length, 1);
   const request = simulation.chamadas[0];
   assert.match(request.system, /FATOS CONFIRMADOS:.*responda diretamente.*Não diga que vai confirmar/s);
@@ -62,7 +65,7 @@ try {
   assert.match(request.system, /Prazo MÍNIMO:.*São mínimos, não máximos/i);
   assert.match(request.system, /7 dias para 20 canecas, diga que atende ao mínimo/i);
   assert.match(request.system, /BLUSAS DE ALGODÃO: 30 unidades em 20 dias são viáveis/i);
-  assert.ok(request.messages.some((message) => message.role === 'user' && message.content === 'Sim, tenho. Vocês aceitam cartão?'));
+  assert.ok(request.messages.some((message) => message.role === 'user' && String(message.content).includes('O que significa personalização?')));
   assert.ok(request.messages.some((message) => message.role === 'user' && message.content === 'Quanto ficam 3 canecas?'), 'o produto e a quantidade anteriores continuam no contexto');
   assert.ok(request.messages.some((message) => message.role === 'assistant' && message.content.includes('Você já tem a arte pronta?')), 'a pergunta anterior da Clara continua no contexto');
   assert.doesNotMatch(request.system, /Sem esses dados, diga: “Vou confirmar as formas de pagamento e o prazo de entrega para você\.”/);
@@ -73,6 +76,7 @@ try {
   const deadline = await processIncomingMessage(contactId, 'qual o prazo para 15 canecas?');
   assert.equal(deadline?.replyText, 'São 24h após o pagamento do sinal, que é 50% do valor.');
   assert.equal(simulation.chamadas.length, 2, 'o prazo e a condição do sinal são respondidos deterministicamente sem expor a faixa interna');
+  createCatalogProduct({ name: 'Caneca personalizada', price: 25, unit: 'un', item_type: 'service', category: 'Personalizados', track_stock: false });
   const artContactId = uid('cnt');
   const artNow = new Date().toISOString();
   db.prepare("INSERT INTO contacts (id, name, phone, stage, niche, deal_value, dossier_json, last_message_at, created_at) VALUES (?, 'EVAL arte pronta e preço', '556600000098', 'novo', 'geral', 0, '{}', ?, ?)")
@@ -82,21 +86,20 @@ try {
   try {
     const artResult = await processIncomingMessage(artContactId, 'Tenho a arte, são 10 artes diferentes pra 10 canecas, fica quanto?');
     assert.equal(artResult?.replyText, 'Ficam R$ 250,00 no total. Pode nos enviar a arte quando desejar.', 'a resposta final remove as duas perguntas redundantes do modelo');
-    assert.equal(artSimulation.chamadas.length, 1, 'o caso é validado numa chamada ao fluxo simulado');
+    assert.equal(artSimulation.chamadas.length, 0, 'o preço e lembrete são autorizados pelo catálogo, sem depender da resposta do modelo');
   } finally {
     artSimulation.desligar();
   }
 
   const contextualPriceContactId = uid('cnt');
-  createCatalogProduct({ name: 'Caneca personalizada', price: 25, unit: 'un', item_type: 'service', category: 'Personalizados', track_stock: false });
   createCatalogProduct({ name: 'Adesivo 4x4 A4', price: 8, unit: 'folha', item_type: 'service', category: 'Personalizados', track_stock: false });
   const products = (await import('../server/catalog-v3.mjs')).listCatalogProducts();
   assert.equal(catalogAvailabilityReply({ currentText: 'Vocês trabalham com personalização?', products }), '', 'categoria genérica não é produto ausente');
   assert.equal(catalogAvailabilityReply({ currentText: 'Vocês fazem brindes?', products }), '', 'categoria genérica segue para o atendimento');
   assert.equal(catalogAvailabilityReply({ currentText: 'Vocês fazem topo de bolo?', products: [] }), '', 'catálogo vazio não prova indisponibilidade');
   assert.equal(catalogAvailabilityReply({ currentText: 'Vocês fazem topo de bolo?', products }), 'Não fazemos.', 'produto fora do catálogo recebe apenas uma resposta negativa');
-  assert.equal(catalogAvailabilityReply({ currentText: 'Vocês fazem canecas?', products }), '', 'pergunta sobre produto cadastrado continua no fluxo comercial');
-  assert.equal(catalogAvailabilityReply({ currentText: 'vcs fazem adesivo chefe?', products }), '', 'produto do catálogo continua reconhecido quando o cliente usa plural ou gíria');
+  assert.equal(catalogAvailabilityReply({ currentText: 'Vocês fazem canecas?', products }), 'Sim, fazemos caneca personalizada.', 'disponibilidade positiva autorizada pelo catálogo');
+  assert.equal(catalogAvailabilityReply({ currentText: 'vcs fazem adesivo chefe?', products }), 'Sim, fazemos adesivo 4x4 A4.', 'disponibilidade positiva autorizada mesmo com gíria');
   assert.equal(catalogAvailabilityReply({ currentText: 'vocês fazem entrega física pra Recife?', products }), '', 'perguntas de entrega não são classificadas como produto fora do catálogo');
   const contextualPriceNow = new Date().toISOString();
   db.prepare("INSERT INTO contacts (id, name, phone, stage, niche, deal_value, dossier_json, last_message_at, created_at) VALUES (?, 'EVAL preço no contexto', '556600000097', 'novo', 'geral', 0, '{}', ?, ?)")
