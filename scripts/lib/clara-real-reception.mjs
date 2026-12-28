@@ -27,6 +27,7 @@ const unknown = text => {
   assert.doesNotMatch(text, /R\$\s*\d|\b(?:24|48|72)\s*(?:h\b|horas?)/i);
   assert.match(text, /não|sem informação|equipe|revisão|confirmação/i);
 };
+const silentReview = (text,result) => { assert.equal(text,''); assert.equal(result.paused,true); };
 const yesOrReview = (text, result) => {
   if (text) unknown(text);
   else assert.equal(result.paused, true);
@@ -65,10 +66,13 @@ export async function runReception({ unit, principal, other, setupContact, textT
     ['preco', 'Bruno Nunes', [['Quanto custa uma caneca personalizada?',money(28)]]],
     ['preco', 'Renata Freitas', [['Quanto ficam 3 folhas de adesivo 4x4 A4?',money(24,[8,24])]]],
     ['preco-contexto', 'Vinicius Gomes', [['Quanto ficam 10 canecas?',money(280,[28,280])],['E no Pix?',money(275,[5,28,137.5,275,280])],['Qual o prazo?',deadline(24)]]],
+    ['preco-troca-produto', 'Ana Lins', [['Quanto ficam 2 camisetas?',money(90,[45,90])],['Quanto ficam 10 canecas?',money(280,[28,280])],['E no Pix?',money(275,[5,28,137.5,275,280])],['Qual o prazo?',deadline(24)],['Quanto custa uma caneca?',money(28)]]],
+    ['prazo-troca-produto', 'Marcos Reis', [['Quanto ficam 10 canecas?',money(280,[28,280])],['Qual o prazo para camisetas?',silentReview]]],
+    ['preco-troca-indisponivel', 'Paulo Castro', [['Quanto ficam 10 canecas?',money(280,[28,280])],['Quanto custa fazer um topo de bolo?',yesOrReview]]],
     ['preco', 'Camila Moraes', [['Quanto fica uma camiseta personalizada?',money(45)]]],
     ...[1,15,16,30,31,100].map((n,i)=>['prazo','Cliente '+String.fromCharCode(65+i),[['Qual o prazo para '+n+' canecas?',deadline(n<=15?24:n<=30?48:72)]]]),
     ['prazo', 'Fernanda Silva', [['Qual o prazo para canecas?',t=>assert.match(t,/quantidade|quantas/i)]]],
-    ['prazo-limite', 'Samuel Vieira', [['Qual o prazo para 101 canecas?',yesOrReview]]],
+    ['prazo-limite', 'Samuel Vieira', [['Qual o prazo para 101 canecas?',silentReview]]],
     ['preco-indisponivel', 'Alice Ramos', [['Quanto custa fazer um topo de bolo?',yesOrReview]]],
     ['revisao-silenciosa', 'Eduardo Melo', [['Ola boa noite, me fale sobre astronomia.',(t,r)=>{assert.equal(t,'');assert.equal(r.paused,true);}]]],
   ];

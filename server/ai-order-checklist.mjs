@@ -21,6 +21,9 @@ function productMentions(text, product) {
   return productWords.length > 0 && productWords.every((token) => words.includes(token) || words.includes(pluralFor(token)));
 }
 
+export function catalogProductsMentioned(text, products = []) {
+  return products.filter(product => productMentions(text, product));
+}
 function quantityForProduct(customerMessages, product) {
   const aliases = aliasesFor(product).filter(alias => !/\d/.test(alias)).map((alias) => alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   if (!aliases.length) return null;
@@ -211,18 +214,33 @@ export function catalogAvailabilityReply({ currentText = '', products = [] } = {
 export function catalogPriceReply({ currentText = '', contextTexts = [], products = [], companyProfile = {} } = {}) {
   const text = String(currentText || '');
   const normalized = normalize(text);
-  const previous = Array.isArray(contextTexts) ? contextTexts.at(-1) : contextTexts;
+  const history = (Array.isArray(contextTexts) ? contextTexts : [contextTexts]).map(value => String(value || '')).filter(Boolean);
+  const previous = history.at(-1);
   const contextualPix = text.includes('?') && /^(?:e )?(?:no|via|por|com) pix$/.test(normalized) && asksCatalogPrice(normalize(previous));
   if (!asksCatalogPrice(normalized) && !contextualPix) return '';
-  const customerTexts = [...(Array.isArray(contextTexts) ? contextTexts : [contextTexts]), text].map((value) => String(value || '')).filter(Boolean);
-  const context = customerTexts.join('\n');
-  const matches = products.filter((product) => productMentions(context, product));
-  if (!matches.length) return '';
+  const quoteText = contextualPix ? previous : text;
+  const elliptical = value => /^(?:e )?(?:quanto (?:fica|ficam|custa|custam|sai|saem|da|dao)|qual (?:e )?(?:o )?(?:preco|valor|total))(?: (?:as |os )?\d{1,3})?(?: (?:no|via|por|com) pix)?$/.test(normalize(value));
+  let matches = catalogProductsMentioned(quoteText, products);
+  let customerTexts = [quoteText];
+  if (!matches.length) {
+    if (!elliptical(quoteText)) return '';
+    const prior = contextualPix ? history.slice(0,-1) : history;
+    const last = prior.findLastIndex(value => catalogProductsMentioned(value,products).length
+      || catalogAvailabilityReply({currentText:value,products}) === 'Não fazemos.'
+      || (asksCatalogPrice(normalize(value)) && !elliptical(value)));
+    if (last < 0) return '';
+    matches = catalogProductsMentioned(prior[last], products);
+    if (!matches.length) return '';
+    customerTexts = [...prior.slice(last), quoteText];
+  }
+  const contextualQuantity = elliptical(quoteText) ? normalize(quoteText).match(/\b(\d{1,3})\b/)?.[1] : null;
+  if (contextualQuantity && matches.length !== 1) return '';
+  const normalizedQuote = normalize(quoteText);
   let totalCents = 0;
   for (const product of matches) {
-    const quantity = quantityForProduct(customerTexts, product);
+    const quantity = contextualQuantity ? Number(contextualQuantity) : quantityForProduct(customerTexts, product);
     const activeVariants = (product.variants || []).filter((variant) => variant.active !== false);
-    const selectedVariant = activeVariants.find((variant) => normalize(variant.name) && normalized.includes(normalize(variant.name)));
+    const selectedVariant = activeVariants.find((variant) => normalize(variant.name) && normalizedQuote.includes(normalize(variant.name)));
     const price = Number(selectedVariant?.price ?? product.price);
     if (!Number.isFinite(price) || price <= 0 || (activeVariants.length > 0 && !selectedVariant)) return '';
     if (!quantity) {
