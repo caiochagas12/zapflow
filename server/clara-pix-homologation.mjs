@@ -3,6 +3,7 @@ import { ehDono } from './rede.mjs';
 import { claraHomologationAllowed } from './clara-order-runtime.mjs';
 import { createFinancialEntry, registerEntryPayment } from './finance-v3.mjs';
 import { criarAviso } from './avisos.mjs';
+import { recordClaraProductionNotice } from './clara-production-notice.mjs';
 import { asaasSandboxConfig, verifySandboxCustomer, createSandboxPayment, findSandboxPayment, getSandboxPayment, getSandboxPixQr, confirmSandboxPayment, checkedSandboxPayment } from './asaas-sandbox.mjs';
 
 aoAbrirUnidade(() => {
@@ -162,6 +163,7 @@ function settleIntent(event, actor) {
       .run(uid('msg'), order.contact_id, 'Sinal ' + (card ? 'no cartão de crédito' : 'Pix') + ' de ' + money(deposit) + ' confirmado. Restam ' + money(total - deposit) + '. O prazo mínimo de ' + intent.deadline_hours + 'h começa ' + (card ? 'na aprovação do cartão.' : 'no recebimento do sinal.'),
         JSON.stringify({ simulated: true, claraHomologationReply: true, claraPixConfirmation: true, orderId: order.id, reference: intent.reference, provider: event.provider }), now);
     db.prepare('UPDATE contacts SET last_message_at=? WHERE id=?').run(now, order.contact_id);
+    recordClaraProductionNotice(order.id);
     const result = view(intentFor(order.id));
     db.exec('COMMIT');
     return result;
@@ -227,6 +229,7 @@ function captureCardIntent(intent,paymentId) {
           JSON.stringify({simulated:true,claraHomologationReply:true,claraCardApproval:true,orderId:order.id}),now);
       db.prepare('UPDATE contacts SET last_message_at=? WHERE id=?').run(now,order.contact_id);
     }
+    recordClaraProductionNotice(order.id);
     const result=view(intentFor(order.id));
     db.exec('COMMIT');
     return result;

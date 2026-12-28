@@ -44,7 +44,7 @@ async function api(route, { method = 'GET', body, unit, cookie = true } = {}) {
 const auth = { name:'Owner EVAL', email:'owner@fixture.test', password:'FixturePass123!' };
 const unit = 'uni_clara_fixture', other = 'uni_other_fixture', principal = ID_UNIDADE_PRINCIPAL;
 const now = new Date().toISOString();
-const tables = ['orders','order_lines','fin_entries','fin_entry_payments','stock_movements','order_attachments','clara_pix_intents','avisos'];
+const tables = ['orders','order_lines','fin_entries','fin_entry_payments','stock_movements','order_attachments','clara_pix_intents','avisos','avisos_whats'];
 const snapshot = id => naUnidade(id, () => Object.fromEntries(tables.map(t => [t,db.prepare('SELECT * FROM '+t+' ORDER BY rowid').all()])));
 const orders = id => snapshot(id).orders;
 async function setupContact(unit, label) {
@@ -85,6 +85,7 @@ try {
     assert.equal((await api('/api/orders/'+orderId+'/clara-pix-simulate',{unit,method:'POST',body:{}})).status,200);
     assert.deepEqual(snapshot(unit),before);
     assert.equal((await api('/api/avisos',{unit})).json.avisos.filter(n=>n.titulo.includes('Sinal recebido')).length,1);
+    assert.equal(naUnidade(unit,()=>db.prepare("SELECT COUNT(*) n FROM avisos_whats w JOIN avisos a ON a.id=w.aviso_id WHERE a.chave=? AND w.status='simulado'").get('clara-production-ready:'+orderId).n),1);
     assert.equal(orders(principal).length,0);assert.equal(orders(other).length,0);
     console.log('PASS: reinício, sinal e saldo preservados, aviso único e repetição sem baixa adicional.');
     process.exit(0);
@@ -101,6 +102,10 @@ try {
     setSettingDaUnidade('company_profile',{companyName:'Fixture',serviceRules:'Aceitamos Pix e cartões de crédito e débito. CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1-15 un. 24h; 16-30 un. 48h; 31-100 un. 72h. Desconto via PIX: R$ 5,00 por pedido.'});
     createCatalogProduct({name:'Caneca personalizada',price:28,unit:'un',item_type:'service',track_stock:false,category:'Personalizados'});
   });
+  const operator = redeDb.prepare('SELECT id FROM auth_users WHERE dono=1 AND ativo=1').get().id;
+  redeDb.prepare('INSERT INTO rede_avisos_whats(user_id,telefone,ativo,todos,atualizado_em) VALUES(?,?,1,0,?)').run(operator,'5500000000000',now);
+  naUnidade(unit,()=>setSettingDaUnidade('clara_production_operator_id',operator));
+  const ready = orderId => naUnidade(unit,()=>db.prepare("SELECT a.responsavel_id,w.status,w.user_id FROM avisos a LEFT JOIN avisos_whats w ON w.aviso_id=a.id WHERE a.chave=?").all('clara-production-ready:'+orderId).map(row=>({...row})));
   const financial=async(orderId,id=unit)=>api('/api/orders/'+orderId+'/financial',{unit:id});
   const simulate=async(orderId,id=unit,body={})=>api('/api/orders/'+orderId+'/clara-pix-simulate',{unit:id,method:'POST',body});
   const createOrder=async(label)=>{
@@ -165,12 +170,24 @@ try {
   const movePix=()=>api('/api/kanban/move',{unit,method:'POST',body:{board:'operational',entityId:a.order.id,toStage:'em_producao',override:true,overrideReason:'EVAL Pix confirmado'}});
   const artBlocked=await movePix();
   assert.equal(artBlocked.status,409);assert.match(artBlocked.json.error,/arte/i);
+  assert.deepEqual(ready(a.order.id),[],'sem aviso de produção antes da arte');
   const pixLine=snapshot(unit).order_lines.find(l=>l.order_id===a.order.id);
   const pixAttachment=snapshot(unit).order_attachments.find(l=>l.order_id===a.order.id);
   const version=await api('/api/orders/'+a.order.id+'/lines/'+pixLine.id+'/artwork-versions',{unit,method:'POST',body:{attachmentId:pixAttachment.id}});
   assert.equal(version.status,201);
+  redeDb.prepare('UPDATE rede_avisos_whats SET ativo=0 WHERE user_id=?').run(operator);
   const approved=await api('/api/orders/'+a.order.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}});
   assert.equal(approved.status,200);
+  assert.deepEqual(ready(a.order.id),[],'operador sem consentimento não recebe');
+  redeDb.prepare('UPDATE rede_avisos_whats SET ativo=1 WHERE user_id=?').run(operator);
+  naUnidade(unit,()=>db.prepare('UPDATE contacts SET ai_paused_until=? WHERE id=?').run('9999-12-31T23:59:59.999Z',a.contact));
+  assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);
+  assert.deepEqual(ready(a.order.id),[],'revisão pendente não libera aviso');
+  naUnidade(unit,()=>db.prepare('UPDATE contacts SET ai_paused_until=NULL WHERE id=?').run(a.contact));
+  assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);
+  assert.deepEqual(ready(a.order.id),[{responsavel_id:operator,status:'simulado',user_id:operator}],'aviso único simulado ao operador após ambos aprovados');
+  assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);
+  assert.equal(ready(a.order.id).length,1);
   const moved=await movePix();
   assert.equal(moved.status,200,JSON.stringify(moved));
   assert.equal(orders(unit).find(o=>o.id===a.order.id).op_stage,'em_producao');
