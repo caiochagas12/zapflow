@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 import { startTestServer } from './lib/servidor-de-teste.mjs';
 
 const t = await startTestServer();
@@ -215,9 +215,7 @@ try {
   await successMessage.waitFor({ state: 'visible' });
   assert.equal((await successMessage.innerText()).trim(), 'Pedido cadastrado com sucesso.', 'confirmação aparece após gravar');
   const successButton = orderForm.getByRole('button', { name: 'Pedido cadastrado', exact: true });
-  await page.waitForTimeout(180);
-  const successVisual = await successButton.evaluate((button) => ({ className: button.className, background: getComputedStyle(button).backgroundColor, color: getComputedStyle(button).color }));
-  assert.equal(successVisual.background, 'rgb(27, 91, 62)', `botão fica levemente verde após gravar: ${JSON.stringify(successVisual)}`);
+  await expect(successButton).toHaveCSS('background-color', 'rgb(27, 91, 62)', { timeout: 800 });
   const persistedOrders = await ok('/api/operations/orders?sort=created_desc');
   assert.ok(persistedOrders.orders.some((item) => item.id === createdOrder.order.id), 'pedido permanece salvo e disponível na lista operacional');
   await orderForm.waitFor({ state: 'detached' });

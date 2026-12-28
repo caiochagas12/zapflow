@@ -3,9 +3,9 @@
  *   node scripts/test-notas-internas.mjs
  */
 import assert from 'node:assert/strict';
-import { startTestServer } from './lib/servidor-de-teste.mjs';
+import { startLegacyTestServer } from './lib/servidor-legado-teste.mjs';
 
-const { api, stop, novoCliente } = await startTestServer();
+const { api, stop, novoCliente, legado } = await startLegacyTestServer();
 try {
   const cargos = (await api('/api/rede/cargos')).json.cargos;
   const cargo = (n) => cargos.find((c) => c.nome === n).id;
@@ -24,8 +24,10 @@ try {
   const contato = (await api('/api/contacts', { method: 'POST', body: { name: 'Cliente Nota', phone: '5531966665555' } })).json;
   const rota = `/api/contacts/${contato.id}`;
 
-  // A Ana responde e vira a responsável; depois deixa uma nota.
+  // Resposta humana não cria atribuição; a autorização histórica é preservada.
   assert.equal((await ana.c(`${rota}/send`, { method: 'POST', body: { text: 'Oi, tudo bem?' } })).status, 200);
+  assert.equal((await api('/api/contacts')).json.find((c) => c.id === contato.id).atendente_id, null);
+  legado(unidade, (db) => db.prepare('UPDATE contacts SET atendente_id=?,atendente_nome=?,atendente_em=? WHERE id=?').run(ana.id, 'Ana', new Date().toISOString(), contato.id));
   const nota = await ana.c(`${rota}/notas`, { method: 'POST', body: { texto: 'Cliente pediu desconto; falar com o gestor antes.' } });
   assert.equal(nota.status, 201, nota.text);
 
