@@ -17,7 +17,7 @@ export function logisticsChoiceFromText(raw) {
   if (raw.includes('?')) return null;
   const text = normalize(raw).replace(/[.!?,]/g, '').trim();
   if (/\b(?:nao|sem)\b/.test(text) && /\b(?:retir\w*|busc\w*|entreg\w*|envio)\b/.test(text)) return 'review';
-  const pickup = /^(?:retirada|retirada na loja|retirar|vou retirar(?: na loja)?|prefiro retirar(?: na loja)?|quero retirar(?: na loja)?|vou buscar(?: na loja)?|busco na loja|retiro na loja)$/.test(text);
+  const pickup = /^(?:retirada|retirada na loja|retirar|vou retirar(?: na loja)?|prefiro retirar(?: na loja)?|quero retirar(?: na loja)?|vou buscar(?: na loja)?|busco na loja|retiro na loja|passo (?:ai|na loja) (?:para|pra) buscar)$/.test(text);
   const delivery = /^(?:entrega|envio|quero entrega|prefiro entrega|quero receber|prefiro receber|envio por uber(?: moto)?|entrega por uber(?: moto)?)$/.test(text);
   if (pickup) return 'retirada';
   if (delivery || /\b(?:quero|prefiro|pode|preciso)\b.*\b(?:entrega|envio|enviar|receber)\b/.test(text)) return 'review';

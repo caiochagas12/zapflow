@@ -93,20 +93,31 @@ function asksCatalogPrice(text) {
   return /\bquanto\s+(?:fica|ficam|custa|custam|sai|saem|da|dao)\b|\b(?:fica|ficam|custa|custam|sai|saem|da|dao)\s+quanto\b|\b(?:qual|quais)\s+(?:e\s+|fica\s+)?(?:o\s+)?(?:preco|valor|total)\b|\b(?:me\s+passa|me\s+diz|me\s+fala|manda)\s+(?:o\s+)?(?:preco|valor|total)\b/.test(text);
 }
 
-export function paymentChoiceFromText(raw) {
+export function paymentSelectionFromText(raw) {
   const original = String(typeof raw === 'object' ? raw?.body : raw || '');
   const text = normalize(original);
-  if (original.includes('?') || isCardAcceptanceQuestion(original) || asksCatalogPrice(text)) return null;
-  if (/\b(?:pix|por pix|no pix mesmo)\b/.test(text)) return 'PIX';
-  if (/\b(?:cartao|debito|credito)\b/.test(text)) return 'cartão';
-  if (/\b(?:dinheiro|transferencia)\b/.test(text)) return text.includes('transferencia') ? 'transferência' : 'dinheiro';
-  return null;
+  const methods = [
+    [/\bpix\b/, 'PIX'],
+    [/\b(?:cartao|debito|credito)\b/, 'cartão'],
+    [/\bdinheiro\b/, 'dinheiro'],
+    [/\btransferencia\b/, 'transferência'],
+  ].filter(([pattern])=>pattern.test(text));
+  if (!methods.length) return undefined;
+  if (/\b(?:nao (?:quero|vou|prefiro|pretendo|posso|sei|decidi|escolhi|defini)|ainda (?:nao|vou decidir)|talvez|vou (?:pensar|decidir))\b/.test(text)) return null;
+  if (original.includes('?') || isCardAcceptanceQuestion(original) || asksCatalogPrice(text)) return undefined;
+  if (methods.length !== 1) return null;
+  const explicit = /^(?:(?:eu )?(?:(?:prefiro|quero|vou(?: querer)?) (?:pagar |fazer )?|(?:pago|pagarei|escolho|opto) |pode ser |(?:o )?pagamento (?:vai ser|sera|e) ))?(?:(?:no|na|por|via|com|em|pelo|pela) )?(?:o |a )?(?:pix|cartao(?: de (?:credito|debito))?|credito|debito|dinheiro|transferencia)(?: mesmo)?(?: por favor)?$/.test(text);
+  return explicit ? methods[0][1] : undefined;
+}
+
+export function paymentChoiceFromText(raw) {
+  return paymentSelectionFromText(raw) ?? null;
 }
 
 function paymentMethodFromTexts(texts) {
   for (const raw of [...texts].reverse()) {
-    const choice = paymentChoiceFromText(raw);
-    if (choice) return choice;
+    const choice = paymentSelectionFromText(raw);
+    if (choice !== undefined) return choice;
   }
   return null;
 }
@@ -245,15 +256,16 @@ export function catalogPriceReply({ currentText = '', contextTexts = [], product
   const normalized = normalize(text);
   const history = (Array.isArray(contextTexts) ? contextTexts : [contextTexts]).map(value => String(value || '')).filter(Boolean);
   const previous = history.at(-1);
-  const contextualPix = text.includes('?') && /^(?:e )?(?:no|via|por|com) pix$/.test(normalized) && asksCatalogPrice(normalize(previous));
+  const contextualPix = text.includes('?') && /^(?:e )?(?:no|via|por|com) pix$/.test(normalized) && history.some(value=>asksCatalogPrice(normalize(value)));
   if (!asksCatalogPrice(normalized) && !contextualPix) return '';
-  const quoteText = contextualPix ? previous : text;
+  const previousPrice = contextualPix && asksCatalogPrice(normalize(previous));
+  const quoteText = contextualPix ? (previousPrice ? previous : 'Quanto fica?') : text;
   const elliptical = value => /^(?:(?:ja )?tenho (?:a )?arte(?: pronta)? )?(?:e )?(?:quanto (?:fica|ficam|custa|custam|sai|saem|da|dao)|(?:fica|ficam|custa|custam|sai|saem) quanto|qual (?:e )?(?:o )?(?:preco|valor|total))(?: (?:as |os )?\d{1,3}(?: folhas?| unidades?)?)?(?: (?:no|via|por|com) pix)?$/.test(normalize(value));
   let matches = catalogProductsMentioned(quoteText, products);
   let customerTexts = [quoteText];
   if (!matches.length) {
     if (!elliptical(quoteText)) return '';
-    const prior = contextualPix ? history.slice(0,-1) : history;
+    const prior = previousPrice ? history.slice(0,-1) : history;
     const last = prior.findLastIndex(value => catalogProductsMentioned(value,products).length
       || unresolvedCatalogRequest(value,products)
       || catalogAvailabilityReply({currentText:value,products}) === 'Não fazemos.'
