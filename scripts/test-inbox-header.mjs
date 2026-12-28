@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium, expect } from '@playwright/test';
-import { startTestServer } from './lib/servidor-de-teste.mjs';
+import { startLegacyTestServer } from './lib/servidor-legado-teste.mjs';
 import { dismissOnboarding } from './lib/e2e-onboarding.mjs';
 
-const t = await startTestServer({env:{ZAPFLOW_SEED_EXAMPLES:'0'}});
+const t = await startLegacyTestServer({env:{ZAPFLOW_SEED_EXAMPLES:'0'}});
 let browser;
 try {
   const api = async (url, method='GET', body) => {
@@ -13,7 +13,8 @@ try {
     return response.json;
   };
   const contato = await api('/api/contacts','POST',{name:'EVAL Cabeçalho Inbox',phone:'5511999028301'});
-  await api('/api/conversas/'+contato.id+'/atendimento','POST',{acao:'assumir'});
+  const unidade=(await api('/api/rede')).unidadeAtual.id,owner=(await api('/api/auth/status')).user;
+  t.legado(unidade,db=>db.prepare('UPDATE contacts SET atendente_id=?,atendente_nome=?,atendente_em=? WHERE id=?').run(owner.id,owner.name,new Date().toISOString(),contato.id));
   await api('/api/contacts/'+contato.id+'/automation','POST',{paused:true,hours:2});
   const settings = await api('/api/settings/auto-reply');
   await api('/api/settings/auto-reply','POST',{...settings,followup:{text:'Olá {nome}, podemos continuar?'}});

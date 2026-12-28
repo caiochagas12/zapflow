@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { chromium, expect } from '@playwright/test';
-import { startTestServer } from './lib/servidor-de-teste.mjs';
+import { startLegacyTestServer } from './lib/servidor-legado-teste.mjs';
 import { dismissOnboarding } from './lib/e2e-onboarding.mjs';
 
-const t = await startTestServer();
+const t = await startLegacyTestServer();
 let browser;
 try {
   const ok = async (url, init, api = t.api) => {
@@ -30,10 +30,14 @@ try {
   await ok('/api/whatsapp/numeros',{method:'POST',body:{nome:'Número Fixture 1',cor:'#2563eb',provedor:'baileys'}});
   await ok('/api/whatsapp/numeros',{method:'POST',body:{nome:'Número Fixture 2',cor:'#9333ea',provedor:'baileys'}});
   assert.equal((await ok('/api/conversas/numeros')).numeros.length,2);
-  const setor = (await ok('/api/conversas/setores',{method:'POST',body:{nome:'Setor Fixture',membros:[bia.id]}})).setor;
-  await ok('/api/conversas/'+beta+'/atendimento',{method:'POST',body:{acao:'assumir'}},ana.api);
-  await ok('/api/conversas/'+gamma+'/atendimento',{method:'POST',body:{acao:'assumir'}},bia.api);
-  await ok('/api/conversas/'+delta+'/atendimento',{method:'POST',body:{acao:'setor',setorId:setor.id}});
+  t.legado(unidade,db=>{
+    const now=new Date().toISOString(),setor='setor_fixture';
+    db.prepare('INSERT INTO wa_setores(id,nome,cor,ordem,criado_em) VALUES (?,?,?,?,?)').run(setor,'Setor Fixture','#64748b',1,now);
+    db.prepare('INSERT INTO wa_setor_membros(setor_id,user_id) VALUES (?,?)').run(setor,bia.id);
+    const assign=db.prepare('UPDATE contacts SET atendente_id=?,atendente_nome=?,atendente_em=? WHERE id=?');
+    assign.run(ana.id,'Ana fixture',now,beta);assign.run(bia.id,'Bia fixture',now,gamma);
+    db.prepare('UPDATE contacts SET setor_id=? WHERE id=?').run(setor,delta);
+  });
   assert.equal((await ana.api('/api/contacts/'+gamma+'/messages')).status,403);
   assert.equal((await ana.api('/api/contacts/'+delta+'/messages')).status,403);
 
