@@ -21927,14 +21927,13 @@ button.op-num:hover { background: rgba(255, 255, 255, 0.025); }
 .pg-wa.is-ruim { color: #dc2626; }
 
 /* Fila */
-.pg-tabela.is-fila .pg-linha { grid-template-columns: 76px minmax(0, 1fr) minmax(130px, 200px) minmax(110px, 160px) 104px; gap: 14px; min-height: 58px; }
+.pg-tabela.is-fila .pg-linha { grid-template-columns: 76px minmax(0, 1fr) minmax(130px, 200px) 104px; gap: 14px; min-height: 58px; }
 .pg-espera-txt { font-size: 14px; font-weight: 600; color: var(--tinta-2); }
 .pg-espera-txt.is-atencao { color: #b45309; }
 .pg-espera-txt.is-grave { color: #dc2626; }
 .pg-conversa { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pg-conversa strong { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pg-conversa span { font-size: 13px; color: var(--tinta-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pg-sem-dono { color: #b45309; font-weight: 500; }
 
 @media (max-width: 1280px) {
   .pg-tabela.is-placar .pg-linha { grid-template-columns: minmax(190px, 1.6fr) 84px 84px minmax(100px, 1fr) minmax(120px, 1fr) 76px 88px 84px; }
@@ -21943,7 +21942,7 @@ button.op-num:hover { background: rgba(255, 255, 255, 0.025); }
 @media (max-width: 860px) {
   .pg-tabela.is-placar .pg-linha, .pg-tabela.is-fila .pg-linha { grid-template-columns: 1fr auto; }
   .pg-tabela.is-placar .pg-linha > :nth-child(n + 3):not(.pg-acoes) { display: none; }
-  .pg-tabela.is-fila .pg-linha > :nth-child(4) { display: none; }
+  .pg-tabela.is-fila .pg-linha { grid-template-columns: minmax(0, 1fr) auto; }
   .pg-resumo > div + div { border-left: 0; padding-left: 0; }
 }
 .pg-tabela.is-placar .pg-linha { grid-template-columns: minmax(190px, 1.5fr) 78px 74px minmax(100px, 1fr) minmax(120px, 1fr) minmax(96px, 0.9fr) 58px 92px 76px; }
@@ -22227,9 +22226,7 @@ button.ct-tag:disabled { cursor: default; }
 .ct-kanban-topo strong { font-size: 14px; font-weight: 600; }
 .ct-kanban em { font-style: normal; font-size: 12px; font-weight: 700; color: var(--tinta-2); }
 .ct-kanban-msg { font-size: 13px; line-height: 1.4; color: var(--tinta-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.ct-kanban-pe { display: flex; justify-content: space-between; align-items: center; margin-top: 2px; font-size: 12px; }
-.ct-kanban-pe small { color: var(--tinta-3); }
-.ct-kanban-pe small.is-sem { color: #a15c07; font-weight: 600; }
+.ct-kanban-pe { display: flex; justify-content: flex-end; align-items: center; margin-top: 2px; font-size: 12px; }
 .ct-kanban-pe span { font-weight: 600; color: var(--tinta-1); }
 .ct-kanban .ct-vazio { padding: 4px 6px 8px; }
 
@@ -22473,7 +22470,7 @@ button.ct-tag:disabled { cursor: default; }
 /* ─── Central da rede → WhatsApp ───────────────────────────────────────── */
 .wr { display: flex; flex-direction: column; gap: 22px; }
 .wr .ct-barra { display: flex; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
-.wr-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.wr-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; }
 .wr-cartao { --cor: #16a34a; background: var(--ct-cartao, #fff); border-radius: 26px; padding: 18px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 1px 2px rgba(16, 24, 40, .05); border: 1px solid transparent; }
 .wr-cartao.is-caida { border-color: rgba(220, 38, 38, .3); }
 .wr-cartao > header { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
@@ -22493,22 +22490,11 @@ button.ct-tag:disabled { cursor: default; }
 .wr-status.is-aviso { color: #d97706; }
 .wr-status.is-off { color: #dc2626; }
 .wr-sem { display: flex !important; justify-content: space-between; align-items: center; font-size: 13px; color: var(--tinta-2); }
-.wr-fila { display: grid; grid-template-columns: repeat(3, 1fr); border-radius: 16px; border: 1px solid var(--linha); }
-.wr-fila > div { padding: 10px 6px; text-align: center; display: flex; flex-direction: column; gap: 2px; }
-.wr-fila > div + div { border-left: 1px solid var(--linha); }
-.wr-fila b { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.wr-fila .is-quente b { color: #dc2626; }
-.wr-fila small { font-size: 11px; color: var(--tinta-3); }
-.wr-setores { display: flex; flex-wrap: wrap; gap: 6px; }
-.wr-setores span { --cor: #64748b; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--cor) 12%, transparent); color: color-mix(in srgb, var(--cor) 80%, var(--tinta)); }
-.wr-setores b { min-width: 18px; height: 18px; border-radius: 999px; background: #ef4444; color: #fff; font-size: 10.5px; display: grid; place-items: center; padding: 0 5px; }
-.wr-cartao footer { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--tinta-2); margin-top: auto; }
-.wr-cartao footer small { color: var(--tinta-3); }
-.wr-ponto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; margin-right: 4px; }
-.wr-ponto.is-on { background: #16a34a; box-shadow: 0 0 0 3px rgba(22, 163, 74, .18); }
-
-.wr-dist { margin: -4px 0 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tinta-3); }
-.wr-dist.on { color: #1d4ed8; font-weight: 600; }
+.wr-espera { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--tinta-2); margin-top: auto; flex-wrap: wrap; }
+.wr-espera > span:first-child { display: inline-flex; align-items: center; gap: 8px; }
+.wr-espera b { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.wr-espera .is-quente b { color: #dc2626; }
+.wr-espera small { color: var(--tinta-3); }
 
 /* ================= Tela estreita: o menu vira gaveta ==========   Até 1024px a barra lateral sai do lado e mora numa gaveta que desliza da
    esquerda. Ela abre pelo botão de menu no topo (.topbar-menu-btn) e fecha ao
