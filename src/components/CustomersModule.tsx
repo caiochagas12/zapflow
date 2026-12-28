@@ -4,16 +4,10 @@ import { CarteiraPainel } from './Carteira';
 import { ComissoesPainel } from './Comissoes';
 import {
   ArrowDownUp,
-  CalendarClock,
   ChevronRight,
   Crown,
   Download,
   Hourglass,
-  Mail,
-  MapPin,
-  MessageSquare,
-  Pencil,
-  Phone,
   Plus,
   Repeat,
   Search,
@@ -51,8 +45,6 @@ const STATUS_META: Record<Status, { label: string; tone: string }> = {
   inativo: { label: 'Inativo', tone: 'azul' },
   perdido: { label: 'Perdido', tone: 'neutro' },
 };
-
-const STAGE_LABEL: Record<string, string> = { novo: 'Novo', qualificacao: 'Em análise', proposta: 'Proposta', reuniao: 'Reunião', fechado: 'Fechado' };
 
 const MANUAL_ORIGINS: { label: string; source: string; medium: string }[] = [
   { label: 'Indicação', source: 'indicacao', medium: 'referral' },
@@ -448,201 +440,6 @@ export function CustomersModule({
       )}
 
       {creating && <NewCustomerDrawer onClose={() => setCreating(false)} reload={reload} toast={toast} onCreated={(id) => setOpenId(id)} />}
-    </div>
-  );
-}
-
-function CustomerDrawer({
-  row,
-  onClose,
-  reload,
-  toast,
-  openChat,
-  newOrderFor,
-}: {
-  row: Row;
-  onClose: () => void;
-  reload: () => Promise<void> | void;
-  toast: (m: string) => void;
-  openChat: (id: string) => void;
-  newOrderFor: (name: string) => void;
-}) {
-  const { c } = row;
-  const [editing, setEditing] = useState(false);
-  const [f, setF] = useState({
-    name: cleanName(c.name) === c.name ? c.name : c.name,
-    phone: c.phone,
-    email: c.email || '',
-    doc: c.doc || '',
-    city: c.city || '',
-    notes: c.notes || '',
-    tags: (c.dossier?.tags || []).join(', '),
-  });
-
-  const patch = async (body: Record<string, unknown>, msg: string) => {
-    const r = await fetch(`/api/customers/${c.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const j = await r.json();
-    if (!r.ok) return toast(j.error || 'Não foi possível salvar.');
-    toast(msg);
-    await reload();
-  };
-
-  const firstOrder = row.orders[row.orders.length - 1];
-  const timeline = [
-    c.origin_at ? { at: c.origin_at, label: `Clicou em ${CHANNELS[row.channel].label}`, sub: c.origin_campaign || c.origin_ref || '' } : null,
-    { at: c.created_at, label: 'Entrou na base', sub: '' },
-    firstOrder ? { at: firstOrder.created_at, label: 'Primeira compra', sub: `${firstOrder.item_name} · ${brl(firstOrder.total_amount)}` } : null,
-    row.orders.length > 1 ? { at: row.orders[0].created_at, label: 'Última compra', sub: `${row.orders[0].item_name} · ${brl(row.orders[0].total_amount)}` } : null,
-    c.last_message_at ? { at: c.last_message_at, label: 'Última mensagem', sub: STAGE_LABEL[c.stage] ? `Etapa: ${STAGE_LABEL[c.stage]}` : '' } : null,
-  ]
-    .filter(Boolean)
-    .sort((a, b) => String(a!.at).localeCompare(String(b!.at))) as { at: string; label: string; sub: string }[];
-
-  return (
-    <div className="zf-drawer-veil" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <aside className="zf-drawer cli-drawer" role="dialog" aria-label={`Ficha de ${cleanName(c.name)}`}>
-        <header className="cli-d-head">
-          <button className="trk-icon-btn cli-d-close" type="button" aria-label="Fechar" onClick={onClose}><X size={16} /></button>
-          <span className={`trk-avatar xl st-${row.status}`}>{initials(c.name)}</span>
-          <div className="cli-d-id">
-            <h3>{cleanName(c.name)}</h3>
-            <span className="mono">{fmtPhone(c.phone)}</span>
-            <div className="cli-d-tags">
-              <span className={`cli-status tom-${STATUS_META[row.status].tone}`}><i />{STATUS_META[row.status].label}</span>
-              {(c.dossier?.tags || []).slice(0, 4).map((t) => (
-                <span key={t} className="cli-tag">#{t}</span>
-              ))}
-            </div>
-          </div>
-          <div className="cli-d-actions">
-            <button className="btn btn-acao" type="button" onClick={() => openChat(c.id)}><MessageSquare size={14} /> Conversa</button>
-            <button className="btn" type="button" onClick={() => newOrderFor(c.name)}><ShoppingBag size={14} /> Novo pedido</button>
-            <a className="btn" href={`https://wa.me/${c.phone}`} target="_blank" rel="noreferrer" title="Abrir no WhatsApp"><Phone size={14} /></a>
-          </div>
-        </header>
-
-        <div className="zf-drawer-body cli-d-body">
-          <div className="cli-d-metrics">
-            <div><span>Valor gasto</span><strong className="mono">{row.revenue > 0 ? brl(row.revenue) : '—'}</strong></div>
-            <div><span>Pedidos</span><strong className="mono">{row.orders.length}</strong></div>
-            <div><span>Ticket médio</span><strong className="mono">{row.ticket > 0 ? brl(row.ticket) : '—'}</strong></div>
-            <div><span>Na base há</span><strong className="mono">{relTime(c.created_at)}</strong></div>
-          </div>
-
-          <section className="cli-d-sec">
-            <h4>Origem</h4>
-            {row.channel !== 'direct' ? (
-              <div className="cli-d-origin">
-                <ChannelMark channel={row.channel} size={40} />
-                <div>
-                  <strong>{CHANNELS[row.channel].label}</strong>
-                  <span>{c.origin_campaign || 'sem campanha'}</span>
-                </div>
-                {c.origin_ref && <span className="trk-ref mono">{c.origin_ref}</span>}
-              </div>
-            ) : (
-              <div className="cli-d-noorigin">
-                <p>Sem origem registrada. Marque de onde veio:</p>
-                <div className="cli-chips">
-                  {MANUAL_ORIGINS.map((o) => (
-                    <button key={o.source} type="button" className="cli-chip" onClick={() => patch({ origin_source: o.source, origin_medium: o.medium }, 'Origem registrada.')}>
-                      {o.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            {(c.origin_source || c.origin_medium || c.origin_content || c.origin_term) && (
-              <dl className="cli-d-dl">
-                {c.origin_source && (<><dt>utm_source</dt><dd className="mono">{c.origin_source}</dd></>)}
-                {c.origin_medium && (<><dt>utm_medium</dt><dd className="mono">{c.origin_medium}</dd></>)}
-                {c.origin_content && (<><dt>anúncio</dt><dd className="mono">{c.origin_content}</dd></>)}
-                {c.origin_term && (<><dt>palavra-chave</dt><dd className="mono">{c.origin_term}</dd></>)}
-                {c.origin_gclid && (<><dt>gclid</dt><dd className="mono">capturado · entra no CSV do Google Ads</dd></>)}
-              </dl>
-            )}
-          </section>
-
-          <section className="cli-d-sec">
-            <div className="cli-d-sec-head">
-              <h4>Dados</h4>
-              {!editing ? (
-                <button className="btn btn-quieto" type="button" onClick={() => setEditing(true)}><Pencil size={13} /> Editar</button>
-              ) : (
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button className="btn btn-quieto" type="button" onClick={() => setEditing(false)}>Cancelar</button>
-                  <button
-                    className="btn btn-acao"
-                    type="button"
-                    onClick={async () => {
-                      await patch({ ...f, tags: f.tags.split(',').map((t) => t.trim()).filter(Boolean) }, 'Cliente atualizado.');
-                      setEditing(false);
-                    }}
-                  >
-                    Salvar
-                  </button>
-                </div>
-              )}
-            </div>
-            {!editing ? (
-              <ul className="cli-d-info">
-                <li><Mail size={14} /><span>{c.email || <em>sem e-mail</em>}</span></li>
-                <li><UserRound size={14} /><span className="mono">{c.doc || <em>sem CPF/CNPJ</em>}</span></li>
-                <li><MapPin size={14} /><span>{c.city || <em>sem cidade</em>}</span></li>
-                {c.notes && <li className="note"><span>{c.notes}</span></li>}
-              </ul>
-            ) : (
-              <div className="trk-form-grid">
-                <label className="trk-field trk-field-wide"><span>Nome</span><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
-                <label className="trk-field"><span>Telefone</span><input className="input mono" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></label>
-                <label className="trk-field"><span>E-mail</span><input className="input" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
-                <label className="trk-field"><span>CPF / CNPJ</span><input className="input mono" value={f.doc} onChange={(e) => setF({ ...f, doc: e.target.value })} /></label>
-                <label className="trk-field"><span>Cidade</span><input className="input" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} /></label>
-                <label className="trk-field trk-field-wide"><span>Tags (separadas por vírgula)</span><input className="input" value={f.tags} onChange={(e) => setF({ ...f, tags: e.target.value })} /></label>
-                <label className="trk-field trk-field-wide"><span>Anotações</span><textarea className="textarea" rows={3} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></label>
-              </div>
-            )}
-          </section>
-
-          <section className="cli-d-sec">
-            <h4>Pedidos</h4>
-            {row.orders.length === 0 ? (
-              <p className="cli-d-muted">{c.stage === 'fechado' ? `Negócio fechado no funil · ${brl(Number(c.deal_value) || 0)}` : 'Nenhum pedido ainda.'}</p>
-            ) : (
-              <ul className="cli-d-orders">
-                {row.orders.map((o) => (
-                  <li key={o.id}>
-                    <span className="cli-d-oico"><ShoppingBag size={14} /></span>
-                    <div>
-                      <strong>{o.item_name.replace(/\s*\(.*?\)\s*/g, ' ').trim()}</strong>
-                      <span>{o.quantity}× · {new Date(o.created_at).toLocaleDateString('pt-BR')}</span>
-                    </div>
-                    <b className="mono">{brl(o.total_amount)}</b>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section className="cli-d-sec">
-            <h4>Linha do tempo</h4>
-            <ol className="cli-d-timeline">
-              {timeline.map((ev, i) => (
-                <li key={i}>
-                  <i />
-                  <div>
-                    <strong>{ev.label}</strong>
-                    {ev.sub && <span>{ev.sub}</span>}
-                  </div>
-                  <time className="mono">
-                    <CalendarClock size={11} /> {new Date(ev.at).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace('.', '')}
-                  </time>
-                </li>
-              ))}
-            </ol>
-          </section>
-        </div>
-      </aside>
     </div>
   );
 }

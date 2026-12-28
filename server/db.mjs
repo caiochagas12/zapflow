@@ -515,6 +515,20 @@ export function uid(prefix = 'id') {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
 }
 
+export function selectUnitAgent(primaryAgentId) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare('UPDATE agents SET active = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE active != CASE WHEN id = ? THEN 1 ELSE 0 END').run(primaryAgentId, primaryAgentId);
+    const config = { mode: 'single', primaryAgentId };
+    setSetting('agent_routing', config);
+    db.exec('COMMIT');
+    return config;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 export function seedDefaults() {
   if (!getSetting('mcp_token')) {
     setSetting('mcp_token', 'zfw_' + crypto.randomBytes(20).toString('hex'));
@@ -558,50 +572,20 @@ export function seedDefaults() {
     ]);
   }
 
-  // Seed default agents if empty
-  const agentCount = db.prepare('SELECT COUNT(*) as c FROM agents').get().c;
-  if (agentCount === 0) {
-    const now = new Date().toISOString();
-    const defaultAgents = [
-      {
-        id: 'ag_sdr',
-        name: 'Atendimento',
-        role: 'sdr',
-        niche: 'geral',
-        system_prompt: '',
-        tools: [],
-      },
-      {
-        id: 'ag_closer',
-        name: 'Agente 2',
-        role: 'closer',
-        niche: 'geral',
-        system_prompt: '',
-        tools: [],
-      },
-      {
-        id: 'ag_followup',
-        name: 'Agente 3',
-        role: 'followup',
-        niche: 'geral',
-        system_prompt: '',
-        tools: [],
-      },
-      {
-        id: 'ag_adv',
-        name: 'Agente 4',
-        role: 'niche',
-        niche: 'advogado',
-        system_prompt: '',
-        tools: [],
-      },
-    ];
-    const stmt = db.prepare(
+  const profiles = db.prepare('SELECT id, active FROM agents').all();
+  if (!profiles.length) {
+    db.prepare(
       'INSERT INTO agents (id, name, role, niche, system_prompt, tools_json, active, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)'
-    );
-    for (const a of defaultAgents) {
-      stmt.run(a.id, a.name, a.role, a.niche, a.system_prompt, JSON.stringify(a.tools), now);
-    }
+    ).run('ag_sdr', 'Atendimento', 'sdr', 'geral', '', '[]', new Date().toISOString());
+    setSetting('agent_routing', { mode: 'single', primaryAgentId: 'ag_sdr' });
+  } else {
+    const routing = getSetting('agent_routing', {});
+    const active = profiles.filter(a => a.active === 1);
+    const principal = routing?.mode === 'single'
+      ? active.find(a => a.id === routing.primaryAgentId)?.id ?? null
+      : active.length === 1 ? active[0].id : null;
+    if (routing?.mode !== 'single' || routing.primaryAgentId !== principal ||
+        active.length !== (principal ? 1 : 0)) selectUnitAgent(principal);
   }
 
   // Clientes, produtos, pedidos e despesas de exemplo só na unidade principal:

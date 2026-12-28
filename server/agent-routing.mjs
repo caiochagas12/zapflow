@@ -1,24 +1,21 @@
-import { db, getSetting, setSetting } from './db.mjs';
+import { db, getSetting, selectUnitAgent } from './db.mjs';
 
-export const unavailableAgent = 'Agente principal indisponível. Selecione um agente ativo no painel de agentes.';
+export const unavailableAgent = 'Agente principal indisponível. Selecione um atendente no painel de agentes.';
 
 export function getAgentRouting() {
-  return getSetting('agent_routing', { mode: 'automatic', primaryAgentId: null });
+  const config = getSetting('agent_routing', {});
+  return { mode: 'single', primaryAgentId: config?.mode === 'single' ? config.primaryAgentId ?? null : null };
 }
 
-export function saveAgentRouting({ mode, primaryAgentId } = {}) {
-  if (!['automatic', 'single'].includes(mode)) throw new Error('Modo de atendimento inválido.');
-  if (mode === 'single' && (typeof primaryAgentId !== 'string' ||
-      !db.prepare('SELECT 1 FROM agents WHERE id = ? AND active = 1').get(primaryAgentId))) {
+export function saveAgentRouting({ mode = 'single', primaryAgentId } = {}) {
+  if (mode !== 'single') throw new Error('Modo de atendimento inválido.');
+  if (typeof primaryAgentId !== 'string' || !db.prepare('SELECT 1 FROM agents WHERE id = ?').get(primaryAgentId)) {
     throw new Error(unavailableAgent);
   }
-  const config = { mode, primaryAgentId: mode === 'single' ? primaryAgentId : null };
-  setSetting('agent_routing', config);
-  return config;
+  return selectUnitAgent(primaryAgentId);
 }
 
 export function initialAgent(config, agents) {
-  return config.mode === 'single'
-    ? agents.find((agent) => agent.id === config.primaryAgentId)
-    : agents.find((agent) => agent.role === 'sdr') || agents[0];
+  return agents.length === 1 && agents[0].id === config.primaryAgentId && agents[0].active === 1
+    ? agents[0] : undefined;
 }

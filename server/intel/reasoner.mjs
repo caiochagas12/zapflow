@@ -3,6 +3,7 @@
  * Sem BYOK: plano local + execução multi-round. Com BYOK: plano LLM JSON; fallback local.
  * BYOK nunca obrigatório para CRM.
  */
+import { fold } from '../fold.mjs';
 import { callBYOK, resolveConsultAiConfig, formatFriendlyAiError } from '../ai.mjs';
 import { listToolDefs, runTool, TOOL_DEFS, getToolDef } from './tool-registry.mjs';
 import { rankToolsByQuery } from './embeddings-local.mjs';
@@ -25,12 +26,6 @@ function lines(...parts) {
   return parts.filter((p) => p != null && String(p).trim() !== '').join('\n');
 }
 
-function fold(s) {
-  return String(s || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '');
-}
 
 function extractNameHint(question) {
   const l = fold(question);

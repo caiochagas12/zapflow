@@ -121,11 +121,99 @@ try {
   }
   for (const id of [principal,unit,other]) naUnidade(id,()=>{
     setSettingDaUnidade('clara_autonomous_order_enabled',true);
-    setSettingDaUnidade('auto_reply_rules',{enabled:false,aiFallback:true,aiDebounceSec:0,welcome:{enabled:false},away:{enabled:false},keywords:[]});
+    setSettingDaUnidade('auto_reply_rules',{enabled:true,aiFallback:true,aiDebounceSec:0,welcome:{enabled:true,text:'Boas-vindas por regra (fixture)'},away:{enabled:false},keywords:[]});
     setSettingDaUnidade('ai_config',{ provider:'ollama',model:'qwen3.5:9b',baseUrl:'http://127.0.0.1:11434',autoReply:true });
     setSettingDaUnidade('company_profile',{companyName:'Fixture',serviceRules:'Aceitamos Pix e cartões de crédito e débito. CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1-15 un. 24h; 16-30 un. 48h; 31-100 un. 72h. Desconto via PIX: R$ 5,00 por pedido.'});
     createCatalogProduct({name:'Caneca personalizada',price:28,unit:'un',item_type:'service',track_stock:false,category:'Personalizados'});
   });
+  if (!disk && !realModel && !process.argv.includes('--resume-only') && !process.argv.includes('--conversation-polish-only')) {
+    const revised = await setupContact(unit,'quantidade e pagamento revisados');
+    const original = await throughSummary(unit,revised);
+    assert.match(original.aiReply?.replyText || '',/10 unidades.*275,00/s);
+    const quantity = await textTurn(unit,revised,'Mude para 20');
+    assert.match(quantity.aiReply?.replyText || '',/20 unidades.*555,00/s,'a correção curta deve atualizar a cotação');
+    assert.match(quantity.aiReply?.replyText || '',/48h/);
+    const method = await textTurn(unit,revised,'Prefiro pagar no cartão.');
+    assert.match(method.aiReply?.replyText || '',/20 unidades.*560,00/s,'mudar pagamento não pode restaurar a quantidade antiga');
+    assert.match(method.aiReply?.replyText || '',/48h/);
+    const state = naUnidade(unit,()=>JSON.parse(db.prepare('SELECT state_json FROM clara_order_runtime WHERE contact_id=?').get(revised).state_json));
+    assert.equal(state.quantity,20);
+    assert.equal(state.payment,'cartão');
+    assert.equal(state.artwork.received,true);
+    assert.equal(orders(unit).length,0,'alterações não autorizam a criação');
+    const before = snapshot(unit);
+    const cancel = await textTurn(unit,revised,'Quero cancelar.');
+    assert.equal(cancel.paused,true);
+    assert.equal(cancel.aiReply?.replyText ?? cancel.reply ?? null,null);
+    const afterCancel = naUnidade(unit,()=>db.prepare("SELECT body,meta_json FROM messages WHERE contact_id=? ORDER BY rowid DESC LIMIT 1").get(revised));
+    assert.equal(JSON.parse(afterCancel.meta_json).claraCancellationReview,true);
+    await textTurn(unit,revised,'Sim, confirmo.');
+    assert.deepEqual(snapshot(unit),before,'cancelamento pendente bloqueia confirmação posterior');
+    console.log('PASS: correção de quantidade e meio de pagamento preserva arte, novo prazo, total e revisão silenciosa.');
+    if(process.argv.includes('--quantity-change-only'))process.exit(0);
+  }
+  if (!realModel && !process.argv.includes('--resume-only')) {
+    const fresh = await setupContact(unit,'linguagem comercial');
+    assert.equal((await textTurn(unit,fresh,'Ola boa noite')).aiReply?.replyText,'Olá, como podemos ajudar?');
+    const bulk = 'Preciso de 20 canecas para presente da minha empresa, todas com o nome de cada um e uma foto da logo da empresa';
+    assert.equal((await textTurn(unit,fresh,bulk)).aiReply?.replyText,'Claro! Pode nos enviar o logo e a lista de nomes.');
+    const quoteReply = (await photo(unit,fresh)).reply || '';
+    assert.match(quoteReply,/R\$ 560,00/);
+    assert.match(quoteReply,/R\$ 555,00/);
+    assert.match(quoteReply,/50%/);
+    assert.doesNotMatch(quoteReply,/recebi a arte|\?/i);
+    assert.equal(orders(unit).length,0);
+    const originalProfile=naUnidade(unit,()=>db.prepare("SELECT value FROM settings WHERE key='company_profile'").get().value);
+    try {
+      naUnidade(unit,()=>{
+        db.prepare("UPDATE products SET price=30 WHERE name='Caneca personalizada'").run();
+        setSettingDaUnidade('company_profile',{...JSON.parse(originalProfile),pixDiscountPercent:10});
+      });
+      const changedRate=await setupContact(unit,'configuração alterada');
+      await textTurn(unit,changedRate,'Quero 20 canecas personalizadas.');
+      const changedReply=(await photo(unit,changedRate)).reply || '';
+      assert.match(changedReply,/R\$ 600,00/);
+      assert.match(changedReply,/R\$ 540,00/);
+      assert.doesNotMatch(changedReply,/560,00|555,00/);
+    } finally {
+      naUnidade(unit,()=>{
+        db.prepare("UPDATE products SET price=28 WHERE name='Caneca personalizada'").run();
+        setSettingDaUnidade('company_profile',JSON.parse(originalProfile));
+      });
+    }
+    console.log('PASS: saudação, pedido de logo e nomes, cotação e sinal sem pergunta repetitiva.');
+    if(process.argv.includes('--conversation-polish-only'))process.exit(0);
+  }
+  if (!realModel) {
+    const r = await setupContact(unit,'retomada manual');
+    await textTurn(unit,r,'Quero 20 canecas personalizadas.');
+    await photo(unit,r);
+    const manual = await api('/api/contacts/'+r+'/send',{method:'POST',unit,body:{mode:'human',text:'no pix'}});
+    assert.equal(manual.status,200);
+    const paused = await textTurn(unit,r,'no pix');
+    assert.equal(paused.paused,true);
+    const replies = () => naUnidade(unit,()=>db.prepare("SELECT body FROM messages WHERE contact_id=? AND sender='ai' ORDER BY rowid").all(r));
+    const count = replies().length;
+    const resumed = await api('/api/contacts/'+r+'/automation',{method:'POST',unit,body:{paused:false}});
+    assert.equal(resumed.status,200);
+    assert.equal(resumed.json.resumedTurn,true,'retomar IA deve processar a mensagem recebida durante a pausa manual');
+    assert.equal(replies().length,count+1);
+    assert.match(replies().at(-1).body,/retirar na loja ou receber por entrega/i);
+    assert.equal((await api('/api/contacts/'+r+'/automation',{method:'POST',unit,body:{paused:false}})).json.resumedTurn,false);
+    assert.equal(replies().length,count+1,'não duplicar resposta em nova retomada');
+    assert.equal(orders(unit).length,0,'retomada não é confirmação de pedido');
+    const cancel = await setupContact(unit,'cancelamento pendente');
+    await textTurn(unit,cancel,'Quero 20 canecas personalizadas.');
+    await api('/api/contacts/'+cancel+'/automation',{method:'POST',unit,body:{paused:true,hours:2}});
+    await textTurn(unit,cancel,'Quero cancelar o pedido e receber meu sinal de volta.');
+    const before = naUnidade(unit,()=>db.prepare("SELECT COUNT(*) n FROM messages WHERE contact_id=? AND sender='ai'").get(cancel).n);
+    await api('/api/contacts/'+cancel+'/automation',{method:'POST',unit,body:{paused:false}});
+    assert.equal(naUnidade(unit,()=>db.prepare("SELECT COUNT(*) n FROM messages WHERE contact_id=? AND sender='ai'").get(cancel).n),before);
+    assert.ok(naUnidade(unit,()=>db.prepare("SELECT id FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraCancellationReview')=1").get(cancel)));
+    assert.ok(naUnidade(unit,()=>db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(cancel).ai_paused_until));
+    console.log('PASS: retomada de pausa manual com contexto, sem duplicar, cancelamento em revisão silenciosa.');
+    if(process.argv.includes('--resume-only'))process.exit(0);
+  }
   if (realModel) {
     const config={provider:'ollama',model:'qwen3.5:9b',baseUrl:modelBase,autoReply:true};
     for(const id of [unit,other])naUnidade(id,()=>{
@@ -186,7 +274,7 @@ try {
   const delayedRows = ()=>naUnidade(unit,()=>db.prepare("SELECT body,meta_json FROM messages WHERE contact_id=? AND sender='ai'").all(delayed));
   for(let i=0;i<30 && !delayedRows().length;i++)await new Promise(resolve=>setTimeout(resolve,200));
   assert.equal(delayedRows().length,1,'mesma janela de agrupamento da entrada convencional');
-  assert.match(delayedRows()[0].body,/Como posso ajudar/);
+  assert.match(delayedRows()[0].body,/como podemos ajudar/);
   assert.equal(JSON.parse(delayedRows()[0].meta_json).simulated,true);
   assert.notEqual(JSON.parse(delayedRows()[0].meta_json).sent,true,'nada foi entregue ao WhatsApp');
   naUnidade(unit,()=>setSettingDaUnidade('auto_reply_rules',{enabled:false,aiFallback:true,aiDebounceSec:0,welcome:{enabled:false},away:{enabled:false},keywords:[]}));
@@ -195,7 +283,7 @@ try {
   for (const message of ['Ola boa noite', 'Ol\u00e1, boa noite! Tudo bem?', 'Oi, bom dia!', 'Oi boa tarde', 'Boa noite, tudo bom?']) {
     const greetingContact = await setupContact(unit,'sauda\u00e7\u00e3o');
     const response = await textTurn(unit,greetingContact,message);
-    assert.match(response.aiReply?.replyText || '',/Como posso ajudar/,message);
+    assert.match(response.aiReply?.replyText || '',/como podemos ajudar/,message);
     assert.equal(response.paused,false,message);
     assert.equal(naUnidade(unit,()=>db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(greetingContact).ai_paused_until),null,message);
   }
@@ -233,7 +321,7 @@ try {
   naUnidade(unit,()=>setSettingDaUnidade('ai_config',{provider:'ollama',model:'qwen3.5:9b',baseUrl:'http://127.0.0.1:11434',autoReply:true}));
   assert.deepEqual(snapshot(unit),beforeGreeting);
   const greeting = await textTurn(unit,id,'Oi, tudo bem?');
-  assert.match(greeting.aiReply?.replyText || '',/Como posso ajudar/);
+  assert.match(greeting.aiReply?.replyText || '',/como podemos ajudar/);
   const quantity = await textTurn(unit,id,'Quero canecas personalizadas.');
   assert.match(quantity.aiReply?.replyText || '',/Qual quantidade você precisa/);
   await textTurn(unit,id,'10');
@@ -301,6 +389,7 @@ try {
   jar=new Map();
   assert.equal((await api('/api/auth/login',{method:'POST',body:{email:manager.email,password:manager.senha}})).status,200);
   const managerContact=await setupContact(unit,'gestor não dono');
+  assert.equal((await api('/api/contacts/'+managerContact+'/automation',{method:'POST',unit,body:{paused:false}})).status,403,'gestor não dono não pode retomar um turno de homologação persistente');
   await throughSummary(unit,managerContact); await textTurn(unit,managerContact,'Sim, confirmo.');
   assert.equal(orders(unit).length,1,'gestor não dono não habilita modo persistente');
   jar=ownerJar;

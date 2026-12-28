@@ -1,14 +1,9 @@
 /**
  * Multi-agente investigativo — cada um usa tools (não SQL clone).
  */
+import { fold } from '../fold.mjs';
 import { runTool } from './tool-registry.mjs';
 
-function fold(s) {
-  return String(s || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '');
-}
 
 function lines(...parts) {
   return parts.filter((p) => p != null && String(p).trim() !== '').join('\n');

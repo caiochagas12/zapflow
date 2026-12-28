@@ -114,10 +114,9 @@ export function registerClientePaginaRoutes(app) {
     sem(res);
     const link = lerLink(req.params.token);
     if (!link) return naoAchou(res);
+    if (link.expirado) return expirou(res);
     const html = naUnidade(link.unidadeId, () => conteudo(link, req.params.token));
     if (!html) return naoAchou(res);
-    // Já decidido mostra o resultado; ainda aberto e vencido mostra "expirou".
-    if (link.expirado && !link.usado) return expirou(res);
     res.type('html').send(pagina('ZapFlow', html, nomeDaEmpresa(link.unidadeId)));
   });
 

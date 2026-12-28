@@ -6,7 +6,7 @@ if (process.env.NODE_ENV !== 'test' || process.env.ZAPFLOW_TEST_MEMORY !== '1') 
 
 const { db, setSetting, uid, seedDefaults } = await import('../server/db.mjs');
 const { createCatalogProduct } = await import('../server/catalog-v3.mjs');
-const { processIncomingMessage, knownDeliveryDeadlineReply, removeUnrequestedArtFollowup, priceReplyAfterArtConfirmation, missingOrderContextArtReply } = await import('../server/ai.mjs');
+const { processIncomingMessage, knownDeliveryCoverageReply, knownDeliveryDeadlineReply, removeUnrequestedArtFollowup, priceReplyAfterArtConfirmation, missingOrderContextArtReply } = await import('../server/ai.mjs');
 const { catalogAvailabilityReply } = await import('../server/ai-order-checklist.mjs');
 const { ligarIaSimulada } = await import('./lib/ia-simulada.mjs');
 
@@ -54,7 +54,7 @@ try {
   const request = simulation.chamadas[0];
   assert.match(request.system, /FATOS CONFIRMADOS:.*responda diretamente.*Não diga que vai confirmar/s);
   assert.ok(request.system.includes(serviceRules), 'o modelo recebe as regras confirmadas de cartão e prazo de canecas');
-  assert.match(request.system, /ESTILO DE RESPOSTA: seja sério, direto e econômico\. Responda somente ao que foi perguntado; não acrescente contexto, datas, prefácios, elogios, ofertas ou perguntas desnecessárias/s);
+  assert.match(request.system, /ESTILO DE RESPOSTA: seja cordial, direto e econômico, sem entusiasmo exagerado nem repetir o pedido do cliente\. Responda somente ao que foi perguntado; não acrescente contexto, datas, prefácios, elogios, ofertas ou perguntas desnecessárias/s);
   assert.match(request.system, /Responda uma pergunta por vez: checklist não é roteiro para repetir em toda mensagem\. Se o cliente perguntar sobre pagamento ou cartão, responda somente isso; não acrescente uma pergunta pendente sobre arte\./);
   assert.match(request.system, /Horário comercial: Atendemos das 8h às 18h, de segunda a sábado\./);
   assert.match(request.system, /Seja séria, direta e econômica.*reproduza somente o campo Horário comercial, sem acrescentar hoje, dia da semana, se está aberto agora ou qualquer inferência/s);
@@ -69,7 +69,7 @@ try {
   await processIncomingMessage(contactId, 'fico aberto até que horas?');
   assert.equal(simulation.chamadas.length, 2);
   assert.match(simulation.chamadas[1].system, /Horário comercial: Atendemos das 8h às 18h, de segunda a sábado\./);
-  assert.match(simulation.chamadas[1].system, /ESTILO DE RESPOSTA: seja sério, direto e econômico\. Responda somente ao que foi perguntado; não acrescente contexto, datas, prefácios, elogios, ofertas ou perguntas desnecessárias/s);
+  assert.match(simulation.chamadas[1].system, /ESTILO DE RESPOSTA: seja cordial, direto e econômico, sem entusiasmo exagerado nem repetir o pedido do cliente\. Responda somente ao que foi perguntado; não acrescente contexto, datas, prefácios, elogios, ofertas ou perguntas desnecessárias/s);
   const deadline = await processIncomingMessage(contactId, 'qual o prazo para 15 canecas?');
   assert.equal(deadline?.replyText, 'São 24h após o pagamento do sinal, que é 50% do valor.');
   assert.equal(simulation.chamadas.length, 2, 'o prazo e a condição do sinal são respondidos deterministicamente sem expor a faixa interna');
@@ -145,3 +145,20 @@ const { mugDeadlineHours } = await import('../server/ai-order-checklist.mjs');
 const tiers = { serviceRules: 'CANECAS: prazo mínimo 1–15 un. 24h; 16–30 un. 48h; 31–100 un. 72h.' };
 for (const [quantity, expected] of [[1,24],[15,24],[16,48],[30,48],[31,72],[100,72],[101,null]]) assert.equal(mugDeadlineHours(quantity,tiers),expected);
 assert.equal(mugDeadlineHours(20,{serviceRules:'CANECAS: prazo indefinido'}),null);
+
+const coverageContact = uid('cnt');
+db.prepare("INSERT INTO contacts (id,name,phone,stage,niche,deal_value,dossier_json,created_at) VALUES (?,'EVAL entrega','556600000889','novo','geral',0,'{}',?)").run(coverageContact,new Date().toISOString());
+setSetting('company_profile',{companyName:'Fixture',serviceRules:'Entregamos em Olinda por moto Uber quando o pedido estiver pronto.'});
+const deliveryModel=ligarIaSimulada({resposta:'Sim.'});
+try {
+  const result=await processIncomingMessage(coverageContact,'Entregam em Olinda?',{live:true});
+  assert.equal(result.replyText,'Sim, entregamos em Olinda por moto Uber quando o pedido estiver pronto.');
+  assert.equal(deliveryModel.chamadas.length,0,'fato cadastrado responde sem depender de improvisação do modelo');
+} finally {deliveryModel.desligar();}
+
+assert.equal(knownDeliveryCoverageReply('entregam em Olinda?', {serviceRules:'OLINDA: entrega por Uber Moto quando pedido estiver pronto; não prometa entrega hoje.'}),'Sim, entregamos em Olinda por Uber Moto quando pedido estiver pronto.');
+assert.equal(knownDeliveryCoverageReply('entregam em Recife?', {serviceRules:'Entregamos em Olinda por moto Uber quando o pedido estiver pronto.'}),'');
+assert.equal(knownDeliveryCoverageReply('entregam em Olinda?', {serviceRules:'Entregamos em Olinda por moto Uber. Não entregamos em Olinda.'}),'');
+assert.equal(knownDeliveryCoverageReply('Quero entrega em Olinda', {serviceRules:'Entregamos em Olinda por moto Uber.'}),'','não confundir consulta com escolha de envio');
+assert.equal(knownDeliveryCoverageReply('entregam em Olinda e Recife?', {serviceRules:'Entregamos em Olinda por moto Uber.'}),'');
+console.log('PASS: cobertura de entrega confirmada com condições cadastradas, sem promessa para destinos desconhecidos.');

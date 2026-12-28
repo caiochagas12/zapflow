@@ -35,3 +35,5 @@ A retirada deve ser escolhida explicitamente e constar no resumo. Envio, datas e
 No laboratório opt-in e na homologação persistente, solicitações de cancelamento, desistência, devolução ou reembolso interrompem a automação antes da checklist e dos interpretadores. A equipe recebe uma nota interna vinculada à mensagem e decide o caso; nenhum pedido, recebível ou pagamento é alterado. [EVAL](../../../scripts/test-clara-autonomous-order.mjs).
 
 O modo de teste de cartão de crédito exige escolha explícita de crédito nas mensagens, regra de aceitação confirmada e opt-in adicional. Cartão genérico/débito não emitem cobrança automática. A confirmação inicial informa que o link de teste será gerado na ficha; não solicita números de cartão. [Financeiro](order-financial-workflow.md).
+
+Após resumo com confirmação pendente, uma correção explícita curta de quantidade atualiza o runtime persistente. Alterar depois o meio de pagamento usa a quantidade revisada (e seu prazo) em vez do primeiro valor do histórico; arte preservada, sem criar pedido antes do novo aceite. [EVAL persistente](../../../scripts/test-clara-persistent-homologation.mjs).

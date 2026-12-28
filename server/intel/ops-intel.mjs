@@ -2,18 +2,13 @@
  * Operational Intelligence — jornada, intent, agentes, recuperação, prescritivo.
  * Só SQLite real. Sem inventar probabilidade de conversão.
  */
+import { fold } from '../fold.mjs';
 import { callBYOK } from '../ai.mjs';
 import { db } from '../db.mjs';
 import { buildClientContext, listStaleLeads, topCampaigns, buildOpsSnapshot } from './context.mjs';
 import { comparePeriods, objectionStats, openOpportunities } from './crm360.mjs';
 import { recallLearnings } from './memory.mjs';
 
-function fold(s) {
-  return String(s || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '');
-}
 
 function clip(s, n = 180) {
   const t = String(s || '').replace(/\s+/g, ' ').trim();

@@ -45,14 +45,12 @@ const msgCount = db.prepare('SELECT COUNT(*) AS c FROM messages').get()?.c || 0;
 console.log(`DB snapshot: ${contactCount} contacts · ${msgCount} messages\n`);
 
 let pass = 0;
-const rows = [];
 
 for (const q of CASES) {
   let out;
   try {
     out = await consultQuery(q);
   } catch (err) {
-    rows.push({ q, ok: false, intent: 'error', note: err.message });
     console.log(`FAIL | error             | ${q}`);
     console.log('   ', err.message);
     continue;
@@ -68,7 +66,6 @@ for (const q of CASES) {
 
   if (ok) pass += 1;
   const tools = (out.toolsUsed || out.investigation?.toolsUsed || []).slice(0, 5).join(',') || '—';
-  rows.push({ q, ok, intent, tools, conf: out.confidence });
   console.log(
     `${ok ? 'PASS' : 'FAIL'} | ${String(intent).padEnd(18)} | tools=${tools} | ${q}`
   );

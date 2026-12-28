@@ -95,7 +95,7 @@ try {
   assert.equal(state.quantity,10);
   assert.ok(state.artwork?.received);
   assert.equal(state.payment,null);
-  assert.match(sent.at(-1),/Qual forma de pagamento/);
+  assert.equal(sent.at(-1),'Ficam R$ 250,00 no total, ou R$ 245,00 no Pix. Aceitamos cartão de crédito e débito. Para iniciar, pedimos 50% de sinal.');
   const artId=state.artwork.messageId;
   await ask('Aceita cartão?', 'p2-card-question', yes, artId);
   await ask('Aceita cartao', 'p2-card-no-punctuation', yes, artId);

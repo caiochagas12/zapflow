@@ -23,11 +23,6 @@ export function toMicroCents(amount) {
   return Math.round(n * 1_000_000); // 1 unidade = 0.000001 moeda (1 milhão = 1.00)
 }
 
-export function fromMicro(micro) {
-  if (micro == null || !Number.isFinite(Number(micro))) return null;
-  return Number((Number(micro) / 1_000_000).toFixed(6));
-}
-
 export function microToBrl(micro) {
   if (micro == null || !Number.isFinite(Number(micro))) return null;
   return Number((Number(micro) / 1_000_000).toFixed(4));

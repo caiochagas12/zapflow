@@ -23,9 +23,6 @@ function lerEscolha(): boolean {
 const pedeMenosMovimento = () =>
   typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** A escolha da pessoa (o botão em Aparência). */
-export const escolhaDeAnimacoes = lerEscolha;
-
 /** Se as animações tocam agora: a escolha da pessoa e o pedido do sistema operacional. */
 export function animacoesLigadas(): boolean {
   return lerEscolha() && !pedeMenosMovimento();

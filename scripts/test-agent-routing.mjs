@@ -12,14 +12,13 @@ const { processIncomingMessage } = await import('../server/ai.mjs');
 const { ligarIaSimulada } = await import('./lib/ia-simulada.mjs');
 const ai = ligarIaSimulada();
 const contact = db.prepare('SELECT id FROM contacts LIMIT 1').get();
-const agents = db.prepare('SELECT * FROM agents WHERE active = 1').all();
-const primary = agents.find((agent) => agent.role === 'sdr');
-const closer = agents.find((agent) => agent.role === 'closer');
-db.prepare('UPDATE agents SET system_prompt = ? WHERE id = ?').run('INSTRUÇÃO EXCLUSIVA DO CLOSER', closer.id);
-closer.system_prompt = 'INSTRUÇÃO EXCLUSIVA DO CLOSER';
-const reply = () => processIncomingMessage(contact.id, 'quanto custa?', { live: true });
-assert.equal(getAgentRouting().mode, 'automatic');
-assert.equal((await reply()).agentName, closer.name);
+const primary = db.prepare('SELECT * FROM agents WHERE active = 1').get();
+db.prepare('INSERT INTO agents (id, name, role, niche, system_prompt, tools_json, active, created_at) VALUES (?,?,?,?,?,?,0,?)')
+  .run('legacy_closer', 'Legacy closer', 'closer', 'geral', 'INSTRUÇÃO EXCLUSIVA DO CLOSER', '[]', new Date().toISOString());
+const closer = db.prepare('SELECT * FROM agents WHERE id=?').get('legacy_closer');
+const reply = (text='quanto custa?') => processIncomingMessage(contact.id, text, { live: true });
+assert.equal(getAgentRouting().mode, 'single');
+assert.equal((await reply()).agentName, primary.name);
 db.prepare('UPDATE agents SET skills_json = ? WHERE id = ?').run(JSON.stringify(['preco']), primary.id);
 setSetting('agent_skills_imported', [{ id: 'preco', instructions: 'Responda dúvidas de preço com base no catálogo confirmado.' }]);
 const config = saveAgentRouting({ mode: 'single', primaryAgentId: primary.id });
@@ -84,7 +83,11 @@ for (const sql of ['UPDATE agents SET active=0 WHERE id=?', 'DELETE FROM agents 
   assert.equal(failed.replyText, null);
   assert.equal(ai.chamadas.length, count);
 }
-saveAgentRouting({ mode: 'automatic' });
+assert.throws(() => saveAgentRouting({ mode: 'automatic' }), /inválido/);
+assert.equal((await reply('Olá')).replyText, null, 'deterministic greeting fails closed without principal');
+saveAgentRouting({ mode: 'single', primaryAgentId: closer.id });
 assert.equal((await reply()).agentName, closer.name);
+assert.equal(db.prepare('SELECT COUNT(*) n FROM agents WHERE active=1').get().n,1);
+assert.equal((await reply('Olá')).agentName,closer.name);
 ai.desligar();
 console.log('OK roteamento e persistência');

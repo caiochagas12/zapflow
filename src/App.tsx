@@ -4,30 +4,21 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Bot,
-  Briefcase,
-  Building2,
   Calendar,
   Check,
   CheckCheck,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Copy,
   CreditCard,
-  Dumbbell,
   FileText,
-  Flame,
   Github,
   GitBranch,
   Globe,
-  GripVertical,
   ImagePlus,
   Inbox,
-  KeyRound,
   Layers,
   MessagesSquare,
-  Network,
   LayoutGrid,
   Users,
   LayoutDashboard,
@@ -38,30 +29,22 @@ import {
   Package,
   PanelRightClose,
   PanelRightOpen,
-  PawPrint,
   Pencil,
-  Plug,
   Plus,
   Printer,
   QrCode,
   Radar,
   RefreshCw,
-  Scissors,
   Search,
   Send,
   ShieldAlert,
-  ShoppingBag,
   Sparkles,
   Square,
-  Stethoscope,
   Sun,
   Trash2,
-  Truck,
   UserPlus,
   UsersRound,
-  UtensilsCrossed,
   Video,
-  Volume2,
   Wallet,
   Wrench,
   X,
@@ -73,7 +56,6 @@ import {
   FileSignature,
   CalendarRange,
   LockKeyhole,
-  Heart,
 } from 'lucide-react';
 import { Button } from './components/ui/button';
 import type { AgentSkillItem, BootstrapData, ChatMessage, Contact, OrderItem } from './types';
@@ -102,7 +84,7 @@ import { GerenciarSetores, PainelCentral, TrilhoDeSetores, useCentralAtendimento
 import { MapaDaUnidade } from './components/MapaModule';
 import { PainelUnidade } from './components/PainelUnidade';
 import { MaisItens, useAosPoucos } from './components/ui/AosPoucos';
-import { carregarEu, carregarRede, conversaPedida, definirEntrada, entradaDaSessao, entradaLembrada, entrarNaOperacao, pediuEntrarNaOperacao, podeNoCargo, temEspecialNoCargo, veValores as veValoresNoCargo, useEu, useRede, veCard, type Entrada } from './lib/rede';
+import { carregarEu, carregarRede, conversaPedida, definirEntrada, entradaDaSessao, entradaLembrada, entrarNaOperacao, pediuEntrarNaOperacao, podeNoCargo, temEspecialNoCargo, veValores as veValoresNoCargo, useEu, useRede, type Entrada } from './lib/rede';
 import {
   openDailyCloseExecutiveReport,
   openDashboardExecutiveReport,
@@ -357,12 +339,10 @@ export default function App() {
   const [showAutoReply, setShowAutoReply] = useState(false);
 
   const [newAgentName, setNewAgentName] = useState('');
-  const [newAgentRole, setNewAgentRole] = useState('sdr');
   const [newAgentNiche, setNewAgentNiche] = useState('geral');
   const [newAgentPrompt, setNewAgentPrompt] = useState('');
   const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
-  const [agentRoutingMode, setAgentRoutingMode] = useState<'automatic' | 'single'>('automatic');
   const [primaryAgentId, setPrimaryAgentId] = useState<string>('');
   const [savingAgentRouting, setSavingAgentRouting] = useState(false);
   const [skillSearch, setSkillSearch] = useState('');
@@ -1022,7 +1002,6 @@ export default function App() {
 
   useEffect(() => {
     if (!data?.agentRouting) return;
-    setAgentRoutingMode(data.agentRouting.mode);
     setPrimaryAgentId(data.agentRouting.primaryAgentId || '');
   }, [data?.agentRouting]);
 
@@ -1032,12 +1011,12 @@ export default function App() {
       const response = await fetch('/api/settings/agent-routing', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: agentRoutingMode, primaryAgentId: agentRoutingMode === 'single' ? primaryAgentId : null }),
+        body: JSON.stringify({ mode: 'single', primaryAgentId }),
       });
       const result = await response.json();
       if (!response.ok) return showToast(result.error || 'Não foi possível salvar o roteamento');
-      setData(previous => previous ? { ...previous, agentRouting: result.agentRouting } : previous);
-      showToast('Roteamento salvo');
+      await loadBootstrap();
+      showToast('Atendente selecionado');
     } finally {
       setSavingAgentRouting(false);
     }
@@ -2639,7 +2618,7 @@ export default function App() {
                             const result = await r.json().catch(() => ({}));
                             await Promise.all([loadBootstrap(), loadMessages(selectedContact.id)]);
                             showToast(paused
-                              ? result.scopeReviewBlocked ? 'A mensagem continua fora do escopo. A IA permanece pausada para revisão.' : result.aiFailed ? 'A IA foi retomada, mas não conseguiu gerar uma resposta. Confira o aviso na conversa.' : result.resumedTurn ? 'A IA leu o contexto salvo e respondeu à conversa.' : 'Conversa devolvida para a IA.'
+                              ? (result.scopeReviewBlocked || (result.aiPausedUntil && Date.parse(result.aiPausedUntil) > Date.now())) ? 'A IA permanece pausada para revisão humana. Confira a conversa.' : result.aiFailed ? 'A IA foi retomada, mas não conseguiu gerar uma resposta. Confira o aviso na conversa.' : result.resumedTurn ? 'A IA leu o contexto salvo e respondeu à conversa.' : 'Conversa devolvida para a IA.'
                               : 'IA e respostas automáticas pausadas nesta conversa.');
                           };
                           return (
@@ -3266,7 +3245,7 @@ export default function App() {
                   {agentsSubTab === 'agentes' || agentsSubTab === 'skills' ? (
                     <>
                       <button type="button" className={agentsSubTab === 'agentes' ? 'active' : ''} onClick={() => setAgentsSubTab('agentes')}>
-                        Agentes ({data.agents.length})
+                        Atendente ({data.agents.filter(agent => agent.active).length})
                       </button>
                       <button type="button" className={agentsSubTab === 'skills' ? 'active' : ''} onClick={() => setAgentsSubTab('skills')}>
                         Skills ({allAgentSkills.length})
@@ -3309,11 +3288,6 @@ export default function App() {
                 {agentsSubTab === 'conectadas' && (
                   <button className="btn btn-acao" type="button" onClick={() => setShowNewToolForm((v) => !v)}>
                     <Plus size={15} /> {showNewToolForm ? 'Fechar' : 'Conectar API custom'}
-                  </button>
-                )}
-                {agentsSubTab === 'agentes' && (
-                  <button className="btn btn-acao" type="button" onClick={() => { setEditingAgentId(null); setNewAgentName(''); setNewAgentRole('sdr'); setNewAgentNiche('geral'); setNewAgentPrompt(''); setShowNewAgentForm((v) => !v); }}>
-                    <Plus size={15} /> {showNewAgentForm ? 'Fechar' : 'Novo agente'}
                   </button>
                 )}
                 {agentsSubTab === 'skills' && (
@@ -3364,7 +3338,7 @@ export default function App() {
                     </select>
                     <select className="select" style={{ flex: '0 1 230px' }} value={skillsAgentFilter} onChange={(e) => setSkillsAgentFilter(e.target.value)} aria-label="Filtrar agente">
                       <option value="todos">Atribuições de todos os agentes</option>
-                      {data.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                      {data.agents.filter(agent => agent.active).map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                     </select>
                   </div>
                   {showGithubImport && (
@@ -3405,7 +3379,7 @@ export default function App() {
                       )}
                     </section>
                   )}
-                  {!data.agents.length && <div className="folha">Crie um agente para associar skills.</div>}
+                  {!data.agents.some(agent => agent.active) && <div className="folha">Selecione o atendente para associar skills.</div>}
                   <div className="skill-card-grid">
                     {visibleAgentSkills.map((skill) => (
                       <section className="skill-card" key={skill.id}>
@@ -3430,7 +3404,7 @@ export default function App() {
                             }}><Trash2 size={14} /></button>
                           )}
                         </div>
-                        {data.agents.filter((agent) => skillsAgentFilter === 'todos' || agent.id === skillsAgentFilter).map((agent) => {
+                        {data.agents.filter((agent) => agent.active && (skillsAgentFilter === 'todos' || agent.id === skillsAgentFilter)).map((agent) => {
                           const currentSkills = agent.skills || [];
                           const assigned = currentSkills.includes(skill.id);
                           return (
@@ -3814,49 +3788,31 @@ export default function App() {
               {agentsSubTab === 'agentes' && (
                 <>
                   <section className="folha" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <div className="folha-titulo">Roteamento do atendimento</div>
-                    <p className="agent-detail-hint">Escolha se cada conversa deve seguir as regras automáticas ou permanecer com um agente principal.</p>
-                    <div className="grade-2">
+                    <div className="folha-titulo">Atendente da empresa</div>
+                    <p className="agent-detail-hint">Apenas um perfil atende todas as conversas. Perfis antigos são mantidos no histórico.</p>
+                    {!data.agentRouting?.primaryAgentId && <div className="skill-save-error" role="alert">Escolha o atendente antes de ativar a IA.</div>}
+                    {data.gereAgentes && <div className="grade-2">
                       <div>
-                        <label className="rotulo">Modo</label>
-                        <select className="select" value={agentRoutingMode} onChange={(event) => setAgentRoutingMode(event.target.value as 'automatic' | 'single')}>
-                          <option value="automatic">Roteamento automático</option>
-                          <option value="single">Agente único</option>
+                        <label className="rotulo">Atendente principal</label>
+                        <select aria-label="Atendente principal" className="select" value={primaryAgentId} onChange={(event) => setPrimaryAgentId(event.target.value)}>
+                          <option value="">Selecione um perfil</option>
+                          {data.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                         </select>
                       </div>
-                      {agentRoutingMode === 'single' && (
-                        <div>
-                          <label className="rotulo">Agente principal</label>
-                          <select className="select" value={primaryAgentId} onChange={(event) => setPrimaryAgentId(event.target.value)}>
-                            <option value="">Selecione um agente ativo</option>
-                            {data.agents.filter((agent) => agent.active).map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-                          </select>
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <button className="btn btn-acao" type="button" disabled={savingAgentRouting || (agentRoutingMode === 'single' && !primaryAgentId)} onClick={saveAgentRouting}>
-                        {savingAgentRouting ? 'Salvando...' : 'Salvar roteamento'}
-                      </button>
-                    </div>
+                      <div>
+                        <button className="btn btn-acao" type="button" disabled={savingAgentRouting || !primaryAgentId} onClick={saveAgentRouting}>
+                          {savingAgentRouting ? 'Salvando...' : 'Selecionar atendente'}
+                        </button>
+                      </div>
+                    </div>}
                   </section>
-                  {showNewAgentForm && (
+                  {showNewAgentForm && editingAgentId && (
                     <section className="folha" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                      <div className="folha-titulo">{editingAgentId ? 'Editar agente' : 'Criar agente'}</div>
+                      <div className="folha-titulo">Editar atendente</div>
                       <div className="grade-2">
                         <div>
                           <label className="rotulo">Nome</label>
                           <input className="input" placeholder="Ex: Sofia · Atendimento e Orçamentos" value={newAgentName} onChange={(e) => setNewAgentName(e.target.value)} />
-                        </div>
-                        <div>
-                          <label className="rotulo">Papel</label>
-                          <select className="select" value={newAgentRole} onChange={(e) => setNewAgentRole(e.target.value)}>
-                            <option value="sdr">Atendimento / Triagem</option>
-                            <option value="closer">Oferta & Proposta</option>
-                            <option value="marketing">Marketing & Campanhas</option>
-                            <option value="followup">Follow-up</option>
-                            <option value="support">Suporte / Pós-venda</option>
-                          </select>
                         </div>
                         <div>
                           <label className="rotulo">Nicho</label>
@@ -3869,18 +3825,16 @@ export default function App() {
                       </div>
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                         <button className="btn btn-acao" type="button" disabled={!newAgentName.trim()} onClick={async () => {
-                          const editing = Boolean(editingAgentId);
-                          const recommendedSkills: string[] = [];
-                          const response = await fetch(editing ? `/api/agents/${editingAgentId}` : '/api/agents', {
-                            method: editing ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ name: newAgentName, role: newAgentRole, niche: newAgentNiche, system_prompt: newAgentPrompt, ...(!editing ? { skills: recommendedSkills } : {}) }),
+                          const response = await fetch(`/api/agents/${editingAgentId}`, {
+                            method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ name: newAgentName, niche: newAgentNiche, system_prompt: newAgentPrompt }),
                           });
                           const result = await response.json();
                           if (!response.ok) return showToast(result.error || 'Não foi possível salvar o agente');
                           setNewAgentName(''); setNewAgentPrompt(''); setNewAgentNiche('geral'); setEditingAgentId(null); setShowNewAgentForm(false);
-                          await loadBootstrap(); showToast(editing ? 'Agente atualizado' : 'Agente criado');
+                          await loadBootstrap(); showToast('Atendente atualizado');
                         }}>
-                          <Check size={15} /> {editingAgentId ? 'Salvar alterações' : 'Criar agente'}
+                          <Check size={15} /> Salvar alterações
                         </button>
                         <button className="btn" type="button" onClick={() => { setShowNewAgentForm(false); setEditingAgentId(null); }}>Cancelar</button>
                       </div>
@@ -3890,16 +3844,16 @@ export default function App() {
                   <section className="agent-board-heading">
                     <div><span className="agent-board-kicker">SUA OPERAÇÃO · WHATSAPP</span><h2>Workspace<span className="agent-title-dot">.</span></h2></div>
                     <div className="agent-overview-strip">
-                    <div className="agent-overview-primary"><strong>{data.agents.length}</strong><span>Agentes</span></div>
+                    <div className="agent-overview-primary"><strong>{data.agents.filter(agent => agent.active).length}</strong><span>Atendente</span></div>
                     <div className="agent-overview-tile"><strong>{data.agents.filter(agent => agent.active).length}</strong><span>Ativos</span></div>
                     <div className="agent-overview-tile"><strong>{allAgentSkills.length}</strong><span>Skills</span></div>
                     </div>
                   </section>
                   <div className="agent-workbench">
                   <div className="agent-workbench-main">
-                  <div className="agent-reference-section-title"><h3>Fichas da equipe</h3><span>{data.agents.length.toString().padStart(2, '0')} agentes</span><span className="agent-reference-pill">WhatsApp</span></div>
+                  <div className="agent-reference-section-title"><h3>Perfil do atendente</h3><span className="agent-reference-pill">WhatsApp</span></div>
                   <div className="agent-folder-grid">
-                    {data.agents.map((agent, idx) => (
+                    {data.agents.filter(agent => agent.id === data.agentRouting?.primaryAgentId).map((agent, idx) => (
                       <article className="agent-folder" key={agent.id}>
                         <button className="agent-folder-open" type="button" onClick={() => setSelectedAgentId(agent.id)} aria-label={`Abrir ficha de ${agent.name}`}>
                           <span className="agent-folder-top"><span className="agent-folder-avatar">{renderAgentAvatar(agent.name, idx)}</span><span className={`agent-card-status ${agent.active ? 'is-active' : ''}`}>{agent.active ? 'Ativo' : 'Pausado'}</span><ArrowUpRight size={17} /></span>
@@ -3909,17 +3863,11 @@ export default function App() {
                           <span className="agent-folder-footer"><span>{(agent.skills || []).length} skills vinculadas</span><span className={`agent-dono ${agent.meu ? 'is-meu' : ''}`}>{agent.meu ? 'Seu' : agent.criado_por_nome ? `De ${agent.criado_por_nome.split(' ')[0]}` : 'Da unidade'}</span></span>
                         </button>
                         {agent.podeMexer !== false && <div className="agent-folder-actions">
-                          <button className="btn" type="button" onClick={() => { setEditingAgentId(agent.id); setNewAgentName(agent.name); setNewAgentRole(agent.role); setNewAgentNiche(agent.niche); setNewAgentPrompt(agent.system_prompt); setShowNewAgentForm(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil size={14} /> Editar</button>
-                          <button className="btn btn-perigo" type="button" onClick={async () => {
-                            if (!window.confirm(`Excluir o agente “${agent.name}”? Essa ação não pode ser desfeita.`)) return;
-                            await fetch(`/api/agents/${agent.id}`, { method: 'DELETE' });
-                            if (selectedAgentId === agent.id) setSelectedAgentId(null);
-                            await loadBootstrap(); showToast('Agente removido');
-                          }}><Trash2 size={14} /> Excluir</button>
+                          <button className="btn" type="button" onClick={() => { setEditingAgentId(agent.id); setNewAgentName(agent.name); setNewAgentNiche(agent.niche); setNewAgentPrompt(agent.system_prompt); setShowNewAgentForm(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil size={14} /> Editar</button>
                         </div>}
                       </article>
                     ))}
-                    {!data.agents.length && <section className="agent-empty-state"><Bot size={25} /><h3>Sua equipe começa aqui</h3><p>Crie o primeiro agente e configure as Skills que orientam as conversas.</p><button className="btn btn-acao" type="button" onClick={() => setShowNewAgentForm(true)}><Plus size={15} /> Criar agente</button></section>}
+                    {!data.agentRouting?.primaryAgentId && <section className="agent-empty-state"><Bot size={25} /><h3>Selecione o atendente</h3><p>Os perfis antigos permanecem disponíveis para a escolha do gestor.</p></section>}
                   </div>
                   <div className="agent-reference-section-title"><h3>Da sua biblioteca</h3><button className="agent-text-link" type="button" onClick={() => setAgentsSubTab('skills')}>Ver todas as skills <ArrowUpRight size={14} /></button></div>
                   <div className="agent-library-preview">
@@ -3943,9 +3891,9 @@ export default function App() {
                   </div>
                   </div>
                   <aside className="agent-team-summary">
-                    <div className="agent-summary-heading"><span>Resumo da equipe</span><Bot size={19} /></div>
-                    <div className="agent-summary-number"><strong>{data.agents.filter(agent => agent.active).length.toString().padStart(2, '0')}</strong><span>agentes ativos<br />na sua operação</span></div>
-                    <div className="agent-summary-section"><span>Distribuição de skills</span>{data.agents.map((agent, index) => <button key={agent.id} type="button" onClick={() => setSelectedAgentId(agent.id)}>{renderAgentAvatar(agent.name, index)}<span>{agent.name.split(' · ')[0]}<small>{(agent.skills || []).length ? `${(agent.skills || []).length} habilidades vinculadas` : 'Sem skills vinculadas'}</small></span><ArrowUpRight size={14} /></button>)}</div>
+                    <div className="agent-summary-heading"><span>Resumo do atendimento</span><Bot size={19} /></div>
+                    <div className="agent-summary-number"><strong>{data.agents.filter(agent => agent.active).length.toString().padStart(2, '0')}</strong><span>atendente ativo<br />na sua operação</span></div>
+                    <div className="agent-summary-section"><span>Distribuição de skills</span>{data.agents.filter(agent => agent.id === data.agentRouting?.primaryAgentId).map((agent, index) => <button key={agent.id} type="button" onClick={() => setSelectedAgentId(agent.id)}>{renderAgentAvatar(agent.name, index)}<span>{agent.name.split(' · ')[0]}<small>{(agent.skills || []).length ? `${(agent.skills || []).length} habilidades vinculadas` : 'Sem skills vinculadas'}</small></span><ArrowUpRight size={14} /></button>)}</div>
                     <div className="agent-summary-note"><span>Biblioteca</span><strong>{allAgentSkills.length} habilidades disponíveis</strong><p>Abra uma ficha para definir as instruções que cada agente usa no atendimento.</p></div>
                     <button className="agent-summary-library" type="button" onClick={() => { setSkillSearch(''); setAgentsSubTab('skills'); }}>Explorar skills <ArrowUpRight size={17} /></button>
                   </aside>
@@ -3967,12 +3915,12 @@ export default function App() {
                           <div className="agent-detail-scroll">
                             {skillSaveError && <div className="skill-save-error" role="alert">{skillSaveError}</div>}
                             <div className="agent-profile-metrics"><div><span>Skills</span><strong>{assignedSkills.length}</strong><small>Vinculadas ao perfil</small></div><div><span>Especialidade</span><strong>{agent.niche || 'Geral'}</strong><small>Contexto de atendimento</small></div><div><span>Status</span><strong>{agent.active ? 'Ativo' : 'Pausado'}</strong><small>Configuração atual</small></div></div>
-                            <section className="agent-detail-section"><div className="agent-detail-section-title"><span>Resumo</span><button className="btn" type="button" onClick={() => { setEditingAgentId(agent.id); setNewAgentName(agent.name); setNewAgentRole(agent.role); setNewAgentNiche(agent.niche); setNewAgentPrompt(agent.system_prompt); setShowNewAgentForm(true); setSelectedAgentId(null); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil size={14} /> Editar perfil</button></div><p className="agent-detail-prompt">{agent.system_prompt}</p></section>
+                            <section className="agent-detail-section"><div className="agent-detail-section-title"><span>Resumo</span><button className="btn" type="button" onClick={() => { setEditingAgentId(agent.id); setNewAgentName(agent.name); setNewAgentNiche(agent.niche); setNewAgentPrompt(agent.system_prompt); setShowNewAgentForm(true); setSelectedAgentId(null); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil size={14} /> Editar perfil</button></div><p className="agent-detail-prompt">{agent.system_prompt}</p></section>
                             <section className="agent-detail-section"><div className="agent-detail-section-title"><span>Skills da ficha</span><span className="agent-detail-count">{assignedSkills.length} selecionadas</span></div><p className="agent-detail-hint">Ligue uma Skill para incluí-la nas instruções deste agente no WhatsApp.</p><div className="agent-detail-skills">{allAgentSkills.map((skill) => {
                               const assigned = assignedSkills.includes(skill.id);
                               return <label className={`agent-detail-skill ${assigned ? 'on' : ''}`} key={skill.id}><input type="checkbox" checked={assigned} disabled={savingSkillAgents.includes(agent.id)} onChange={() => saveAgentSkill(agent.id, skill.id, !assigned)} /><span className="agent-detail-skill-mark">{savingSkillAgents.includes(agent.id) ? '…' : assigned ? '✓' : '+'}</span><span><strong>{skill.name}</strong><small>{skill.category}</small></span></label>;
                             })}</div></section>
-                            <div className="agent-detail-actions"><button className="btn btn-acao" type="button" onClick={() => { setSkillsAgentFilter(agent.id); setAgentsSubTab('skills'); setSelectedAgentId(null); }}>Abrir biblioteca de Skills</button>{agent.podeMexer !== false && <button className="btn btn-perigo" type="button" onClick={async () => { if (!window.confirm(`Excluir o agente “${agent.name}”? Essa ação não pode ser desfeita.`)) return; await fetch(`/api/agents/${agent.id}`, { method: 'DELETE' }); setSelectedAgentId(null); await loadBootstrap(); showToast('Agente removido'); }}><Trash2 size={15} /> Excluir agente</button>}</div>
+                            <div className="agent-detail-actions"><button className="btn btn-acao" type="button" onClick={() => { setSkillsAgentFilter(agent.id); setAgentsSubTab('skills'); setSelectedAgentId(null); }}>Abrir biblioteca de Skills</button></div>
                           </div>
                         </aside>
                       </div>
@@ -4143,7 +4091,7 @@ export default function App() {
 
         {tab === 'operations' && (
           <OperationsRoom
-            data={data}
+            data={{ ...data, agents: data.agents.filter(agent => agent.active && agent.id === data.agentRouting?.primaryAgentId) }}
             allAgentSkills={allAgentSkills}
             onNavigateTab={(nextTab, subTab) => {
               if (NAV_TABS.includes(nextTab as NavTab)) {

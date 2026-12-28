@@ -1,12 +1,7 @@
 /**
  * Grounding de sessão — follow-up vs mudança de assunto.
  */
-function fold(s) {
-  return String(s || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '');
-}
+import { fold } from '../fold.mjs';
 
 const FOLLOW_RE =
   /^(e\b|e a\b|e o\b|e os\b|e as\b|e dela\b|e dele\b|dela\b|dele\b|disso\b|desse\b|dessa\b|desses\b|e qual\b|e o deal\b|e a origem\b|e o valor\b|e compar|comparando com|e vs\b)/i;

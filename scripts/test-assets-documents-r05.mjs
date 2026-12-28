@@ -12,7 +12,7 @@ try {
   assert.equal(created.status, 200, JSON.stringify(created));
   const order = created.json.order;
   const line = order.items[0];
-  const png = 'data:image/png;base64,' + Buffer.from('89504e470d0a1a0a' + '000000000000', 'hex').toString('base64');
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAAAAABVicqIAAAAPUlEQVR4nO3NAQkAAAwDoPUvvbU4HLSA6YFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUTyPxkx2OsrwSn2FgAAAABJRU5ErkJggg==';
   const upload = await t.api(`/api/orders/${order.id}/attachments`, { method: 'POST', body: { filename: '../../arte.png', dataUrl: png, orderLineId: line.id } });
   assert.equal(upload.status, 200, JSON.stringify(upload));
   assert.equal(upload.json.attachment.filename.includes('..'), false);
@@ -35,6 +35,17 @@ try {
   assert.equal(docs[0].text.includes('nota interna'), false);
   const downloaded = await t.api(`/api/orders/${order.id}/attachments/${upload.json.attachment.id}`);
   assert.equal(downloaded.status, 200, downloaded.text);
+  const jpeg = Buffer.from('/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8rZ55LmaSaaRpZZGLvI7EszE5JJPUmiiis6fwL0OvF/7xU/xP8z//2Q==', 'base64');
+  for (const [mime, bytes] of [['image/png', Buffer.from(png.split(',')[1], 'base64')], ['image/jpeg', jpeg], ['application/pdf', rawQuotation]]) {
+    const dataUrl = 'data:' + mime + ';base64,' + bytes.toString('base64');
+    const valid = await t.api('/api/orders/' + order.id + '/attachments', { method: 'POST', body: { filename: 'arquivo', dataUrl } });
+    assert.equal(valid.status, 200, JSON.stringify(valid));
+    assert.deepEqual(Buffer.from(await (await t.raw('/api/orders/' + order.id + '/attachments/' + valid.json.attachment.id)).arrayBuffer()), bytes);
+    const truncated = 'data:' + mime + ';base64,' + bytes.subarray(0, Math.floor(bytes.length / 2)).toString('base64');
+    const rejected = await t.api('/api/orders/' + order.id + '/attachments', { method: 'POST', body: { filename: 'incompleto', dataUrl: truncated } });
+    assert.equal(rejected.status, 400, JSON.stringify(rejected));
+  }
+
   const url = `/api/orders/${order.id}/attachments/${upload.json.attachment.id}`;
   const rel = fs.readdirSync(dir, { recursive: true }).find(f => f.endsWith(upload.json.attachment.id + '.png'));
   const file = path.join(dir, rel);

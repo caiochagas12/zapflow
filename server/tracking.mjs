@@ -278,11 +278,6 @@ function snippetSource(base) {
 
 const csvCell = (v) => celulaCsv(v, ',');
 
-function googleAdsTime(iso) {
-  // Formato aceito pelo Google Ads: yyyy-MM-dd HH:mm:ss (fuso declarado no cabeçalho)
-  const d = new Date(new Date(iso).getTime() - 3 * 3600000);
-  return d.toISOString().replace('T', ' ').slice(0, 19);
-}
 
 export function registerTrackingRoutes(app, { getConnectedNumber } = {}) {
   // Registra rotas de Rastreamento 3.0 (Campanhas, Importação, SDK, Atribuição, Vazamentos, Adaptadores)

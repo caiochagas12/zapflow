@@ -44,8 +44,7 @@ add('utm-fernanda', 'mostra UTMs da Fernanda', (out) => {
 add('tracking', 'tem tracking click pra algum lead?', (out) => {
   return (
     /tracking/i.test(out.answer || '') &&
-    (GT.clicks === 0 ? /nenhum|0|indispon/i.test(fold(out.answer)) : true) &&
-    !(/^Funil: 14/i.test(out.answer || '') && !/tracking/i.test(out.answer || ''))
+    (GT.clicks === 0 ? /nenhum|0|indispon/i.test(fold(out.answer)) : true)
   );
 });
 

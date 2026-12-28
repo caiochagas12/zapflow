@@ -10,7 +10,7 @@ import { escolherUnidadeMiddleware, manterUnidade, conferirAcessoAUnidade, ID_UN
 import { registerRedeRoutes } from './rede-routes.mjs';
 import { registerEquipeRoutes } from './equipe-routes.mjs';
 import { exigirPermissaoMiddleware, filtrarBootstrap, filtrarMetricas, pode } from './permissoes.mjs';
-import { alcanceMiddleware, atendeFila, consultaLiberada, filtroClienteDasMetricas, motivoContraAcaoDaConsulta, semReais, veValores } from './alcance.mjs';
+import { alcanceMiddleware, atendeFila, consultaLiberada, filtroClienteDasMetricas, motivoContraAcaoDaConsulta, midiaNoAlcance, semReais, veValores } from './alcance.mjs';
 import { registerPerfilRoutes } from './perfil.mjs';
 import { registerVerComoRoutes, verComoMiddleware } from './ver-como.mjs';
 import { nivelEmpresaMiddleware, registerPadroesRoutes } from './padroes.mjs';
@@ -18,7 +18,7 @@ import { auditoriaMiddleware, registrarAuditoria } from './auditoria.mjs';
 import { handleInboundMessage, handleClaraHomologationTurn, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, resumePendingAutomation, retryFailedAiTurn, recoverDueAiTurns, continueAfterHumanApproval, scheduleChecklistFollowup } from './inbound.mjs';
 import { reviewInbound } from './scope-review.mjs';
 import { pollClaraAsaasSandbox } from './clara-pix-homologation.mjs';
-import { claraHomologationAllowed, pauseClaraCancellationForReview } from './clara-order-runtime.mjs';
+import { claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraCancellationForReview } from './clara-order-runtime.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import {
   securityHeadersMiddleware,
@@ -210,15 +210,17 @@ const mediaStaticOptions = {
   setHeaders(res, filePath) {
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; sandbox");
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('Cache-Control', 'private, no-store');
     if (!INLINE_MEDIA.test(filePath)) res.setHeader('Content-Disposition', 'attachment');
   },
 };
-app.use('/api/audio', manterUnidade(express.static(AUDIO_DIR, mediaStaticOptions)));
+const autorizarMidia = prefixo => (req, res, next) => midiaNoAlcance(req, prefixo) ? next() : res.sendStatus(404);
+app.use('/api/audio', manterUnidade(autorizarMidia('/api/audio')), manterUnidade(express.static(AUDIO_DIR, mediaStaticOptions)));
 // Mídia recebida e enviada: cada unidade lê só a própria pasta.
 const estaticosDeMidia = new Map();
 app.use(
   '/api/media',
+  manterUnidade(autorizarMidia('/api/media')),
   manterUnidade((req, res, next) => {
     const dir = pastaDeMidia(unidadeAtualId());
     if (!estaticosDeMidia.has(dir)) {
@@ -1478,9 +1480,10 @@ app.post('/api/contacts/:id/automation', async (req, res) => {
     const until = pauseAutomation(contact.id, req.body?.hours ?? (getAutoReplyConfig().humanPauseHours || 12));
     return res.json({ ok: true, aiPausedUntil: until });
   }
+  if (claraHomologationUnitSelected() && !claraHomologationFor(req)) return res.status(403).json({ok:false,error:'Retomada de homologação não autorizada.'});
   const resumed = resumeAutomation(contact.id);
   if (resumed.scopeReviewBlocked) {
-    return res.json({ ok: true, aiPausedUntil: contact.ai_paused_until, resumedTurn: false, scopeReviewBlocked: true, scopeReviewReason: resumed.reason });
+    return res.json({ ok: true, aiPausedUntil: db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(contact.id).ai_paused_until, resumedTurn: false, scopeReviewBlocked: true, scopeReviewReason: resumed.reason });
   }
   let continuation = null;
   if (resumed.pendingText) {
@@ -1489,7 +1492,7 @@ app.post('/api/contacts/:id/automation', async (req, res) => {
       return { ...result, sent: Boolean(result.sent ?? result.sentViaWhatsApp) };
     });
   }
-  res.json({ ok: true, aiPausedUntil: null, resumedTurn: Boolean(continuation?.resumed), simulated: Boolean(continuation?.simulated), aiFailed: continuation?.aiFailed || null });
+  res.json({ ok: true, aiPausedUntil: db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(contact.id).ai_paused_until, resumedTurn: Boolean(continuation?.resumed), simulated: Boolean(continuation?.simulated), aiFailed: continuation?.aiFailed || null });
 });
 
 app.post('/api/contacts/:id/ai-retry', async (req, res) => {
@@ -1725,6 +1728,7 @@ app.put('/api/workflows/:id', (req, res) => {
 
 // --- Agents ---
 app.put('/api/settings/agent-routing', (req, res) => {
+  if (!gereAgentes(req)) return res.status(403).json({ error: 'Somente quem gerencia os agentes pode selecionar o atendente.' });
   try {
     const config = saveAgentRouting(req.body || {});
     res.json({ ok: true, agentRouting: config });
@@ -1733,16 +1737,8 @@ app.put('/api/settings/agent-routing', (req, res) => {
   }
 });
 
-app.post('/api/agents', (req, res) => {
-  const { name, role = 'sdr', niche = 'geral', system_prompt, tools = [], skills = [] } = req.body || {};
-  if (!name) return res.status(400).json({ error: 'O nome do agente é obrigatório.' });
-  const id = uid('ag');
-  const now = new Date().toISOString();
-  db.prepare('INSERT INTO agents (id, name, role, niche, system_prompt, tools_json, skills_json, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)').run(
-    id, name.trim(), role, niche, typeof system_prompt === 'string' ? system_prompt.trim() : '', JSON.stringify(tools), JSON.stringify(skills), now
-  );
-  marcarCriador('agents', id, req);
-  res.json({ id, name, role, niche, system_prompt, tools, skills, active: 1, created_at: now, criado_por: req.authUser?.id || null, podeMexer: true, meu: Boolean(req.authUser) });
+app.post('/api/agents', (_req, res) => {
+  res.status(409).json({ error: 'Cada empresa possui um único atendente. Edite ou selecione um perfil existente.' });
 });
 
 app.put('/api/agents/:id', createAgentUpdateHandler(db));
@@ -1780,9 +1776,8 @@ app.delete('/api/agent-skills/imported/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-app.delete('/api/agents/:id', (req, res) => {
-  db.prepare('DELETE FROM agents WHERE id = ?').run(req.params.id);
-  res.json({ ok: true });
+app.delete('/api/agents/:id', (_req, res) => {
+  res.status(409).json({ error: 'Os perfis são preservados para manter o histórico de atendimento.' });
 });
 
 // --- Company Profile (Ficha da Empresa) ---
@@ -2025,42 +2020,40 @@ app.patch('/api/orders/:id', (req, res) => {
     const nextNotes = notes !== undefined ? String(notes) : cur.notes;
     const latest = db.prepare('SELECT * FROM orders WHERE id = ?').get(cur.id);
     const stockTouched = latest.product_id && ['reserved', 'deducted'].includes(latest.stock_state);
-    try {
-      // Quantidade mudou com estoque já reservado/baixado: desfaz o movimento da quantidade
-      // antiga e refaz com a nova (o retrato de composição/custo é refeito junto).
-      if (stockTouched && nextQty !== Number(latest.quantity)) {
-        applyOrderStockLifecycle(latest, 'canceled', { actor: 'owner', skipTransaction: true });
-        db.prepare('DELETE FROM order_item_snapshots WHERE order_id = ?').run(cur.id);
-        const reopened = { ...db.prepare('SELECT * FROM orders WHERE id = ?').get(cur.id), quantity: nextQty };
-        const redo = applyOrderStockLifecycle(reopened, 'created', { actor: 'owner', skipTransaction: true });
-        if (latest.stock_state === 'deducted' && redo.stockState !== 'deducted') {
-          applyOrderStockLifecycle({ ...reopened, stock_state: redo.stockState }, 'confirmed', { actor: 'owner', skipTransaction: true });
-        }
+    // Quantidade mudou com estoque já reservado/baixado: desfaz o movimento da quantidade
+    // antiga e refaz com a nova (o retrato de composição/custo é refeito junto).
+    if (stockTouched && nextQty !== Number(latest.quantity)) {
+      applyOrderStockLifecycle(latest, 'canceled', { actor: 'owner', skipTransaction: true });
+      db.prepare('DELETE FROM order_item_snapshots WHERE order_id = ?').run(cur.id);
+      const reopened = { ...db.prepare('SELECT * FROM orders WHERE id = ?').get(cur.id), quantity: nextQty };
+      const redo = applyOrderStockLifecycle(reopened, 'created', { actor: 'owner', skipTransaction: true });
+      if (latest.stock_state === 'deducted' && redo.stockState !== 'deducted') {
+        applyOrderStockLifecycle({ ...reopened, stock_state: redo.stockState }, 'confirmed', { actor: 'owner', skipTransaction: true });
       }
-      db.prepare('UPDATE orders SET quantity = ?, total_amount = ?, notes = ?, updated_at = ? WHERE id = ?').run(
+    }
+    db.prepare('UPDATE orders SET quantity = ?, total_amount = ?, notes = ?, updated_at = ? WHERE id = ?').run(
+      nextQty,
+      nextAmount,
+      nextNotes,
+      new Date().toISOString(),
+      cur.id
+    );
+    const line = db.prepare('SELECT * FROM order_lines WHERE order_id = ? ORDER BY created_at, id LIMIT 1').get(cur.id);
+    if (line && (quantity !== undefined || total_amount !== undefined)) {
+      const lineSubtotalCents = Math.round(nextAmount * 100) + Number(latest.discount_cents || 0) - Number(latest.freight_cents || 0);
+      if (lineSubtotalCents < 0) throw Object.assign(new Error('Total menor que o frete acordado.'), { statusCode: 400 });
+      db.prepare('UPDATE order_lines SET ordered_qty=?, line_total_cents=?, unit_price_cents=?, stock_state=?, updated_at=? WHERE id=?').run(
         nextQty,
-        nextAmount,
-        nextNotes,
+        lineSubtotalCents,
+        nextQty > 0 ? Math.floor(lineSubtotalCents / nextQty) : 0,
+        db.prepare('SELECT stock_state FROM orders WHERE id = ?').get(cur.id)?.stock_state || line.stock_state,
         new Date().toISOString(),
-        cur.id
+        line.id
       );
-      const line = db.prepare('SELECT * FROM order_lines WHERE order_id = ? ORDER BY created_at, id LIMIT 1').get(cur.id);
-      if (line && (quantity !== undefined || total_amount !== undefined)) {
-        const lineSubtotalCents = Math.round(nextAmount * 100) + Number(latest.discount_cents || 0) - Number(latest.freight_cents || 0);
-        if (lineSubtotalCents < 0) throw Object.assign(new Error('Total menor que o frete acordado.'), { statusCode: 400 });
-        db.prepare('UPDATE order_lines SET ordered_qty=?, line_total_cents=?, unit_price_cents=?, stock_state=?, updated_at=? WHERE id=?').run(
-          nextQty,
-          lineSubtotalCents,
-          nextQty > 0 ? Math.floor(lineSubtotalCents / nextQty) : 0,
-          db.prepare('SELECT stock_state FROM orders WHERE id = ?').get(cur.id)?.stock_state || line.stock_state,
-          new Date().toISOString(),
-          line.id
-        );
-        syncLegacyOrderAggregate(cur.id);
-        refreshOrderPaymentTerms(cur.id);
-        if (!cur.source_contract_id) syncOrderToFinance(db.prepare('SELECT * FROM orders WHERE id=?').get(cur.id));
-      }
-    } catch (err) { throw err; }
+      syncLegacyOrderAggregate(cur.id);
+      refreshOrderPaymentTerms(cur.id);
+      if (!cur.source_contract_id) syncOrderToFinance(db.prepare('SELECT * FROM orders WHERE id=?').get(cur.id));
+    }
   }
 
     if (moveResult && (quantity !== undefined || reconciled)) {
@@ -2196,7 +2189,7 @@ app.post('/api/proposals/:id/send', async (req, res) => {
   const sent = db.prepare("UPDATE proposals SET status = 'sent' WHERE id = ? AND status = 'draft' AND commercial_stage <> 'perdido'").run(prop.id);
   if (sent.changes) aoEnviarProposta(prop.id, autorDaRequisicao(req));
   db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-    uid('msg'), contact.id, 'ai', 'Marcos · Oferta & Proposta', prop.content_md, JSON.stringify({ proposalId: prop.id, ...wa }), now
+    uid('msg'), contact.id, 'human', autorDaMensagem(req).autorNome, prop.content_md, JSON.stringify({ proposalId: prop.id, ...wa, ...autorDaMensagem(req) }), now
   );
   res.json({ ok: true, ...wa });
 });
