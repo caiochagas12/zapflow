@@ -37,7 +37,7 @@ try{
           $mode=$kind.ToUpperInvariant()
           $options=@('-e','HOST=127.0.0.1','-e','PORT=4197','-e','ZAPFLOW_SEED_EXAMPLES=0','-e','ZAPFLOW_CLARA_HOMOLOGATION_UNIT=uni_clara_fixture','-e',"ZAPFLOW_CLARA_${mode}_E2E_FIXTURE=1",'-e',"ZAPFLOW_CLARA_${mode}_E2E_URL=http://127.0.0.1:4197",'-e',"ZAPFLOW_CLARA_${mode}_E2E_OUT=/proof")
           $start=if($kind -eq 'asaas'){'node --import ./scripts/lib/asaas-sandbox-fixture.mjs server/index.mjs'}else{'node server/index.mjs'}
-          $cmd=$prep+'npm run build; '+$start+' > /proof/server.log 2>&1 & pid=$!; '+ 'trap ''kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true'' EXIT; ok=0; for i in $(seq 1 30); do if node -e ''fetch("http://127.0.0.1:4197/api/auth/status").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))''; then ok=1; break; fi; sleep 1; done; test "$ok" = 1; npm run e2e:clara-'+$kind
+          $cmd=$prep+'NODE_ENV=production npm run build; '+$start+' > /proof/server.log 2>&1 & pid=$!; '+ 'trap ''kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true'' EXIT; ok=0; for i in $(seq 1 30); do if node -e ''fetch("http://127.0.0.1:4197/api/auth/status").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))''; then ok=1; break; fi; sleep 1; done; test "$ok" = 1; npm run e2e:clara-'+$kind
         }else{
           $cmd=$prep+'node '+$test
           if($phase -eq 'restart'){$cmd+=' --verify-restart'}
