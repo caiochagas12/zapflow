@@ -12,6 +12,7 @@ const CAMPOS: { k: keyof CompanyProfile; rotulo: string }[] = [
   { k: 'whoWeServe', rotulo: 'para quem' },
   { k: 'toneOfVoice', rotulo: 'tom de voz' },
   { k: 'businessHours', rotulo: 'horário' },
+  { k: 'pickupAddress', rotulo: 'endereço de retirada' },
   { k: 'differentials', rotulo: 'diferenciais' },
   { k: 'serviceRules', rotulo: 'regras' },
 ];
@@ -19,7 +20,7 @@ const CAMPOS: { k: keyof CompanyProfile; rotulo: string }[] = [
 const vazio = (v: unknown) => (Array.isArray(v) ? v.length === 0 : !String(v ?? '').trim());
 
 function mesmo(a: CompanyProfile, b?: CompanyProfile) {
-  const chaves: (keyof CompanyProfile)[] = ['companyName', 'segment', 'whatWeDo', 'whoWeServe', 'differentials', 'toneOfVoice', 'serviceRules', 'businessHours', 'blacklist', 'forbiddenJargon'];
+  const chaves: (keyof CompanyProfile)[] = ['companyName', 'segment', 'whatWeDo', 'whoWeServe', 'differentials', 'toneOfVoice', 'serviceRules', 'businessHours', 'pickupAddress', 'blacklist', 'forbiddenJargon'];
   return chaves.filter((k) => JSON.stringify(a[k] ?? (Array.isArray(a[k]) ? [] : '')) !== JSON.stringify(b?.[k] ?? (Array.isArray(a[k]) ? [] : ''))).length;
 }
 
@@ -152,6 +153,10 @@ export function FichaEmpresa({
           <label className="fe-campo">
             <span>Horário de atendimento</span>
             <input value={perfil.businessHours} placeholder="Seg a Sex, 9h às 18h · Sáb 9h às 13h" onChange={(e) => muda('businessHours', e.target.value)} />
+          </label>
+          <label className="fe-campo">
+            <span>Endereço público de retirada</span>
+            <input value={perfil.pickupAddress || ''} maxLength={240} placeholder="Rua, número, bairro, cidade e CEP" onChange={(e) => muda('pickupAddress', e.target.value)} />
           </label>
         </Capitulo>
 

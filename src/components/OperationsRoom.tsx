@@ -306,6 +306,7 @@ export const OperationsRoom: React.FC<OperationsRoomProps> = ({
     forbiddenJargon: data.companyProfile?.forbiddenJargon || [],
     serviceRules: data.companyProfile?.serviceRules || '',
     businessHours: data.companyProfile?.businessHours || '',
+    pickupAddress: data.companyProfile?.pickupAddress || '',
     updatedAt: data.companyProfile?.updatedAt || '',
   }));
   const [savingProfile, setSavingProfile] = useState(false);
@@ -323,6 +324,7 @@ export const OperationsRoom: React.FC<OperationsRoomProps> = ({
       forbiddenJargon: Array.isArray(data.companyProfile.forbiddenJargon) ? data.companyProfile.forbiddenJargon : [],
       serviceRules: data.companyProfile.serviceRules || '',
       businessHours: data.companyProfile.businessHours || '',
+      pickupAddress: data.companyProfile.pickupAddress || '',
       updatedAt: data.companyProfile.updatedAt || '',
     });
   }, [data.companyProfile]);

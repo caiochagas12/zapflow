@@ -9,7 +9,7 @@ import { contatoPorTelefone } from './telefone.mjs';
 import { claimApprovalContinuation, consumeApproval, getApproval, markContinuation, requireApprovalRecovery } from './human-approval.mjs';
 import { finishOperationalSend, operationalGuardrailBlock, reserveOperationalSend, waitOperationalSpacing } from './operational-guardrails.mjs';
 import { listCatalogProducts } from './catalog-v3.mjs';
-import { nextOrderChecklistReply } from './ai-order-checklist.mjs';
+import { nextOrderChecklistReply, pickupAddressInquiry } from './ai-order-checklist.mjs';
 import { claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraCancellationForReview } from './clara-order-runtime.mjs';
 
 const FUSO = 'America/Sao_Paulo';
@@ -230,7 +230,8 @@ export function resumeAutomation(contactId) {
   `).get(contactId);
   if (!review) {
     const contact = db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(contactId);
-    const pending = contact?.ai_paused_until && !isScopeReviewPause(contact.ai_paused_until)
+    const claraReview = db.prepare("SELECT json_extract(meta_json,'$.claraReview') AS is_review FROM messages WHERE contact_id=? AND sender='note' ORDER BY rowid DESC LIMIT 1").get(contactId)?.is_review === 1;
+    const pending = contact?.ai_paused_until && (!isScopeReviewPause(contact.ai_paused_until) || claraReview)
       ? db.prepare(`SELECT rowid,id,body,meta_json FROM messages WHERE contact_id=? AND sender='client'
           AND rowid > COALESCE((SELECT MAX(rowid) FROM messages WHERE contact_id=? AND sender IN ('ai','human')),0)
           ORDER BY rowid`).all(contactId,contactId) : [];
@@ -247,6 +248,16 @@ export function resumeAutomation(contactId) {
     for (const message of pending) {
       if (pauseClaraCancellationForReview(contactId,message.id,message.body,claraHomologationUnitSelected())) {
         return {scopeReviewBlocked:true,reason:'Cancelamento exige revisão humana.'};
+      }
+    }
+    if (claraReview && pending.length && pending.every(message=>pickupAddressInquiry(message.body)) && String(getSetting('company_profile',{})?.pickupAddress || '').trim()) {
+      const notes = db.prepare("SELECT rowid,body,meta_json FROM messages WHERE contact_id=? AND sender='note' AND rowid>? AND json_extract(meta_json,'$.claraReview')=1 ORDER BY rowid").all(contactId,pending[0].rowid);
+      for (const note of notes) {
+        const preceding = pending.findLast(message=>message.rowid<note.rowid);
+        const meta = JSON.parse(note.meta_json || '{}');
+        if (preceding && pickupAddressInquiry(preceding.body) && (meta.pickupAddressReview === true || note.body === 'A solicitação precisa de revisão humana. Atendimento pausado.')) {
+          db.prepare("UPDATE messages SET meta_json=json_set(meta_json,'$.pickupAddressReviewResolved',json('true')) WHERE rowid=?").run(note.rowid);
+        }
       }
     }
     const pendingText = getAutoReplyConfig().aiFallback && getSetting('ai_config', {}).autoReply !== false
@@ -444,14 +455,14 @@ export async function resumePendingAutomation(contactId, resumed, send) {
     const reply = homologation
       ? await replyWithAi(contactId,resumed.pendingText,async()=>({sent:false,simulated:true}),{homologation:true,simulated:true,resumeText:resumed.pendingText,contextFromRowid:resumed.contextFromRowid,excludeMessageIds:resumed.excludeMessageIds})
       : await processIncomingMessage(contactId, resumed.pendingText, { homologation, contextFromRowid: resumed.contextFromRowid, excludeMessageIds: resumed.excludeMessageIds });
-    return { resumed: true, simulated: true, messageId: reply?.messageId || null, aiFailed: reply?.aiFailed || null };
+    return { resumed: Boolean(reply?.replyText || reply?.scheduled), simulated: true, messageId: reply?.messageId || null, aiFailed: reply?.aiFailed || null };
   }
   const reply = await replyWithAi(contactId, resumed.pendingText, send, {
     resumeText: resumed.pendingText,
     contextFromRowid: resumed.contextFromRowid,
     excludeMessageIds: resumed.excludeMessageIds,
   });
-  return { resumed: true, simulated: false, scheduled: Boolean(reply?.scheduled), messageId: reply?.messageId || null, aiFailed: reply?.aiFailed || null };
+  return { resumed: Boolean(reply?.replyText || reply?.scheduled), simulated: false, scheduled: Boolean(reply?.scheduled), messageId: reply?.messageId || null, aiFailed: reply?.aiFailed || null };
 }
 
 function clientTurnBefore(contactId, createdAt, excludedMessageId = '', beforeRowId = null) {

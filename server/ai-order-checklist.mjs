@@ -1,5 +1,11 @@
 const normalize = (value) => String(value || '').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^\p{Letter}\p{Number}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
 
+export function pickupAddressInquiry(raw) {
+  const text = normalize(raw);
+  const match = text.match(/^(?:(retirar na loja|retirada na loja|vou retirar(?: na loja)?|prefiro retirar(?: na loja)?|quero retirar(?: na loja)?|vou buscar(?: na loja)?|retiro na loja) )?(?:(?:qual (?:e )?(?:o )?endereco|me (?:passa|manda|envia) (?:o )?endereco|pode (?:me )?(?:passar|mandar|enviar) (?:o )?endereco)(?: de voces| da loja| para retirada| pra retirada| de retirada)?|onde (?:fica a loja|voces ficam|posso retirar|posso buscar))(?: por favor)?$/);
+  return match ? {pickup: Boolean(match[1])} : null;
+}
+
 const PRODUCT_WORDS = new Set(['personalizada', 'personalizado', 'personalizadas', 'personalizados', 'customizada', 'customizado', 'unidade', 'unidades', 'com', 'para', 'de', 'da', 'do', 'folha', 'folhas']);
 const FIELD_PROMPTS = {
   quantidade: 'Qual quantidade você precisa?',
@@ -348,7 +354,7 @@ export function nextOrderChecklistReply({ currentText = '', customerMessages = [
     if (/\b(?:nao|so isso|por enquanto nao)\b/.test(current)) return orderConfirmation(selectedProducts, customers, companyProfile);
     return '';
   }
-  if (String(currentText).includes('?') && !checklistQuestion) return '';
+  if (String(currentText).includes('?') && !checklistQuestion && !pickupAddressInquiry(currentText)?.pickup) return '';
   const anyImage = hasCurrentImage || customers.some((message) => message.hasImage);
   const checklist = Array.isArray(checklistOrder) ? checklistOrder : rulesChecklist(selectedProducts[0], companyProfile?.serviceRules);
   const states = {

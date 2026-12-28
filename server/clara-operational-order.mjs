@@ -1,5 +1,5 @@
 import { db, getSetting, uid, unidadeAtualId } from './db.mjs';
-import { orderConfirmationData, orderPixDiscountCents, mugDeadlineHours, knownCardAcceptanceReply, configuredPixDiscount, paymentChoiceFromText } from './ai-order-checklist.mjs';
+import { orderConfirmationData, orderPixDiscountCents, mugDeadlineHours, knownCardAcceptanceReply, configuredPixDiscount, paymentChoiceFromText, pickupAddressInquiry } from './ai-order-checklist.mjs';
 import { getProductDetailed, computeProductionCapacity } from './catalog-v3.mjs';
 import { listOrderLines, normalizeOrderItems } from './order-lines.mjs';
 import { persistOrder } from './persist-order.mjs';
@@ -14,6 +14,7 @@ const normalize = value => String(value || '').normalize('NFD').replace(/\p{Diac
 
 export function logisticsChoiceFromText(raw) {
   raw = String(raw || '');
+  if (pickupAddressInquiry(raw)?.pickup) return 'retirada';
   if (raw.includes('?')) return null;
   const text = normalize(raw).replace(/[.!?,]/g, '').trim();
   if (/\b(?:nao|sem)\b/.test(text) && /\b(?:retir\w*|busc\w*|entreg\w*|envio)\b/.test(text)) return 'review';
@@ -66,7 +67,7 @@ export function mugQuote(contactId, products, customers, profile, summary, exclu
   if (!/\bcanecas?\b/i.test(product?.name)) return { review: true };
   const turns = db.prepare(`SELECT id, body, meta_json FROM messages WHERE contact_id=? AND sender='client'
     AND rowid > COALESCE((SELECT MAX(rowid) FROM messages WHERE contact_id=? AND
-    ((sender='human' AND (json_extract(meta_json,'$.sent') IS NOT 0 OR json_extract(meta_json,'$.ambiguous')=1)) OR json_extract(meta_json,'$.orderClosingHandoff')=1 OR json_extract(meta_json,'$.securityBlocked')=1 OR json_extract(meta_json,'$.claraReview')=1)),0)
+    ((sender='human' AND (json_extract(meta_json,'$.sent') IS NOT 0 OR json_extract(meta_json,'$.ambiguous')=1)) OR json_extract(meta_json,'$.orderClosingHandoff')=1 OR json_extract(meta_json,'$.securityBlocked')=1 OR (json_extract(meta_json,'$.claraReview')=1 AND json_extract(meta_json,'$.pickupAddressReviewResolved') IS NOT 1))),0)
     ORDER BY rowid`).all(contactId, contactId).filter(m => !excluded.includes(m.id));
   if (!turns.some(m => /\bcanecas?\b/i.test(m.body))) return { review: true };
   const start = turns.findIndex(m => /\b(?:canecas?|arte|estampa|ilustração|desenho|ideia|personalização|layout|logo)\b/i.test(m.body) || JSON.parse(m.meta_json || '{}').imageUrl);

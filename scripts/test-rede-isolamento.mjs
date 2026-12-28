@@ -49,9 +49,11 @@ try {
   const empA = await api('/api/rede/empresas', { method: 'POST', body: { nome: 'Empresa A', segmento: 'Clínica', unidade: { nome: 'A1', cidade: 'Belo Horizonte', uf: 'MG' } } });
   assert.equal(empA.status, 200, empA.text);
   const A1 = empA.json.unidade.id;
+  assert.equal((await api('/api/company-profile',{method:'PUT',body:{companyName:'Fixture matriz',pickupAddress:'Rua Exemplo, 123'}})).status,200);
   const a2 = await api('/api/rede/unidades', { method: 'POST', body: { empresaId: empA.json.empresa.id, nome: 'A2', uf: 'SP', copiarDe: principal.id } });
   assert.equal(a2.status, 200, a2.text);
   const A2 = a2.json.unidade.id;
+  assert.equal((await api('/api/company-profile',{headers:{'x-zapflow-unidade':A2}})).json.pickupAddress,'','endereço público não é copiado para outra unidade');
   const empB = await api('/api/rede/empresas', { method: 'POST', body: { nome: 'Empresa B', unidade: { nome: 'B1', uf: 'RJ' } } });
   assert.equal(empB.status, 200, empB.text);
   const B1 = empB.json.unidade.id;
