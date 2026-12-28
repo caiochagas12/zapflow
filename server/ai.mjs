@@ -1456,7 +1456,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     } catch { return pauseForSecurity('Falha ao validar saída final'); }
   }
   if (!directReply && replyText) {
-    const risk = unverifiedCommercialClaim(factText, replyText, products);
+    const risk = unverifiedCommercialClaim(factText, replyText, products, companyProfile?.businessHours);
     const authorizedTerms = approvalContext.approved && approvalContract?.kind === 'authorized_reply';
     if (risk && (risk === 'pagamento' || !authorizedTerms)) {
       return pauseClaraReview(contactId,'Afirmação comercial sem autorização verificável. Atendimento pausado.',{commercialFactReview:risk});
