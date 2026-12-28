@@ -19,7 +19,7 @@ const {
   registerApprovalRequests,
   validateApprovalReply,
 } = await import('../server/human-approval.mjs');
-const { continueAfterHumanApproval, pauseAutomation, retryFailedAiTurn } = await import('../server/inbound.mjs');
+const { continueAfterHumanApproval, pauseAutomation, retryFailedAiTurn, handleInboundMessage, saveAutoReplyConfig } = await import('../server/inbound.mjs');
 const { ligarIaSimulada } = await import('./lib/ia-simulada.mjs');
 
 let owner = redeDb.prepare('SELECT id, name FROM auth_users WHERE dono = 1 LIMIT 1').get();
@@ -211,6 +211,33 @@ const multi = registerApprovalRequests({
 });
 assert.equal(multi.ok, true);
 assert.deepEqual(multi.approvals.map((approval) => approval.category).sort(), ['deadline', 'discount']);
+
+const silentMultiContact = contact('Revisao silenciosa de categorias multiplas');
+const silentMultiPhone = db.prepare('SELECT phone FROM contacts WHERE id=?').get(silentMultiContact).phone;
+saveAutoReplyConfig({enabled:false,aiFallback:true,aiDebounceSec:0,welcome:{enabled:false},keywords:[]});
+const silentMultiAi = ligarIaSimulada({resposta: JSON.stringify({
+  kind:'approval_requests',
+  requests:[
+    {category:'discount',summary:'Cliente solicitou desconto neste produto.',productId:product.id,orderId:null,original:{},requested:{amount:200}},
+    {category:'deadline',summary:'Cliente solicitou prazo especial.',productId:product.id,orderId:null,original:{deadline:'padrao'},requested:{deadline:'20/12/2026'}}
+  ]
+})});
+const silentMultiSent=[];
+const business=()=>Object.fromEntries(['orders','fin_entries','fin_entry_payments','stock_movements'].map(t=>[t,db.prepare('SELECT * FROM '+t+' ORDER BY rowid').all()]));
+const businessBefore=business();
+try {
+  await handleInboundMessage({phone:silentMultiPhone,text:'Quero desconto e um prazo especial para Produto Gate.',send:async text=>(silentMultiSent.push(text),{sent:true})});
+  assert.equal(silentMultiAi.chamadas.length,1);
+  assert.deepEqual(silentMultiSent,[]);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM messages WHERE contact_id=? AND sender='ai'").get(silentMultiContact).n,0);
+  const note=db.prepare("SELECT meta_json FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.approvalReview')=1").get(silentMultiContact);
+  assert.ok(note);
+  const linked=JSON.parse(note.meta_json).approvalRequested;
+  assert.equal(linked.length,2);
+  assert.deepEqual(linked.map(id=>getApproval(id,silentMultiContact).category).sort(),['deadline','discount']);
+  assert.ok(linked.every(id=>getApproval(id,silentMultiContact).status==='pending'));
+  assert.deepEqual(business(),businessBefore);
+} finally {silentMultiAi.desligar();}
 
 const restrictedId = uid('usr');
 const cargoId = uid('cargo');
