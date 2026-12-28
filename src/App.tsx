@@ -80,7 +80,7 @@ import { RedeSwitcher } from './components/RedeSwitcher';
 import { RedeModule } from './components/RedeModule';
 import { CentralMultiempresa, EscolhaEntrada } from './components/CentralMultiempresa';
 import { ChatInterno, useChatNaoLidas } from './components/ChatInterno';
-import { GerenciarSetores, PainelCentral, TrilhoDeSetores, useCentralAtendimento, type SetorFiltro } from './components/CentralAtendimento';
+import { GerenciarSetores, useCentralAtendimento } from './components/CentralAtendimento';
 import { MapaDaUnidade } from './components/MapaModule';
 import { PainelUnidade } from './components/PainelUnidade';
 import { MaisItens, useAosPoucos } from './components/ui/AosPoucos';
@@ -1269,30 +1269,24 @@ export default function App() {
     [data, selectedContactId]
   );
 
-  // Multiatendimento: quem atende cada conversa, a fila e os números da unidade.
-  const [filaFiltro, setFilaFiltro] = useState<'minhas' | 'fila' | 'todas'>('todas');
-  const [numeroFiltro, setNumeroFiltro] = useState('');
-  // Setores (como no Pulso): a Central de atendimento aparece no lugar da conversa.
-  const [setorFiltro, setSetorFiltro] = useState<SetorFiltro>('all');
-  const [centralAberta, setCentralAberta] = useState(true);
   const [gerindoSetores, setGerindoSetores] = useState(false);
   const { central, recarregar: recarregarCentral } = useCentralAtendimento(tab === 'inbox');
   const [atendimento, setAtendimento] = useState<{
+    status: 'carregando' | 'pronto' | 'erro';
     eu: string | null;
     veTodas: boolean;
     atendentes: { id: string; nome: string }[];
     setores: { id: string; nome: string; cor: string; membros: string[] }[];
     numeros: { id: string; nome: string; cor: string; status: string }[];
-  }>({ eu: null, veTodas: true, atendentes: [], setores: [], numeros: [] });
+  }>({ status: 'carregando', eu: null, veTodas: false, atendentes: [], setores: [], numeros: [] });
   const carregarAtendimento = useCallback(() => {
-    Promise.all([fetch('/api/conversas/atendentes').then((r) => (r.ok ? r.json() : null)), fetch('/api/conversas/numeros').then((r) => (r.ok ? r.json() : null))])
-      .then(([a, n]) => setAtendimento({ eu: a?.eu || null, veTodas: a ? Boolean(a.veTodas) : true, atendentes: a?.atendentes || [], setores: a?.setores || [], numeros: n?.numeros || [] }))
-      .catch(() => {});
+    setAtendimento((prev) => ({ ...prev, status: 'carregando' }));
+    Promise.all(['/api/conversas/atendentes', '/api/conversas/numeros'].map((url) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null)))
+      .then(([a, n]) => setAtendimento({ status: a?.ok ? 'pronto' : 'erro', eu: a?.eu || null, veTodas: Boolean(a?.veTodas), atendentes: a?.atendentes || [], setores: a?.setores || [], numeros: n?.numeros || [] }));
   }, []);
   useEffect(() => {
     if (tab !== 'inbox') return;
     carregarAtendimento();
-    setCentralAberta(true);
   }, [tab, carregarAtendimento]);
   async function mudarAtendimento(contactId: string, acao: 'assumir' | 'liberar' | 'transferir' | 'setor' | 'finalizar' | 'reabrir', userId?: string, setorId?: string | null) {
     const r = await fetch(`/api/conversas/${contactId}/atendimento`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao, userId, setorId }) });
@@ -1337,6 +1331,7 @@ export default function App() {
   }
 
   const contatosDaCaixa = useMemo(() => {
+    if (atendimento.status !== 'pronto') return [];
     const eu = atendimento.eu;
     return (data?.contacts || []).filter((c) => {
       // Sem "ver as conversas de todos": só as minhas e as da fila.
@@ -1344,23 +1339,12 @@ export default function App() {
       // Fila de setor com gente fixa: só quem atende nele.
       const setor = c.setor_id ? atendimento.setores.find((x) => x.id === c.setor_id) : null;
       if (!atendimento.veTodas && !c.atendente_id && setor && setor.membros.length && !setor.membros.includes(eu || '')) return false;
-      if (numeroFiltro && c.wa_numero_id !== numeroFiltro) return false;
-      if (setorFiltro === 'none' && setor) return false;
-      if (setorFiltro !== 'all' && setorFiltro !== 'none' && c.setor_id !== setorFiltro) return false;
       return true;
     });
-  }, [data, atendimento, numeroFiltro, setorFiltro]);
-  const contagemFila = useMemo(
-    () => ({
-      minhas: contatosDaCaixa.filter((c) => c.atendente_id && c.atendente_id === atendimento.eu).length,
-      fila: contatosDaCaixa.filter((c) => !c.atendente_id).length,
-      todas: contatosDaCaixa.length,
-    }),
-    [contatosDaCaixa, atendimento.eu]
-  );
-
+  }, [data, atendimento]);
+  const conversaAutorizada = contatosDaCaixa.some((c) => c.id === selectedContactId);
   const filteredContacts = useMemo(() => {
-    const list = contatosDaCaixa.filter((c) => (filaFiltro === 'minhas' ? c.atendente_id && c.atendente_id === atendimento.eu : filaFiltro === 'fila' ? !c.atendente_id : true));
+    const list = contatosDaCaixa;
     const q = contactSearch.trim().toLowerCase();
     if (!q) return list;
     return list.filter(
@@ -1370,9 +1354,9 @@ export default function App() {
         telefoneCasaComBusca(c.phone, q) ||
         (c.dossier?.pain || '').toLowerCase().includes(q)
     );
-  }, [contatosDaCaixa, filaFiltro, atendimento.eu, contactSearch]);
+  }, [contatosDaCaixa, contactSearch]);
   // A lista desenha 60 conversas e traz mais ao rolar (10 mil de uma vez travava a tela).
-  const paginaConversas = useAosPoucos(filteredContacts, 60, [filaFiltro, contactSearch]);
+  const paginaConversas = useAosPoucos(filteredContacts, 60, [contactSearch]);
 
   const handleSendAudio = async () => {
     if (!selectedContact || !composerText.trim()) {
@@ -2340,20 +2324,9 @@ export default function App() {
         {/* TELA 1: CONVERSAS — Inbox Pro em 3 colunas (com painel direito recolhível + foto + gravar voz) */}
         {tab === 'inbox' && (
           <div className="miolo-flush">
-            <div className={`prontuario-grid com-setores ${showContactPanel && !centralAberta ? '' : 'sem-ficha'} ${mobileConversationOpen ? 'mostra-conversa' : ''}`}>
-              {/* COLUNA 1: Setores + lista de conversas */}
-              <section className="prontuario-lista com-setores" aria-label="Lista de conversas">
-                <TrilhoDeSetores
-                  central={central}
-                  filtro={setorFiltro}
-                  mudar={setSetorFiltro}
-                  centralAberta={centralAberta}
-                  abrirCentral={() => {
-                    setCentralAberta(true);
-                    setMobileConversationOpen(true);
-                  }}
-                  abrirSetores={() => setGerindoSetores(true)}
-                />
+            <div className={`prontuario-grid ${showContactPanel && conversaAutorizada ? '' : 'sem-ficha'} ${mobileConversationOpen && conversaAutorizada ? 'mostra-conversa' : ''}`}>
+              {/* COLUNA 1: lista única de conversas */}
+              <section className="prontuario-lista" aria-label="Lista de conversas">
                 {gerindoSetores && (
                   <GerenciarSetores
                     atendentes={atendimento.atendentes}
@@ -2366,22 +2339,19 @@ export default function App() {
                     onToast={showToast}
                   />
                 )}
-                <div className="lista-miolo">
                 <div className="inbox-list-head">
                   <div className="inbox-list-top">
-                    <div className="fila-abas" role="tablist" aria-label="Quais conversas mostrar">
-                      {(
-                        [
-                          ['minhas', 'Minhas'],
-                          ['fila', 'Fila'],
-                          ['todas', 'Todas'],
-                        ] as const
-                      ).filter(([id]) => id !== 'fila' || eu.dono || atendimento.veTodas || (eu.permissoes.especiais || []).includes('atender_fila')).map(([id, nome]) => (
-                        <button key={id} type="button" role="tab" aria-selected={filaFiltro === id} className={`fila-aba ${filaFiltro === id ? 'on' : ''}`} onClick={() => setFilaFiltro(id)}>
-                          {nome} <span className="num">{contagemFila[id]}</span>
-                        </button>
-                      ))}
-                    </div>
+                    <strong>Conversas <span className="num">{contatosDaCaixa.length}</span></strong>
+                    {central?.eu && (
+                      <button className="bento-arrow inbox-presenca" type="button" aria-pressed={central.eu.disponivel} aria-label={central.eu.disponivel ? 'Disponível para atendimento' : 'Ausente do atendimento'} title={central.eu.disponivel ? 'Disponível para atendimento' : 'Ausente do atendimento'} onClick={() => mudarDisponivel(!central.eu.disponivel)}>
+                        <Activity size={15} />
+                      </button>
+                    )}
+                    {central?.podeOrganizar && (
+                      <button className="bento-arrow" type="button" aria-label="Configurar atendimento" title="Configurar atendimento" onClick={() => setGerindoSetores(true)}>
+                        <Wrench size={15} />
+                      </button>
+                    )}
                     <button
                       className="bento-arrow ar-trigger"
                       type="button"
@@ -2412,19 +2382,6 @@ export default function App() {
                     />
                     <Search size={14} style={{ position: 'absolute', left: 11, top: 12, color: 'var(--tinta-3)', pointerEvents: 'none' }} />
                   </div>
-                  {atendimento.numeros.length > 1 && (
-                    <div className="fila-numeros" role="group" aria-label="Filtrar por número">
-                      <button type="button" className={`fila-numero ${!numeroFiltro ? 'on' : ''}`} aria-pressed={!numeroFiltro} onClick={() => setNumeroFiltro('')}>
-                        Todos os números
-                      </button>
-                      {atendimento.numeros.map((n) => (
-                        <button key={n.id} type="button" className={`fila-numero ${numeroFiltro === n.id ? 'on' : ''}`} aria-pressed={numeroFiltro === n.id} onClick={() => setNumeroFiltro(n.id)}>
-                          <span className="fila-cor" style={{ background: n.cor }} aria-hidden="true" />
-                          {n.nome}
-                        </button>
-                      ))}
-                    </div>
-                  )}
                 </div>
 
                 {showNewContact && (
@@ -2457,6 +2414,8 @@ export default function App() {
                 )}
 
                 <div className="inbox-list-scroll">
+                  {atendimento.status === 'carregando' && <p className="inbox-list-status">Carregando conversas...</p>}
+                  {atendimento.status === 'erro' && <p className="inbox-list-status">Não foi possível carregar as conversas. <button className="btn btn-quieto" type="button" onClick={carregarAtendimento}>Tentar novamente</button></p>}
                   {paginaConversas.itens.map((c, idx) => (
                     <button
                       key={c.id}
@@ -2464,7 +2423,6 @@ export default function App() {
                       className={`fio-item ${selectedContactId === c.id ? 'active' : ''}`}
                       onClick={() => {
                         setSelectedContactId(c.id);
-                        setCentralAberta(false);
                         setMobileConversationOpen(true);
                         // No celular, a conversa aberta ocupa a tela: rola até ela para o campo de digitar ficar visível.
                         if (window.matchMedia('(max-width: 768px)').matches) {
@@ -2497,28 +2455,11 @@ export default function App() {
                   ))}
                   <MaisItens compacto resta={paginaConversas.resta} total={paginaConversas.total} passo={paginaConversas.passo} onMais={paginaConversas.mais} />
                 </div>
-                </div>
               </section>
 
-              {/* COLUNA 2: Mensagens (ou a Central de atendimento) */}
+              {/* COLUNA 2: Mensagens */}
               <section className="conversa-coluna" aria-label="Mensagens">
-                {centralAberta ? (
-                  <>
-                    <button className="btn btn-quieto so-celular ca-voltar" type="button" onClick={() => setMobileConversationOpen(false)}>
-                      ← Conversas
-                    </button>
-                    <PainelCentral
-                      central={central}
-                      mudarDisponivel={mudarDisponivel}
-                      abrirSetores={() => setGerindoSetores(true)}
-                      abrirConversa={(id) => {
-                        setSelectedContactId(id);
-                        setCentralAberta(false);
-                        setMobileConversationOpen(true);
-                      }}
-                    />
-                  </>
-                ) : selectedContact ? (
+                {selectedContact && conversaAutorizada ? (
                   <>
                     <div className="conversa-cabecalho">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -2988,7 +2929,7 @@ export default function App() {
               </section>
 
               {/* COLUNA 3: Perfil do Contato (recolhível via botão no cabeçalho do chat) */}
-              {showContactPanel && !centralAberta && (
+              {showContactPanel && conversaAutorizada && (
               <aside className="ficha-coluna" aria-label="Perfil do contato">
                 {selectedContact && (
                   <>

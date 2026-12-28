@@ -18,3 +18,5 @@ O follow-up da checklist de orçamento usa um temporizador de 12 segundos ancora
 No SIGTERM/SIGINT, a entrada HTTP é fechada, rodadas periódicas são canceladas e tarefas de resposta já agendadas permanecem no event loop até drenar. Tarefa pendente sem progresso ou prazo de 30 s excedido não recebe exit 0. [Ciclo de vida](../../../server/shutdown.mjs) · [EVAL HTTP](../../../scripts/test-shutdown-http.mjs) · [EVAL de tarefas](../../../scripts/test-shutdown-lifecycle.mjs).
 
 Mídia da conversa respeita o alcance do cargo; referências de mensagens legadas permanecem válidas. O áudio compartilhado em disco exige vínculo com mensagem da unidade. [Política](../../../server/alcance.mjs) · [EVAL](../../../scripts/test-media-authorization.mjs)
+
+A aba Conversas apresenta uma lista única de contatos autorizados da unidade, sem filtros por setor, número ou atribuição. A busca por nome/telefone continua; as permissões de setor e atendente, configurações de distribuição, presença e ações individuais não mudam. [Lista e acesso](../../../src/App.tsx) · [Regressão de navegador](../../../scripts/test-conversation-flat.mjs)
