@@ -436,6 +436,7 @@ app.get('/api/bootstrap', async (req, res) => {
     forbiddenJargon: [],
     serviceRules: '',
     businessHours: '',
+    pickupAddress: '',
     updatedAt: '',
   });
   const workflows = db.prepare('SELECT * FROM workflows ORDER BY updated_at DESC').all().map((w) => ({
@@ -1790,6 +1791,7 @@ const DEFAULT_COMPANY_PROFILE = {
   forbiddenJargon: [],
   serviceRules: '',
   businessHours: '',
+  pickupAddress: '',
   updatedAt: '',
 };
 
@@ -1799,6 +1801,7 @@ app.get('/api/company-profile', (_req, res) => {
 
 app.put('/api/company-profile', (req, res) => {
   const b = req.body || {};
+  if (b.pickupAddress !== undefined && typeof b.pickupAddress !== 'string') return res.status(400).json({ok:false,error:'Endereço público de retirada inválido.'});
   const cleanList = (val) => {
     if (Array.isArray(val)) return val.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 80);
     if (typeof val === 'string') return val.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean).slice(0, 80);
@@ -1815,6 +1818,7 @@ app.put('/api/company-profile', (req, res) => {
     forbiddenJargon: cleanList(b.forbiddenJargon),
     serviceRules: String(b.serviceRules || '').trim().slice(0, 1200),
     businessHours: String(b.businessHours || '').trim().slice(0, 240),
+    pickupAddress: String(b.pickupAddress ?? getSetting('company_profile',{})?.pickupAddress ?? '').replace(/\s+/g,' ').trim().slice(0,240),
     updatedAt: new Date().toISOString(),
   };
   setSetting('company_profile', next);

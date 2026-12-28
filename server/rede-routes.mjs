@@ -105,7 +105,8 @@ function lerConfiguracaoDaUnidade(unidadeId) {
     const settings = {};
     for (const k of CONFIG_COPIAVEL) {
       const v = getSetting(k, undefined);
-      if (v !== undefined) settings[k] = v;
+      if (k === 'company_profile' && v && typeof v === 'object' && Object.hasOwn(v,'pickupAddress')) { const {pickupAddress,...profile}=v; settings[k]=profile; }
+      else if (v !== undefined) settings[k] = v;
     }
     const ai = getSetting('ai_config', null);
     if (ai && typeof ai === 'object') settings.ai_config = { ...ai, apiKey: '' };

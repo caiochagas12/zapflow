@@ -10,7 +10,7 @@ import { customerOrderContext } from './customer-order-context.mjs';
 import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import { pauseForSecurityReview } from './scope-review.mjs';
-import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, catalogProductsMentioned, unresolvedCatalogRequest, knownCardAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours } from './ai-order-checklist.mjs';
+import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, catalogProductsMentioned, unresolvedCatalogRequest, knownCardAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours, pickupAddressInquiry } from './ai-order-checklist.mjs';
 import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraReview, readClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
 import {
   approvalPromptContext,
@@ -1257,6 +1257,11 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const lastPart = String(text || '').trim().split(/\r?\n/).at(-1)?.trim();
   const groupedFactQuery = latestCustomer?.body?.trim() === lastPart && String(text || '').trim() !== lastPart;
   const factText = groupedFactQuery ? lastPart : text;
+  const pickupInquiry = pickupAddressInquiry(factText);
+  const pickupSelected = Boolean(pickupInquiry && [...currentInputParts].some(part=>pickupAddressInquiry(part)?.pickup));
+  const pickupAddress = typeof companyProfile?.pickupAddress === 'string' ? companyProfile.pickupAddress.trim() : '';
+  if (pickupInquiry && !pickupAddress && !routingError && !approvalId && !approvalContext.pending.length) return pauseClaraReview(contactId,'Endereço público de retirada não cadastrado. Atendimento pausado.',{pickupAddressReview:true});
+  const pickupReply = pickupInquiry && pickupAddress ? 'Nosso endereço para retirada é '+pickupAddress.replace(/[.!]$/,'')+'.' : '';
   const deadlineReply = knownDeliveryDeadlineReply(factText, fullHistory, companyProfile, products);
   const deliveryCoverageReply = knownDeliveryCoverageReply(factText, companyProfile);
   if (deadlineReply === null && !orderSupport.reply && !deliveryCoverageReply && !approvalId && !approvalContext.pending.length) {
@@ -1307,7 +1312,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const autonomousOrder = homologation || (operational && claraAutonomousOrderAllowedInLab());
   const correction = autonomousOrder && pendingQuote && !isConfirmationReply(text);
   let checklistReply = nextOrderChecklistReply({
-    currentText: text,
+    currentText: pickupSelected ? 'Retirada' : text,
     customerMessages: orderScopedChecklistCustomers,
     aiMessages: correction ? [] : orderHistory.filter((message) => message.sender === 'ai'),
     products,
@@ -1341,14 +1346,14 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     ? checklistReply || 'Recebi a arte, obrigado.'
     : '';
   const missingOrderContextReply = missingOrderContextArtReply(text, hasKnownOrderContext);
-  let directReply = orderSupport.reply || deliveryCoverageReply || deadlineReply || explicitCardInquiry || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || (confirming ? checklistReply : imageConfirmedPrice) || checklistReply || imageReceiptReply;
+  let directReply = pickupReply || orderSupport.reply || deliveryCoverageReply || deadlineReply || explicitCardInquiry || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || (confirming ? checklistReply : imageConfirmedPrice) || checklistReply || imageReceiptReply;
   let claraQuote;
   const orderModule = !approvalId && !approvalContext.pending.length && autonomousOrder && (directReply === closing || /^Confirmando:/i.test(checklistReply)) ? await import('./clara-operational-order.mjs') : null;
-  if (orderModule && /^Confirmando:/i.test(checklistReply) && (directReply === checklistReply || orderModule.logisticsChoiceFromText(text))) {
+  if (orderModule && /^Confirmando:/i.test(checklistReply) && (directReply === checklistReply || pickupSelected || orderModule.logisticsChoiceFromText(text))) {
     directReply = checklistReply;
     claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded, homologation);
     if (claraQuote?.question) {
-      directReply = claraQuote.question;
+      directReply = pickupReply ? pickupReply+'\n'+claraQuote.question : claraQuote.question;
       claraQuote = null;
     } else if (claraQuote?.review) {
       return pauseClaraReview(contactId,'Condições do pedido exigem revisão da equipe. Atendimento pausado.',{orderClosingHandoff:true});
@@ -1356,7 +1361,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
       const details = directReply.length + claraQuote.briefing.length < 3600
         ? 'Instruções recebidas, em ordem:\n' + claraQuote.briefing
         : 'Vou anexar ao pedido todas as instruções de criação enviadas nesta conversa.';
-      directReply = directReply.replace(/Está correto\?$/, () => `Retirada na loja. Prazo mínimo: ${claraQuote.deadlineHours}h após pagamento do sinal.\n${details}\nEstá correto?`);
+      directReply = directReply.replace(/Está correto\?$/, () => `Retirada na loja. Prazo mínimo: ${claraQuote.deadlineHours}h após pagamento do sinal.\n${details}\n${pickupReply ? pickupReply+'\n' : ''}Está correto?`);
     }
   }
   if (!directReply && /^(?:valeu|obrigad[oa]|muito obrigad[oa]|agrade[cç]o)[!. ]*$/i.test(String(factText||'').trim())) directReply = 'Por nada!';

@@ -173,6 +173,7 @@ export interface CompanyProfile {
   forbiddenJargon: string[];
   serviceRules: string;
   businessHours: string;
+  pickupAddress?: string;
   updatedAt?: string;
 }
 
