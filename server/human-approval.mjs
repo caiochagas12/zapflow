@@ -150,7 +150,7 @@ export function parseApprovalContract(raw) {
   let value;
   try { value = JSON.parse(text); } catch { return { invalid: true, error: 'JSON de aprovação inválido.' }; }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { invalid: true, error: 'Contrato de aprovação inválido.' };
-  if (!['approval_request', 'approval_requests', 'reply', 'authorized_reply'].includes(value.kind)) return null;
+  if (!['approval_request', 'approval_requests', 'reply', 'authorized_reply', 'human_review'].includes(value.kind)) return null;
   return value;
 }
 

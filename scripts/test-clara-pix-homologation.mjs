@@ -95,6 +95,7 @@ try {
   }
   for(const id of [principal,unit,other]) naUnidade(id,()=>{
     setSettingDaUnidade('clara_autonomous_order_enabled',true);
+    setSettingDaUnidade('auto_reply_rules',{enabled:false,aiFallback:true,aiDebounceSec:0,welcome:{enabled:false},away:{enabled:false},keywords:[]});
     setSettingDaUnidade('ai_config',{provider:'ollama',model:'qwen3.5:9b',baseUrl:'http://127.0.0.1:11434',autoReply:true});
     setSettingDaUnidade('company_profile',{companyName:'Fixture',serviceRules:'Aceitamos Pix e cartões de crédito e débito. CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1-15 un. 24h; 16-30 un. 48h; 31-100 un. 72h. Desconto via PIX: R$ 5,00 por pedido.'});
     createCatalogProduct({name:'Caneca personalizada',price:28,unit:'un',item_type:'service',track_stock:false,category:'Personalizados'});
@@ -123,7 +124,8 @@ try {
   assert.equal(before.json.depositOutstandingCents,13750);
   assert.equal(before.json.claraPix?.amountCents,13750,'cobrança do sinal de 50% criada junto ao pedido');
   assert.equal(before.json.claraPix?.status,'pending');
-  assert.match(a.reply,/Pix simulada.*137,50/s);
+  assert.match(a.reply,/Sinal Pix de R\$\s*137,50 aguardando pagamento/s);
+  assert.doesNotMatch(a.reply,/\[TESTE\]|simulad|Sandbox/i);
   const { assertProductionAuthorized }=await import('../server/order-financial-workflow.mjs');
   assert.throws(()=>naUnidade(unit,()=>assertProductionAuthorized(a.order.id,'em_producao')),/sinal/);
   await textTurn(unit,a.contact,'Já paguei, confira o comprovante.');
@@ -153,6 +155,9 @@ try {
   assert.equal(avisos.status,200);
   assert.equal(avisos.json.avisos.filter(n=>n.titulo.includes('Sinal recebido')).length,1);
   assert.equal(naUnidade(unit,()=>db.prepare("SELECT COUNT(*) n FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraPixConfirmation')=1").get(a.contact).n),1);
+  const receiptText=naUnidade(unit,()=>db.prepare("SELECT body FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraPixConfirmation')=1").get(a.contact).body);
+  assert.match(receiptText,/Sinal Pix de R\$\s*137,50 confirmado/);
+  assert.doesNotMatch(receiptText,/\[TESTE\]|simulad|Sandbox/i);
   assert.equal((await simulate(a.order.id)).status,200);
   assert.equal(ledger().length,initialLedger.length+1);
   assert.equal((await api('/api/avisos',{unit})).json.avisos.filter(n=>n.titulo.includes('Sinal recebido')).length,1);

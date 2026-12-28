@@ -184,7 +184,8 @@ const ai = ligarIaSimulada({ resposta: (body) => {
 } });
 const generated = await processIncomingMessage(aiContact, 'Consegue fazer mais barato?', { live: true });
 assert.ok(generated.approvalRequested);
-assert.match(generated.replyText, /Ainda não está confirmada/i);
+assert.equal(generated.replyText,null);
+assert.ok(db.prepare("SELECT id FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.approvalReview')=1").get(aiContact));
 const aiApproval = getApproval(generated.approvalRequested);
 const aiDecision = decideApproval({ contactId: aiContact, approvalId: aiApproval.id, action: 'approve', expectedVersion: 1, body: {}, req: ownerReq });
 continuationId = aiDecision.id;

@@ -90,9 +90,8 @@ export function readClaraPixIntent(orderId) {
 export function claraPixRequestText(orderId) {
   const intent = readClaraPixIntent(orderId);
   if (!intent) return '';
-  if (intent.billingType === 'CREDIT_CARD') return '[TESTE] Sinal no cartão de crédito de ' + money(intent.amountCents) + ' aguardando link do Asaas Sandbox. Não envie dados de cartão pela conversa.';
-  if (intent.provider === 'asaas_sandbox') return '[TESTE] Sinal Pix de ' + money(intent.amountCents) + ' aguardando geração da cobrança no Asaas Sandbox. Referência ' + intent.reference + '. Não transfira dinheiro real.';
-  return '[TESTE] Cobrança Pix simulada do sinal: ' + money(intent.amountCents) + '. Referência ' + intent.reference + '. Não transfira dinheiro real.';
+  if (intent.billingType === 'CREDIT_CARD') return 'Sinal no cartão de crédito de ' + money(intent.amountCents) + ' aguardando link de pagamento. Não envie dados de cartão pela conversa.';
+  return 'Sinal Pix de ' + money(intent.amountCents) + ' aguardando pagamento.';
 }
 
 function reconcileCardFee(intent, netCents, actor) {
@@ -160,7 +159,7 @@ function settleIntent(event, actor) {
       clienteId: order.contact_id, responsavelId: order.responsible_id, somenteInterno: true });
     if (!notice) fail('Aviso de recebimento divergente.');
     db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)")
-      .run(uid('msg'), order.contact_id, '[TESTE] Sinal ' + (card ? 'no cartão de crédito' : 'Pix') + ' de ' + money(deposit) + ' confirmado ' + (event.provider === 'asaas_sandbox' ? 'no Asaas Sandbox' : 'na simulação') + '. Restam ' + money(total - deposit) + '. O prazo mínimo de ' + intent.deadline_hours + 'h começa ' + (card ? 'na aprovação do cartão.' : 'no recebimento do sinal.'),
+      .run(uid('msg'), order.contact_id, 'Sinal ' + (card ? 'no cartão de crédito' : 'Pix') + ' de ' + money(deposit) + ' confirmado. Restam ' + money(total - deposit) + '. O prazo mínimo de ' + intent.deadline_hours + 'h começa ' + (card ? 'na aprovação do cartão.' : 'no recebimento do sinal.'),
         JSON.stringify({ simulated: true, claraHomologationReply: true, claraPixConfirmation: true, orderId: order.id, reference: intent.reference, provider: event.provider }), now);
     db.prepare('UPDATE contacts SET last_message_at=? WHERE id=?').run(now, order.contact_id);
     const result = view(intentFor(order.id));
@@ -224,7 +223,7 @@ function captureCardIntent(intent,paymentId) {
         clienteId:order.contact_id,responsavelId:order.responsible_id,somenteInterno:true});
       if (!notice) fail('Aviso de cartão divergente.');
       db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)")
-        .run(uid('msg'),order.contact_id,'[TESTE] Sinal de '+money(deposit)+' aprovado no cartão. Prazo mínimo de '+current.deadline_hours+'h a partir da aprovação. Aguardando liquidação.',
+        .run(uid('msg'),order.contact_id,'Sinal de '+money(deposit)+' aprovado no cartão. Prazo mínimo de '+current.deadline_hours+'h a partir da aprovação. Aguardando liquidação.',
           JSON.stringify({simulated:true,claraHomologationReply:true,claraCardApproval:true,orderId:order.id}),now);
       db.prepare('UPDATE contacts SET last_message_at=? WHERE id=?').run(now,order.contact_id);
     }

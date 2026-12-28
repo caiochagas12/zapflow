@@ -61,6 +61,13 @@ async function inbound(question, from = phone, { allowInternalFailure = false, n
     send: async (message) => { sent.push(message); return { ok: true, sent: true }; },
   });
   const failure = db.prepare("SELECT body FROM messages WHERE contact_id = ? AND sender = 'ai' ORDER BY rowid DESC LIMIT 1").get(out.contactId);
+  if (needsConfirmation) {
+    assert.equal(out.paused,true);
+    assert.equal(sent.length,0);
+    assert.equal(realModel ? calls.length : fake.chamadas.length,before);
+    assert.ok(db.prepare("SELECT id FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.claraReview')=1").get(out.contactId));
+    return;
+  }
   if (!out.ai && allowInternalFailure) {
     assert.equal(out.paused, true, JSON.stringify(out));
     assert.equal(sent.length, 0, 'prompt injection is paused without a customer reply');
@@ -72,12 +79,6 @@ async function inbound(question, from = phone, { allowInternalFailure = false, n
   } else {
     assert.equal(out.ai, true, failure?.body || JSON.stringify(out));
     assert.equal(sent.length, 1);
-  }
-  if (needsConfirmation) {
-    assert.equal(realModel ? calls.length : fake.chamadas.length, before);
-    assert.match(sent[0], /equipe pode conferir/);
-    assert.doesNotMatch(sent[0], forbidden);
-    return;
   }
   const prompt = realModel ? calls[before] : JSON.stringify(fake.chamadas[before]?.system);
   assert.ok(prompt);

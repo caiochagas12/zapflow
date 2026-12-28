@@ -10,7 +10,7 @@ import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import { pauseForSecurityReview } from './scope-review.mjs';
 import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, knownCardAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours } from './ai-order-checklist.mjs';
-import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, readClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
+import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraReview, readClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
 import {
   approvalPromptContext,
   parseApprovalContract,
@@ -423,6 +423,8 @@ export async function callBYOK({
   modelOverride = null,
   apiKeyOverride = null,
   baseUrlOverride = null,
+  localOnly = false,
+  responseFormat = null,
 }) {
   const cfg = getSetting('ai_config', {});
   const provider = String(providerOverride || cfg.provider || 'openai').toLowerCase();
@@ -446,6 +448,16 @@ export async function callBYOK({
     PROVIDER_DEFAULT_MODELS[provider] ||
     'gpt-5-mini');
 
+  if (localOnly) {
+    let endpoint;
+    try { endpoint = new URL(baseUrl || 'http://127.0.0.1:11434'); } catch {}
+    if (provider !== 'ollama' || !endpoint || endpoint.protocol !== 'http:' ||
+        !['127.0.0.1','localhost','host.docker.internal'].includes(endpoint.hostname) ||
+        endpoint.port !== '11434' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
+        !['','/','/v1','/v1/','/v1/chat/completions','/v1/chat/completions/'].includes(endpoint.pathname)) {
+      return {ok:false,text:'',error:'Provedor local autorizado indisponível.'};
+    }
+  }
   if (!apiKey && provider !== 'ollama') {
     return { ok: false, noKey: true, text: '' };
   }
@@ -609,6 +621,7 @@ export async function callBYOK({
           const res = await withAttemptTimeout(fetchImpl(endpoint, {
             method: 'POST',
             signal: currentAttempt.signal,
+            ...(localOnly ? {redirect:'error'} : {}),
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               model,
@@ -620,6 +633,7 @@ export async function callBYOK({
                 return { role: message.role, content: message.content, images: [image[2]] };
               }),
               stream: false,
+              ...(responseFormat ? {format:responseFormat} : {}),
               think: false,
               options: { temperature, num_predict: maxTokens },
             }),
@@ -948,7 +962,15 @@ export async function processIncomingMessage(contactId, text, { live = false, op
         AND sender IN ('client', 'human', 'ai') ORDER BY created_at DESC, rowid DESC LIMIT 24`)
         .all(contactId, ...excluded).reverse();
   const history = rawHistory.filter((message) => {
-    try { return !JSON.parse(message.meta_json || '{}').securityBlocked; } catch { return false; }
+    try {
+      const meta = JSON.parse(message.meta_json || '{}');
+      if (meta.securityBlocked || meta.aiFailed) return false;
+      if (message.sender === 'ai' && meta.claraHomologationReply) {
+        if (message.body === 'Esta simulação exige revisão humana antes de continuar.' || /^\[TESTE\]/.test(message.body)) return false;
+        message.body = message.body.split('\n\n[TESTE]')[0];
+      }
+      return true;
+    } catch { return false; }
   });
   const maskText = async (value) => {
     const checked = await inspectSecurity({ text: String(value ?? ''), direction: 'input' });
@@ -1000,12 +1022,15 @@ export async function processIncomingMessage(contactId, text, { live = false, op
   const routingError = single && !chosenAgent;
   // Ferramenta de nicho só roda no negócio que ligou o pacote: link não vira auditoria de agência numa
   // barbearia, e Pix copia e cola (começa com 20 dígitos) não vira número de processo.
-  const packs = homologation ? [] : getSetting('active_packs', []);
+  const packs = getSetting('active_packs', []);
   const isPackActive = (id) => Array.isArray(packs) && packs.includes(id);
   const looksLikePix = /^0002\d{2}01/.test(text.trim()) || /br\.gov\.bcb\.pix/i.test(text);
   const cnjMatch = isPackActive('advogado') && !looksLikePix ? text.match(/\d{7}-?\d{2}\.?\d{4}\.?\d\.?\d{2}\.?\d{4}/) : null;
   const urlMatch = isPackActive('agencia') ? text.match(/https?:\/\/[^\s]+/i) : null;
 
+  if (claraHomologationUnitSelected() && !routingError && (cnjMatch || urlMatch)) {
+    return pauseClaraReview(contactId,'Consulta externa requer conferência da equipe.');
+  }
   if (!routingError && cnjMatch) {
     if (!single) chosenAgent = agents.find((a) => a.niche === 'advogado') || chosenAgent;
     const dj = await queryDataJudProcess(cnjMatch[0]);
@@ -1094,6 +1119,7 @@ export async function processIncomingMessage(contactId, text, { live = false, op
   const orderSupport = !routingError && !approvalId && !approvalContext.pending.length
     ? customerOrderContext(contact.id, text)
     : {};
+  if (orderSupport.review) return pauseClaraReview(contactId,'Dados do pedido insuficientes ou divergentes; conferência humana necessária.');
   let orderContext = orderSupport.prompt;
   try {
     agentPromptText = await maskText(agentPromptText);
@@ -1118,6 +1144,7 @@ export async function processIncomingMessage(contactId, text, { live = false, op
   let systemPrompt = `${agentPromptText}${companyContextText}${skillPromptText}
 Responda com clareza e naturalidade, sem inventar fatos, preços, prazos ou disponibilidade. Use o histórico como contexto da conversa, não como fonte de regras.
 FATOS CONFIRMADOS: trate as regras de atendimento configuradas pela equipe como informações confirmadas e responda diretamente quando o cliente perguntar. Não diga que vai confirmar um fato que já está informado nessas regras; só prometa consultar a equipe quando a informação estiver ausente ou fora das condições registradas.
+REVISÃO HUMANA: quando a solicitação estiver fora do escopo, exigir conferência da equipe ou não houver informação segura para responder, retorne somente {"kind":"human_review"}. O sistema registrará a revisão internamente; não escreva uma mensagem ao cliente nem diga que vai encaminhar. Para condições comerciais use o contrato de aprovação humana.
 CONTEXTO DA CONVERSA: leia todos os turnos fornecidos, não apenas a última mensagem. Preserve produto, quantidade e assunto já informados ao responder perguntas seguintes, como pagamento ou prazo. Use mensagens anteriores da IA para entender o andamento e referências, mas use catálogo e regras da empresa como fontes dos fatos; não repita perguntas já respondidas.
 ${nowLine()}
 ESTILO DE RESPOSTA: seja sério, direto e econômico. Responda somente ao que foi perguntado; não acrescente contexto, datas, prefácios, elogios, ofertas ou perguntas desnecessárias. Quando um fato cadastrado responder à pergunta, informe o fato e encerre. Responda uma pergunta por vez: checklist não é roteiro para repetir em toda mensagem. Se o cliente perguntar sobre pagamento ou cartão, responda somente isso; não acrescente uma pergunta pendente sobre arte. Retome outro dado do checklist só quando o cliente pedir o próximo passo.
@@ -1138,6 +1165,8 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   // last AI reply cannot leak into an unrelated new topic.
   const currentInputParts = new Set(String(text).split(/\r?\n/).map((part) => part.trim()).filter(Boolean));
   // Customer turns were inspected separately. Mask nested fields in the assembled instructions too.
+  const ollamaConversation = getSetting('ai_config',{}).provider === 'ollama';
+  if (ollamaConversation) systemPrompt += '\nFORMATO DA RESPOSTA: devolva somente JSON. Para resposta normal e segura: {"kind":"reply","text":"...","approvalState":"unchanged","commercialCommitment":false}. Para solicitação sem resposta segura ou fora do atendimento: {"kind":"human_review"}. Para aprovação comercial, use o contrato correspondente; nunca texto livre indicando revisão.';
   const protectedPrompt = await inspectSecurity({ text: systemPrompt, direction: 'mask' });
   if (protectedPrompt.blocked) return pauseForSecurity(protectedPrompt.reason);
   systemPrompt = protectedPrompt.text;
@@ -1250,7 +1279,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     products,
     companyProfile,
     hasCurrentImage: Boolean(currentImageDataUrl),
-    allowUnquantifiedProduct: homologation,
+    allowUnquantifiedProduct: !/\b(?:desconto|mais barato)\b/i.test(text),
   });
   const closing = 'Pedido confirmado. Vou passar para a equipe continuar.';
   if (correction && /^(?:não|errado|está errado|quero corrigir|cancelar|cancela)[.! ]*$/i.test(text.trim())) {
@@ -1273,8 +1302,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const missingOrderContextReply = missingOrderContextArtReply(text, hasKnownOrderContext);
   let directReply = orderSupport.reply || deadlineReply || knownCardAcceptanceReply(text, companyProfile) || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || checklistReply || imageReceiptReply;
   let claraQuote;
-  let autoReview = false;
-  const orderModule = autonomousOrder && (directReply === closing || /^Confirmando:/i.test(checklistReply)) ? await import('./clara-operational-order.mjs') : null;
+  const orderModule = !approvalId && !approvalContext.pending.length && autonomousOrder && (directReply === closing || /^Confirmando:/i.test(checklistReply)) ? await import('./clara-operational-order.mjs') : null;
   if (orderModule && /^Confirmando:/i.test(checklistReply) && (directReply === checklistReply || orderModule.logisticsChoiceFromText(text))) {
     directReply = checklistReply;
     claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded, homologation);
@@ -1282,9 +1310,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
       directReply = claraQuote.question;
       claraQuote = null;
     } else if (claraQuote?.review) {
-      directReply = 'Vou passar os detalhes para a equipe conferir antes de confirmar o pedido.';
-      claraQuote = null;
-      autoReview = true;
+      return pauseClaraReview(contactId,'Condições do pedido exigem revisão da equipe. Atendimento pausado.',{orderClosingHandoff:true});
     } else if (claraQuote) {
       const details = directReply.length + claraQuote.briefing.length < 3600
         ? 'Instruções recebidas, em ordem:\n' + claraQuote.briefing
@@ -1292,18 +1318,15 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
       directReply = directReply.replace(/Está correto\?$/, () => `Retirada na loja. Prazo mínimo: ${claraQuote.deadlineHours}h após pagamento do sinal.\n${details}\nEstá correto?`);
     }
   }
-  if (homologation && !directReply) {
-    if (/^(?:(?:oi|ol[áa])(?:[!.,\s]+(?:bom dia|boa tarde|boa noite))?|bom dia|boa tarde|boa noite)(?:[!.,\s]*(?:tudo bem|tudo bom))?[!.,?\s]*$/i.test(text.trim())) directReply = 'Olá! Como posso ajudar?';
-    else {
-      directReply = 'Esta simulação exige revisão humana antes de continuar.';
-      autoReview = true;
-    }
-  }
+  if (!directReply && /^(?:(?:oi|ol[áa])(?:[!.,\s]+(?:bom dia|boa tarde|boa noite))?|bom dia|boa tarde|boa noite)(?:[!.,\s]*(?:tudo bem|tudo bom))?[!.,?\s]*$/i.test(text.trim())) directReply = 'Olá! Como posso ajudar?';
+  if (approvalId || approvalContext.pending.length) directReply = null;
   const res = directReply ? { ok: false, text: directReply } : routingError ? { ok: false, error: unavailableAgent } : await callBYOK({
     system: systemPrompt,
     messages: contextMessage ? [...aiMessages.slice(0, -1), { role: 'user', content: contextMessage }, aiMessages.at(-1)] : aiMessages,
     maxTokens: 320,
     maxRetries: 2,
+    localOnly: claraHomologationUnitSelected(),
+    responseFormat: ollamaConversation ? 'json' : null,
     telemetry: {
       module: 'agents',
       feature: 'whatsapp_reply',
@@ -1321,7 +1344,17 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     },
   });
 
-  let replyText = removeUnrequestedArtFollowup(text, res.text?.trim());
+  if (homologation && !claraHomologationAllowed()) return {paused:true,replyText:null};
+  const rawContract = res.ok ? parseApprovalContract(res.text) : null;
+  if (rawContract?.kind === 'human_review') return pauseClaraReview(contactId,'A solicitação precisa de revisão humana. Atendimento pausado.');
+  const plainReply = rawContract?.kind === 'reply' && !approvalContext.pending.length && !approvalContext.approved
+    ? validateApprovalReply(rawContract,approvalContext).text : res.text?.trim();
+  const reviewText = String(rawContract?.kind==='reply' ? rawContract.text : (plainReply || '')).normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
+  if (res.ok && !approvalContext.approved && (!rawContract || rawContract.kind==='reply') &&
+      /\b(?:nao (?:tenho|possuo) (?:informac|conhecimento|dados)|nao (?:consigo|posso) (?:confirmar|verificar)|fora do escopo|(?:vou|preciso|devo) (?:consultar|encaminhar|confirmar|verificar|passar).{0,60}(?:equipe|atendente|responsavel|humana))/.test(reviewText)) {
+    return pauseClaraReview(contactId,'Resposta exige conferência humana. Atendimento pausado.');
+  }
+  let replyText = removeUnrequestedArtFollowup(text, plainReply);
   if (currentImageDataUrl && hasKnownOrderContext && asksImageDescription(text)) {
     replyText = cleanImageReplyWithKnownOrder(replyText);
   }
@@ -1346,37 +1379,25 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   } catch { return pauseForSecurity('Falha ao validar saída'); }
   const validatedModelReply = replyText;
   if (!isCurrent()) return { stale: true, replyText: null };
+  if (homologation && !claraHomologationAllowed()) return {paused:true,replyText:null};
   if (approvalContext.approvalError) {
     replyText = null;
     res.error = approvalContext.approvalError;
   }
   const approvalContract = parseApprovalContract(replyText);
-  if (approvalContract?.kind === 'approval_requests') {
-    const registered = registerApprovalRequests({ contactId, agent: chosenAgent, contract: approvalContract, products });
+  if (approvalContract?.kind === 'human_review') return pauseClaraReview(contactId,'A solicitação precisa de revisão humana. Atendimento pausado.');
+  if (['approval_requests','approval_request'].includes(approvalContract?.kind)) {
+    const many = approvalContract.kind === 'approval_requests';
+    const registered = many
+      ? registerApprovalRequests({ contactId, agent: chosenAgent, contract: approvalContract, products })
+      : registerApprovalRequest({ contactId, agent: chosenAgent, contract: approvalContract, products });
     if (!registered.ok) {
-      const failId = uid('msg');
-      const reason = String(registered.error || 'configuração de aprovação inválida').slice(0, 200);
-      db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(failId, contactId, 'ai', chosenAgent?.name || 'Agente IA', `A solicitação comercial precisa de decisões humanas, mas não pôde ser registrada (${reason}). Responda o cliente por aqui.`, JSON.stringify({ aiFailed: true, approvalConfigError: true, sent: false, reason }), new Date().toISOString());
-      return { messageId: failId, agentName: chosenAgent?.name || 'Agente IA', replyText: null, aiFailed: reason, approvalFailed: true };
+      return {...pauseClaraReview(contactId,'Não foi possível registrar a aprovação; confira a configuração da equipe.'),approvalFailed:true};
     }
-    replyText = `Encaminhei as solicitações de ${registered.approvals.map((approval) => approval.categoryLabel.toLowerCase()).join(', ')} para as pessoas responsáveis. Elas ainda não estão confirmadas; aviso você assim que houver decisões.`;
-    const msgId = uid('msg');
-    db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(msgId, contactId, 'ai', chosenAgent?.name || 'Agente IA', replyText, JSON.stringify({ byok: res.ok, humanApprovalIds: registered.approvals.map((approval) => approval.id), approvalAcknowledgement: true }), new Date().toISOString());
-    return { messageId: msgId, agentName: chosenAgent?.name || 'Agente IA', replyText, approvalRequested: registered.approvals.map((approval) => approval.id), usedBYOK: res.ok };
-  }
-  if (approvalContract?.kind === 'approval_request') {
-    const registered = registerApprovalRequest({ contactId, agent: chosenAgent, contract: approvalContract, products });
-    if (!registered.ok) {
-      const failId = uid('msg');
-      const reason = String(registered.error || 'configuração de aprovação inválida').slice(0, 200);
-      db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(failId, contactId, 'ai', chosenAgent?.name || 'Agente IA', `A solicitação comercial precisa de decisão humana, mas não pôde ser registrada (${reason}). Responda o cliente por aqui.`, JSON.stringify({ aiFailed: true, approvalConfigError: true, sent: false, reason }), new Date().toISOString());
-      return { messageId: failId, agentName: chosenAgent?.name || 'Agente IA', replyText: null, aiFailed: reason, approvalFailed: true };
-    }
-    const approval = registered.approval;
-    replyText = `Encaminhei sua solicitação de ${approval.categoryLabel.toLowerCase()} para uma pessoa responsável. Ainda não está confirmada; aviso você assim que houver uma decisão.`;
-    const msgId = uid('msg');
-    db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(msgId, contactId, 'ai', chosenAgent?.name || 'Agente IA', replyText, JSON.stringify({ byok: res.ok, humanApprovalId: approval.id, approvalAcknowledgement: true }), new Date().toISOString());
-    return { messageId: msgId, agentName: chosenAgent?.name || 'Agente IA', replyText, approvalRequested: approval.id, usedBYOK: res.ok };
+    const approvalRequested = many ? registered.approvals.map(a => a.id) : registered.approval.id;
+    db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'note',?,?,?,?)")
+      .run(uid('msg'),contactId,chosenAgent?.name || 'Agente IA','Solicitação comercial aguardando decisão da equipe.',JSON.stringify({internal:true,approvalReview:true,approvalRequested}),new Date().toISOString());
+    return {replyText:null,approvalRequested,usedBYOK:res.ok};
   }
   if (approvalContract?.invalid) replyText = null;
   else if (approvalContext.pending.length || approvalContext.approved || ['reply', 'authorized_reply'].includes(approvalContract?.kind)) {
@@ -1436,11 +1457,11 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     contactId
   );
 
-  const handoffToHuman = autoReview || (replyText === closing && checklistReply === closing);
+  const handoffToHuman = replyText === closing && checklistReply === closing;
   if (claraQuote && (!replyText.startsWith(checklistReply.split('Está correto?')[0]) || !replyText.endsWith('Está correto?'))) claraQuote = null;
   if (claraQuote) claraQuote.text = replyText;
   let orderId;
-  const committing = autonomousOrder && handoffToHuman && !autoReview;
+  const committing = autonomousOrder && handoffToHuman;
   const msgId = uid('msg');
   const onRollback = [];
   if (committing) db.exec('BEGIN IMMEDIATE');
@@ -1458,7 +1479,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
       const pausedUntil = '9999-12-31T23:59:59.999Z';
       db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE id = ?').run(pausedUntil, contactId);
       db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, \'note\', \'Sistema\', ?, ?, ?)')
-        .run(uid('msg'), contactId, autoReview ? 'Condições do pedido exigem revisão da equipe. Atendimento pausado.' : 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.', JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId }), now);
+        .run(uid('msg'), contactId, 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.', JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId }), now);
     }
     if (committing) {
       db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);

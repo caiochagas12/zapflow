@@ -66,7 +66,7 @@ export function mugQuote(contactId, products, customers, profile, summary, exclu
   if (!/\bcanecas?\b/i.test(product?.name)) return { review: true };
   const turns = db.prepare(`SELECT id, body, meta_json FROM messages WHERE contact_id=? AND sender='client'
     AND rowid > COALESCE((SELECT MAX(rowid) FROM messages WHERE contact_id=? AND
-    (sender='human' OR json_extract(meta_json,'$.orderClosingHandoff')=1 OR json_extract(meta_json,'$.securityBlocked')=1)),0)
+    (sender='human' OR json_extract(meta_json,'$.orderClosingHandoff')=1 OR json_extract(meta_json,'$.securityBlocked')=1 OR json_extract(meta_json,'$.claraReview')=1)),0)
     ORDER BY rowid`).all(contactId, contactId).filter(m => !excluded.includes(m.id));
   if (!turns.some(m => /\bcanecas?\b/i.test(m.body))) return { review: true };
   const start = turns.findIndex(m => /\b(?:canecas?|arte|estampa|ilustração|desenho|ideia|personalização|layout|logo)\b/i.test(m.body) || JSON.parse(m.meta_json || '{}').imageUrl);

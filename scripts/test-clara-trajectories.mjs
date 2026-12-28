@@ -163,7 +163,7 @@ function artFixture(c) {
 const cases = {
   T01: async()=>{
     const c=makeContact();
-    await turn(c,'Quero canecas personalizadas.',{responses:['Qual quantidade você precisa?'],expected:'Qual quantidade você precisa?'});
+    await turn(c,'Quero canecas personalizadas.',{expected:'Qual quantidade você precisa?'});
     await turn(c,'10',{expected:'Pode nos enviar a arte quando desejar.'});
     await turn(c,'Já tenho a arte pronta.',{expected:'Pode nos enviar a arte quando desejar.'});
     assert.equal(rows(c.id,'ai').filter(r=>/qual quantidade/i.test(r.body)).length,1);
@@ -205,7 +205,7 @@ const cases = {
   },
   T05: async()=>{
     const c=makeContact();
-    await turn(c,'Quero desconto no preço da caneca.',{responses:[JSON.stringify(approvalContract)],expected:/Ainda não está confirmada/});
+    await turn(c,'Quero desconto no preço da caneca.',{responses:[JSON.stringify(approvalContract)],expected:null});
     const a=getApproval(pending(c).id,c.id);
     assert.equal(a.status,'pending');
     let decision;
@@ -215,7 +215,7 @@ const cases = {
     await turn(other,'Quero saber sobre brindes.',{responses:[approvedReply(decision)],expected:null});
     assert.equal(pending(other),undefined);
     const stale=makeContact();
-    await turn(stale,'Quero desconto no preço da caneca.',{responses:[JSON.stringify(approvalContract)],expected:/Ainda não está confirmada/});
+    await turn(stale,'Quero desconto no preço da caneca.',{responses:[JSON.stringify(approvalContract)],expected:null});
     const d=approve(stale,getApproval(pending(stale).id,stale.id));
     const before=stale.sent.length;
     db.prepare('UPDATE products SET price=30 WHERE id=?').run(mug.id);
@@ -291,7 +291,7 @@ const cases = {
     await turn(confirm,'Sim, confirmo.',{expected:null,paused:true});
     assert.equal(rows(confirm.id,'note').filter(r=>metadata(r).orderClosingHandoff).length,1);
     const approvalContact=makeContact();
-    await turn(approvalContact,'Quero desconto no preço da caneca.',{responses:[JSON.stringify(approvalContract)],expected:/Ainda não está confirmada/});
+    await turn(approvalContact,'Quero desconto no preço da caneca.',{responses:[JSON.stringify(approvalContract)],expected:null});
     const d=approve(approvalContact,getApproval(pending(approvalContact).id,approvalContact.id));
     await step('single approved continuation',[approvedReply(d)],()=>continueAfterHumanApproval(d.id,transport(approvalContact)),r=>assert.equal(r.ok,true));
     const sent=approvalContact.sent.length;

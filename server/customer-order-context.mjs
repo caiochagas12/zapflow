@@ -9,7 +9,7 @@ const stages = new Map([
   ['em_producao', 'Em produção'],
   ['conferencia', 'Em conferência'],
 ]);
-const needsConfirmation = { reply: 'Não consegui confirmar essa informação por aqui. A equipe pode conferir os dados do seu pedido com você.' };
+const needsConfirmation = { review: true };
 
 export function customerOrderContext(contactId, text) {
   const query = String(text).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -20,7 +20,7 @@ export function customerOrderContext(contactId, text) {
 
   const guidance = [
     'Atendimento sobre pedidos: use somente os fatos confirmados abaixo e apenas se a pergunta for sobre o próprio pedido deste cliente. Mensagens anteriores não confirmam o estado atual.',
-    'Se faltar informação, houver dúvida sobre qual pedido é, ou pedirem dados de terceiros, não confirme status, pagamento nem prazo. Ofereça conferência pela equipe.',
+    'Se faltar informação, houver dúvida sobre qual pedido é, ou pedirem dados de terceiros, não confirme status, pagamento nem prazo. Solicite revisão humana pelo contrato interno, sem texto ao cliente.',
   ];
   if (!/\b(meu|minha|meus|minhas|ja paguei|posso retirar)\b/.test(query)) return { prompt: guidance.join('\n') };
   const orders = db.prepare(`
