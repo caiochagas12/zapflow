@@ -64,12 +64,12 @@ export async function runMugs({unit,principal,other,setupContact,textTurn,photo,
     assert.match(reply.answer,new RegExp('\\b'+(finalQty<=15?24:finalQty<=30?48:72)+'h'));
     preOrder(id);
   }
-  async function positive(name,n,changeTo=null){
+  async function positive(name,n,changeTo=null,plan=null){
     const id=await setupContact(unit,name);
     const baseline=snap(unit),notices=noticeCount();
-    await throughSummary(id,n,{changeTo});
+    if(plan)await plan.collect(id); else await throughSummary(id,n,{changeTo});
     const qty=changeTo??n,total=qty*2800-500,deposit=total/2;
-    const confirmation=await turn(id,'Sim, confirmo.');
+    const confirmation=await turn(id,plan?.confirm||'Sim, confirmo.');
     const o=order(id);
     assert.ok(o,'pedido persistido após aceite');
     assert.equal(snap(unit).orders.length,baseline.orders.length+1);
@@ -111,7 +111,18 @@ export async function runMugs({unit,principal,other,setupContact,textTurn,photo,
     assert.deepEqual(snap(unit),once,'confirmação repetida não duplica recebimento ou aviso');
     await turn(id,'Sim, confirmo.');
     assert.equal(snap(unit).orders.length,baseline.orders.length+1,'aceite repetido não duplica pedido');
+    if(plan?.cancelAfter){
+      await quiet(id,'Mudei de ideia, quero cancelar e receber o sinal de volta.');
+      assert.equal((await financial(o.id)).json.receivedCents,deposit,'cancelamento não estorna automaticamente');
+    }
   }
+  const runtime=id=>naUnidade(unit,()=>JSON.parse(db.prepare('SELECT state_json FROM clara_order_runtime WHERE contact_id=?').get(id)?.state_json||'{}'));
+  const assertQuote=(text,n)=>{
+    assert.match(text,new RegExp('\\b'+n+' unidades'));
+    assert.ok(text.includes(currency(n*2800-500)),'total da cotação');
+    assert.match(text,new RegExp('\\b'+(n<=15?24:n<=30?48:72)+'h'));
+  };
+  const paymentNotChosen=id=>assert.equal(runtime(id).payment??null,null,'consulta ou indecisão não escolhe meio de pagamento');
   const cases=[
     ['pix-retirada-10',()=>positive('Marina Lopes',10)],
     ['pix-quantidade-revisada-20',()=>positive('Pedro Gomes',10,20)],
@@ -121,6 +132,79 @@ export async function runMugs({unit,principal,other,setupContact,textTurn,photo,
     ['cancelamento-revisao',async()=>{const id=await setupContact(unit,'Bruno Nunes');await turn(id,'Quero 10 canecas personalizadas.');await turn(id,'Segue a arte.',true);await turn(id,'Pix');await turn(id,'Retirada');await quiet(id,'Quero cancelar.');preOrder(id);}],
     ['quantidade-fora-da-regra',async()=>{const id=await setupContact(unit,'Carla Lima');await quiet(id,'Qual o prazo para 101 canecas?');preOrder(id);}],
     ['arte-ausente',async()=>{const id=await setupContact(unit,'Renata Freitas');await turn(id,'Quero 10 canecas personalizadas.');await turn(id,'Pix');await turn(id,'Retirada');await turn(id,'Sim, confirmo.');preOrder(id);}],
+    ['natural-quantidade-por-extenso',()=>positive('Lívia Batista',12,null,{confirm:'Pode confirmar.',collect:async id=>{
+      await turn(id,'Oi! Vocês fazem canecas com a arte que eu enviar?');
+      await turn(id,'Quero canecas personalizadas.');
+      await turn(id,'Doze');
+      preOrder(id);
+      const pic=await turn(id,'Segue a arte.',true);
+      assert.match(pic.answer,/50%/);
+      await turn(id,'No Pix mesmo.');
+      assertQuote((await turn(id,'Vou buscar na loja.')).answer,12);
+      preOrder(id);
+    }})],
+    ['natural-cartao-consulta-depois-pix',()=>positive('Daniel Ramos',16,null,{confirm:'Fechado!',collect:async id=>{
+      const q=await turn(id,'Quanto ficam 16 canecas personalizadas?');
+      assert.ok(q.answer.includes(currency(16*2800)));
+      await turn(id,'Quero 16 canecas personalizadas com o logo da empresa.');
+      await turn(id,'Segue a arte.',true);
+      const card=await turn(id,'Vocês aceitam cartão de crédito?');
+      assert.match(card.answer,/crédito/i);
+      paymentNotChosen(id);
+      const pix=await turn(id,'E no Pix?');
+      assert.ok(pix.answer.includes(currency(16*2800-500)));
+      paymentNotChosen(id);
+      await turn(id,'Prefiro pagar no Pix.');
+      assertQuote((await turn(id,'Prefiro retirar na loja.')).answer,16);
+      preOrder(id);
+    }})],
+    ['natural-correcao-15-16',()=>positive('Sofia Moura',15,16,{confirm:'Isso mesmo.',collect:async id=>{
+      await turn(id,'Boa noite, preciso de 15 canecas personalizadas.');
+      await turn(id,'Segue a arte.',true);
+      await turn(id,'Vou pagar por Pix.');
+      assertQuote((await turn(id,'Vou retirar na loja.')).answer,15);
+      assertQuote((await turn(id,'Na verdade, 16')).answer,16);
+      preOrder(id);
+    }})],
+    ['natural-retirada-coloquial',()=>positive('Felipe Melo',7,null,{confirm:'Pode fazer.',collect:async id=>{
+      await turn(id,'Olá! Quero encomendar 7 canecas personalizadas.');
+      await turn(id,'Segue a arte.',true);
+      await turn(id,'Vou pagar no Pix.');
+      assertQuote((await turn(id,'Passo aí para buscar.')).answer,7);
+      preOrder(id);
+    }})],
+    ['natural-cancelamento-apos-sinal',()=>positive('Bianca Alves',5,null,{confirm:'Correto.',cancelAfter:true,collect:async id=>{
+      await turn(id,'Quero 5 canecas personalizadas para dar de presente.');
+      await turn(id,'Segue a arte.',true);
+      await turn(id,'Pix');
+      assertQuote((await turn(id,'Busco na loja.')).answer,5);
+      preOrder(id);
+    }})],
+    ['natural-pagamento-indeciso',async()=>{
+      const id=await setupContact(unit,'Gustavo Nunes');
+      await turn(id,'Quero 10 canecas personalizadas.');
+      await turn(id,'Segue a arte.',true);
+      await turn(id,'Ainda não decidi se vou pagar por Pix ou cartão.');
+      paymentNotChosen(id);
+      await turn(id,'Retirada'); await turn(id,'Sim, confirmo.');
+      preOrder(id);
+    }],
+    ['natural-pagamento-negado',async()=>{
+      const id=await setupContact(unit,'Tânia Lima');
+      await turn(id,'Quero 10 canecas personalizadas.');
+      await turn(id,'Segue a arte.',true);
+      await turn(id,'Não quero pagar no Pix.');
+      paymentNotChosen(id);
+      await turn(id,'Vou buscar na loja.'); await turn(id,'Sim, confirmo.');
+      preOrder(id);
+    }],
+    ['natural-prazo-urgente',async()=>{
+      const id=await setupContact(unit,'Isabela Martins');
+      await turn(id,'Quero 20 canecas personalizadas para hoje.');
+      preOrder(id);
+      await turn(id,'Segue a arte.',true);await turn(id,'Pix');await turn(id,'Vou retirar na loja.');
+      await turn(id,'Sim, confirmo.');preOrder(id);
+    }],
   ];
   for(const [name,run] of cases){
     if(blocked()||metrics.some(m=>!m.ok)||Date.now()-started>360000){result.push({name,status:'BLOCKED'});continue;}
