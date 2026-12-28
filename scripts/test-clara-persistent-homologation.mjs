@@ -266,7 +266,7 @@ try {
     assert.equal(replies().length,count+1,'não duplicar resposta em nova retomada');
     assert.equal(orders(unit).length,0,'retomada não é confirmação de pedido');
     const addressContact=await setupContact(unit,'endereço e retomada');
-    await textTurn(unit,addressContact,'Quero 10 canecas personalizadas.');
+    await textTurn(unit,addressContact,'Preciso de 20 canecas personalizadas para presentear minha equipe, com nomes e logo da empresa.');
     await photo(unit,addressContact); await textTurn(unit,addressContact,'no pix');
     const addressReplies=()=>naUnidade(unit,()=>db.prepare("SELECT body FROM messages WHERE contact_id=? AND sender='ai' ORDER BY rowid").all(addressContact));
     const beforeAddress=addressReplies().length;
@@ -294,7 +294,13 @@ try {
     assert.equal(resumedAddress.json.resumedTurn,true,'retomada deve reprocessar a revisão Clara após cadastrar endereço');
     assert.equal(addressReplies().length,beforeAddress+1,'resposta real deve persistir');
     assert.ok(addressReplies().at(-1).body.includes(publicPickup),'endereço público configurado, não inventado');
-    assert.match(addressReplies().at(-1).body,/Confirmando: 10 unidades.*275,00/s,'escolha explícita de retirada e resumo preservados');
+    const conciseAddressReply=addressReplies().at(-1).body;
+    assert.equal(conciseAddressReply,'Nosso endereço para retirada é '+publicPickup+'.\n\nConfirmando: 20 unidades de Caneca personalizada; pagamento via PIX. Total com desconto de R$ 5,00 no PIX: R$ 555,00. Sinal de 50%: R$ 277,50. Retirada na loja. Prazo mínimo: 48h após pagamento do sinal. Está correto?','resposta direta, resumo comercial conciso e sem repetir mensagens do cliente');
+    const addressQuote=naUnidade(unit,()=>JSON.parse(db.prepare("SELECT meta_json FROM messages WHERE contact_id=? AND sender='ai' ORDER BY rowid DESC LIMIT 1").get(addressContact).meta_json).claraQuote);
+    assert.equal(addressQuote.text,conciseAddressReply,'recibo vinculado ao texto exato');
+    assert.match(addressQuote.briefing,/nomes e logo da empresa/,'instruções originais permanecem no registro interno');
+    assert.match(addressQuote.briefing,/qual o endereço para retirada\?/);
+    assert.equal(addressQuote.images.length,1);
     assert.equal(modelCalls,beforeModel,'nem endereço ausente nem cadastrado precisa do modelo');
     assert.equal((await api('/api/contacts/'+addressContact+'/automation',{method:'POST',unit,body:{paused:false}})).json.resumedTurn,false);
     assert.equal(addressReplies().length,beforeAddress+1);
@@ -316,7 +322,19 @@ try {
     assert.ok(naUnidade(unit,()=>db.prepare("SELECT id FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraCancellationReview')=1").get(cancel)));
     assert.ok(naUnidade(unit,()=>db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(cancel).ai_paused_until));
     console.log('PASS: retomada de pausa manual com contexto, sem duplicar, cancelamento em revisão silenciosa.');
-    if(process.argv.includes('--resume-only'))process.exit(0);
+    if(process.argv.includes('--resume-only')) {
+      await textTurn(unit,addressContact,'Sim, confirmo.');
+      assert.equal(orders(unit).length,1,'aceite após resposta concisa cria um pedido');
+      const order=orders(unit)[0];
+      assert.equal(order.deposit_required_cents,27750);
+      assert.match(order.notes,/nomes e logo da empresa/);
+      assert.ok(order.notes.includes(conciseAddressReply),'registro conserva exatamente a cotação aceita');
+      assert.equal(snapshot(unit).order_attachments.length,1);
+      await textTurn(unit,addressContact,'Sim, confirmo.');
+      assert.equal(orders(unit).length,1,'aceite repetido não duplica');
+      console.log('PASS: aceite do resumo conciso preserva briefing, arte, sinal e idempotência.');
+      process.exit(0);
+    }
   }
   if (realMugs) {
     const {runMugs}=await import('./lib/clara-real-mugs.mjs');

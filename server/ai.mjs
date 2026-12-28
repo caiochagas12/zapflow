@@ -1358,10 +1358,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     } else if (claraQuote?.review) {
       return pauseClaraReview(contactId,'Condições do pedido exigem revisão da equipe. Atendimento pausado.',{orderClosingHandoff:true});
     } else if (claraQuote) {
-      const details = directReply.length + claraQuote.briefing.length < 3600
-        ? 'Instruções recebidas, em ordem:\n' + claraQuote.briefing
-        : 'Vou anexar ao pedido todas as instruções de criação enviadas nesta conversa.';
-      directReply = directReply.replace(/Está correto\?$/, () => `Retirada na loja. Prazo mínimo: ${claraQuote.deadlineHours}h após pagamento do sinal.\n${details}\n${pickupReply ? pickupReply+'\n' : ''}Está correto?`);
+      directReply = (pickupReply ? pickupReply+'\n\n' : '') + checklistReply.replace(/Está correto\?$/, () => `Retirada na loja. Prazo mínimo: ${claraQuote.deadlineHours}h após pagamento do sinal. Está correto?`);
     }
   }
   if (!directReply && /^(?:valeu|obrigad[oa]|muito obrigad[oa]|agrade[cç]o)[!. ]*$/i.test(String(factText||'').trim())) directReply = 'Por nada!';
@@ -1523,7 +1520,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   );
 
   const handoffToHuman = replyText === closing && checklistReply === closing;
-  if (claraQuote && (!replyText.startsWith(checklistReply.split('Está correto?')[0]) || !replyText.endsWith('Está correto?'))) claraQuote = null;
+  if (claraQuote && replyText !== directReply) claraQuote = null;
   if (claraQuote) claraQuote.text = replyText;
   let orderId;
   const committing = autonomousOrder && handoffToHuman;
