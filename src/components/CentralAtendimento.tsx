@@ -6,9 +6,7 @@ import {
   Headset,
   HeartHandshake,
   Inbox,
-  LayoutGrid,
   MessageSquareText,
-  Settings2,
   Shuffle,
   ShoppingBag,
   Stethoscope,
@@ -49,12 +47,6 @@ export type Central = {
   podeOrganizar: boolean;
 };
 export type Distribuicao = { ligada: boolean; limite: number; voltaParaQuem: boolean };
-/** 'all' = todos os setores; 'none' = sem setor; senão, o id do setor. */
-export type SetorFiltro = 'all' | 'none' | string;
-
-const ESPERA_AVISO = 10;
-const ESPERA_ATRASO = 30;
-
 const ICONES: [RegExp, React.ComponentType<{ size?: number; strokeWidth?: number }>][] = [
   [/p[oó]s[- ]|relacionament|fideli|retorno/i, HeartHandshake],
   [/financ|caixa|cobran|pagament|boleto/i, Wallet],
@@ -81,7 +73,6 @@ export function tempoDeEspera(min: number | null) {
   if (h < 24) return `${h}h${min % 60 ? String(min % 60).padStart(2, '0') : ''}`;
   return `${Math.floor(h / 24)}d`;
 }
-const tomDaEspera = (min: number | null) => (min === null ? '' : min >= ESPERA_ATRASO ? 'is-atraso' : min >= ESPERA_AVISO ? 'is-aviso' : '');
 const iniciais = (nome: string) =>
   nome
     .split(/\s+/)
@@ -104,180 +95,6 @@ export function useCentralAtendimento(ativo: boolean) {
     return () => clearInterval(iv);
   }, [ativo, recarregar]);
   return { central, recarregar };
-}
-
-function Rostos({ pessoas, max = 4 }: { pessoas: Pessoa[]; max?: number }) {
-  const online = pessoas.filter((p) => p.online).length;
-  const ordem = [...pessoas].sort((a, b) => Number(b.online) - Number(a.online));
-  return (
-    <div className="ca-rostos">
-      <span className="ca-rostos-pilha">
-        {ordem.slice(0, max).map((p) => (
-          <span key={p.id} className={`ca-rosto ${p.online ? 'is-online' : ''}`} title={`${p.nome}${p.online ? ' · online' : ''}`}>
-            {iniciais(p.nome)}
-          </span>
-        ))}
-        {ordem.length > max && <span className="ca-rosto is-mais">+{ordem.length - max}</span>}
-      </span>
-      <span>
-        {online} de {pessoas.length} online
-      </span>
-    </div>
-  );
-}
-
-/** Coluna de setores, à esquerda da lista de conversas. */
-export function TrilhoDeSetores({
-  central,
-  filtro,
-  mudar,
-  centralAberta,
-  abrirCentral,
-  abrirSetores,
-}: {
-  central: Central | null;
-  filtro: SetorFiltro;
-  mudar: (f: SetorFiltro) => void;
-  centralAberta: boolean;
-  abrirCentral: () => void;
-  abrirSetores: () => void;
-}) {
-  const setores = central?.setores || [];
-  return (
-    <nav className="ca-trilho" aria-label="Setores">
-      <button type="button" className={`ca-trilho-item ${filtro === 'all' ? 'on' : ''}`} onClick={() => (mudar('all'), abrirCentral())} aria-pressed={filtro === 'all' && centralAberta}>
-        <span className={`ca-trilho-icone ${centralAberta ? 'is-central' : ''}`}>
-          <LayoutGrid size={17} />
-          {central && central.esperando > 0 && <b className="ca-badge">{central.esperando}</b>}
-        </span>
-        <small>Central</small>
-      </button>
-      {setores.map((s) => {
-        const I = iconeDoSetor(s.nome, s.id === null);
-        const chave = s.id ?? 'none';
-        return (
-          <button key={chave} type="button" className={`ca-trilho-item ${filtro === chave ? 'on' : ''}`} onClick={() => mudar(chave)} aria-pressed={filtro === chave} title={s.nome}>
-            <span className="ca-trilho-icone" style={{ '--cor': s.cor } as React.CSSProperties}>
-              <I size={17} />
-              {s.esperando > 0 && <b className="ca-badge">{s.esperando}</b>}
-            </span>
-            <small>{s.nome}</small>
-          </button>
-        );
-      })}
-      {central?.podeOrganizar && (
-        <button type="button" className="ca-trilho-item ca-trilho-fim" onClick={abrirSetores}>
-          <span className="ca-trilho-icone">
-            <Settings2 size={16} />
-          </span>
-          <small>Setores</small>
-        </button>
-      )}
-    </nav>
-  );
-}
-
-/** Os cartões dos setores, no lugar da conversa. */
-export function PainelCentral({
-  central,
-  abrirConversa,
-  mudarDisponivel,
-  abrirSetores,
-}: {
-  central: Central | null;
-  abrirConversa: (id: string) => void;
-  mudarDisponivel: (v: boolean) => void;
-  abrirSetores: () => void;
-}) {
-  if (!central) return <div className="ca-painel ca-carregando">Carregando a central…</div>;
-  const maior = minutosDesde(central.maiorEspera);
-  const souOnline = central.eu.disponivel;
-  return (
-    <div className="ca-painel">
-      <header className="ca-topo">
-        <div>
-          <span className="ca-olho">Central de atendimento</span>
-          <h2>{central.esperando ? `${central.esperando} ${central.esperando === 1 ? 'cliente esperando' : 'clientes esperando'} resposta` : 'Ninguém esperando resposta 👌'}</h2>
-          <p>
-            {central.emAtendimento} em atendimento · {central.naFila} na fila · {central.finalizadasHoje} finalizadas hoje
-            {maior !== null && central.esperando > 0 && <span className={tomDaEspera(maior)}> · maior espera {tempoDeEspera(maior)}</span>}
-          </p>
-          {central.distribuicao.ligada && (
-            <button type="button" className="ca-selo-auto" onClick={central.podeOrganizar ? abrirSetores : undefined} disabled={!central.podeOrganizar} title="As conversas novas vão sozinhas para quem está online e com menos conversas.">
-              <Shuffle size={13} /> Distribuição automática
-              {central.distribuicao.limite ? ` · até ${central.distribuicao.limite} por pessoa` : ''}
-            </button>
-          )}
-        </div>
-        <div className="ca-topo-acoes">
-          <button type="button" className={`ca-disponivel ${souOnline ? 'on' : ''}`} onClick={() => mudarDisponivel(!souOnline)} aria-pressed={souOnline}>
-            <i aria-hidden="true" />
-            {souOnline ? 'Disponível' : 'Ausente'}
-          </button>
-          <Rostos pessoas={central.equipe} max={6} />
-        </div>
-      </header>
-      {central.setores.length <= 1 && central.podeOrganizar && (
-        <div className="ca-dica">
-          <span>Separe as conversas por setor (Vendas, Financeiro, Pós-venda…). Cada setor tem a própria fila e só quem atende nele pega dela.</span>
-          <button type="button" className="btn btn-acao" onClick={abrirSetores}>
-            Criar setores
-          </button>
-        </div>
-      )}
-      <div className="ca-grade">
-        {central.setores.map((s) => {
-          const I = iconeDoSetor(s.nome, s.id === null);
-          return (
-            <section key={s.id ?? 'none'} className={`ca-cartao ${s.esperando ? 'tem-espera' : ''}`} style={{ '--cor': s.cor } as React.CSSProperties}>
-              <header>
-                <span className="ca-cartao-icone">
-                  <I size={17} />
-                </span>
-                <strong>{s.nome}</strong>
-              </header>
-              <div className="ca-numeros">
-                <div className={s.esperando ? 'is-quente' : ''}>
-                  <b>{s.esperando}</b>
-                  <small>esperando</small>
-                </div>
-                <div>
-                  <b>{s.emAtendimento}</b>
-                  <small>em atendimento</small>
-                </div>
-                <div>
-                  <b>{s.naFila}</b>
-                  <small>na fila</small>
-                </div>
-              </div>
-              <ul className="ca-lista">
-                {s.lista.length ? (
-                  s.lista.map((c) => {
-                    const m = minutosDesde(c.desde);
-                    return (
-                      <li key={c.id}>
-                        <button type="button" onClick={() => abrirConversa(c.id)}>
-                          <strong>{c.nome}</strong>
-                          <span>{c.trecho}</span>
-                          <em className={tomDaEspera(m)}>{tempoDeEspera(m)}</em>
-                        </button>
-                      </li>
-                    );
-                  })
-                ) : (
-                  <li className="ca-vazio">Ninguém esperando. 👌</li>
-                )}
-              </ul>
-              <footer>
-                <Rostos pessoas={s.membros} />
-                {s.todos && s.id !== null && <small className="ca-todos">qualquer pessoa</small>}
-              </footer>
-            </section>
-          );
-        })}
-      </div>
-    </div>
-  );
 }
 
 type SetorCru = { id: string; nome: string; cor: string; membros: string[] };
