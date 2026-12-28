@@ -52,7 +52,7 @@ try {
 
   addCustomerMessage('Imagem enviada', { image: true });
   result = await processIncomingMessage(contactId, 'Imagem enviada', { imageDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAAAAABVicqIAAAAPUlEQVR4nO3NAQkAAAwDoPUvvbU4HLSA6YFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUTyPxkx2OsrwSn2FgAAAABJRU5ErkJggg==' });
-  assert.equal(result?.replyText, 'Recebi a arte, obrigado. Qual forma de pagamento você prefere?', 'após upload real confirma recebimento e avança sem repetir quantidade');
+  assert.equal(result?.replyText, 'Ficam R$ 250,00 no total, ou R$ 245,00 no Pix. Para iniciar, pedimos 50% de sinal.', 'após upload real apresenta preço e sinal configurados sem repetir quantidade');
 
   addCustomerMessage('Prefiro pagar no PIX.');
   result = await processIncomingMessage(contactId, 'Prefiro pagar no PIX.');
@@ -93,7 +93,7 @@ try {
     companyProfile: { serviceRules: 'CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada.' },
     hasCurrentImage: true,
   });
-  assert.equal(imageContextReply, 'Recebi a arte, obrigado. Qual forma de pagamento você prefere?', 'usa quantidade anterior e não interpreta pergunta de preço no PIX como escolha confirmada de pagamento');
+  assert.equal(imageContextReply, 'Ficam R$ 500,00 no total. Para iniciar, pedimos 50% de sinal.', 'usa quantidade anterior e não interpreta pergunta de preço no PIX como escolha confirmada de pagamento');
 
   assert.equal(nextOrderChecklistReply({
     currentText: 'Já tenho a arte.',
@@ -117,6 +117,12 @@ try {
     companyProfile: { serviceRules: 'CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada.' },
   }), 'Confirmando: 10 unidades de Caneca personalizada; pagamento via cartão. Total: R$ 250,00. Sinal de 50%: R$ 125,00. Está correto?', 'pagamento não PIX tem sinal de 50% sobre total sem desconto');
 
+  const shirt = createCatalogProduct({ name: 'Camiseta personalizada', price: 45, unit: 'un', item_type: 'service', category: 'Personalizados', track_stock: false });
+  assert.equal(catalogPriceReply({currentText:'Me fala o preço da camiseta',products:[shirt]}),'A unidade custa R$ 45,00.');
+  assert.equal(catalogPriceReply({currentText:'Quanto custa uma caneca?',products:[product]}),'A unidade custa R$ 25,00.');
+  assert.equal(catalogPriceReply({currentText:'Quanto custa 20 camisetas?',products:[shirt]}),'Ficam R$ 900,00 no total.');
+  assert.equal(catalogPriceReply({currentText:'Quanto custa 1000 camisetas?',products:[shirt]}),'','não transformar quantidade inválida em orçamento unitário');
+  assert.equal(catalogPriceReply({currentText:'Qual o valor da camiseta?',products:[{...shirt,price:0}]}),'');
   assert.equal(catalogPriceReply({
     currentText: 'quanto fica as 20 caneca no pix?', products: [product], companyProfile: { serviceRules: 'Desconto via PIX: R$ 5,00 por pedido.' },
   }), 'No PIX, ficam R$ 495,00 no total.');

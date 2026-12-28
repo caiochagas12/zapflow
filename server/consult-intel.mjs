@@ -2,6 +2,7 @@
  * Camada inteligente da Consulta: fan-out multi-API, vínculo CRM,
  * ações (lead / esteira / cópia), typos e recusas com humor.
  */
+import { fold } from './fold.mjs';
 import { db, uid } from './db.mjs';
 import { PUBLIC_API_CATALOG } from './api-catalog.mjs';
 import { getLiveMindMap, rebuildKnowledgeGraph } from './intel/graph.mjs';
@@ -11,12 +12,6 @@ function onlyDigits(s) {
   return String(s || '').replace(/\D/g, '');
 }
 
-function fold(s) {
-  return String(s || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '');
-}
 
 function lines(...parts) {
   return parts.filter((p) => p != null && String(p).trim() !== '').join('\n');

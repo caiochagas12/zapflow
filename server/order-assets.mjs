@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { crc32 } from 'node:zlib';
 import { DATA_DIR, db, getSetting, uid, aoAbrirUnidade, unidadeAtualId } from './db.mjs';
 import { listOrderLines } from './order-lines.mjs';
 import { pode } from './permissoes.mjs';
@@ -61,16 +62,61 @@ function assertPersonalizationNames(orderId, lineId) {
 function decodeDataUrl(value) {
   const m = String(value || '').match(/^data:([^;]+);base64,([A-Za-z0-9+/=\s]+)$/);
   if (!m) fail('Arquivo deve ser um data URL base64 válido.');
-  const buf = Buffer.from(m[2].replace(/\s+/g, ''), 'base64');
+  const encoded = m[2].replace(/\s+/g, '');
+  const buf = Buffer.from(encoded, 'base64');
+  if (encoded !== buf.toString('base64')) fail('Arquivo deve ser um data URL base64 válido.');
   if (!buf.length || buf.length > MAX_BYTES) fail('Arquivo vazio ou acima do limite de 10 MB.');
   return { mime: m[1].toLowerCase(), buf };
 }
-function validMagic(mime, buf) {
-  if (mime === 'image/png') return buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'));
-  if (mime === 'image/jpeg') return buf.length >= 3 && buf.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'));
-  if (mime === 'application/pdf') return buf.subarray(0, 5).toString('ascii') === '%PDF-';
+function validStructure(mime, buf) {
+  if (mime === 'image/png') {
+    if (!buf.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return false;
+    let at = 8, hasData = false;
+    while (at + 12 <= buf.length) {
+      const len = buf.readUInt32BE(at), end = at + 12 + len;
+      if (end > buf.length) return false;
+      const type = buf.toString('ascii', at + 4, at + 8);
+      if (!/^[A-Za-z]{4}$/.test(type) || crc32(buf.subarray(at + 4, end - 4)) !== buf.readUInt32BE(end - 4)) return false;
+      if (at === 8) {
+        if (type !== 'IHDR' || len !== 13 || !buf.readUInt32BE(at + 8) || !buf.readUInt32BE(at + 12)) return false;
+      } else if (type === 'IHDR') return false;
+      if (type === 'IDAT' && len) hasData = true;
+      if (type === 'IEND') return hasData && len === 0 && end === buf.length;
+      at = end;
+    }
+    return false;
+  }
+  if (mime === 'image/jpeg') {
+    if (buf.length < 4 || buf.readUInt16BE(0) !== 0xffd8 || buf.readUInt16BE(buf.length - 2) !== 0xffd9) return false;
+    let at = 2, frame = false;
+    while (at + 4 <= buf.length - 2) {
+      if (buf[at++] !== 0xff) return false;
+      while (at < buf.length - 2 && buf[at] === 0xff) at++;
+      const marker = buf[at++];
+      if (at + 2 > buf.length - 2) return false;
+      const len = buf.readUInt16BE(at);
+      if (len < 2 || at + len > buf.length - 2) return false;
+      if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker)) {
+        if (len < 11 || !buf.readUInt16BE(at + 3) || !buf.readUInt16BE(at + 5)) return false;
+        frame = true;
+      }
+      if (marker === 0xda) return frame && len >= 6 && at + len < buf.length - 2;
+      at += len;
+    }
+    return false;
+  }
+  if (mime === 'application/pdf') {
+    if (!/^%PDF-(?:1\.[0-7]|2\.0)(?:\r|\n)/.test(buf.toString('latin1', 0, 12))) return false;
+    const tail = buf.toString('latin1', Math.max(0, buf.length - 4096));
+    const match = tail.match(/startxref\s+(\d+)\s+%%EOF[\t\n\f\r ]*$/);
+    if (!match) return false;
+    const offset = Number(match[1]);
+    return Number.isSafeInteger(offset) && offset > 0 && offset < buf.length &&
+      /^(?:xref\b|\d+\s+\d+\s+obj\b)/.test(buf.toString('latin1', offset, Math.min(buf.length, offset + 80)));
+  }
   return false;
 }
+
 function safeExt(mime) { return ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'application/pdf': 'pdf' })[mime]; }
 
 function latestArtwork(orderId) {
@@ -310,7 +356,7 @@ function orderPdf(orderId, kind, { includeValues = true, includeCosts = true } =
 export function attachOrderFile(orderId, body, author, onRollback) {
   const order = orderFor(orderId); if (!order) fail('Pedido não encontrado.', 404);
   const { mime, buf } = decodeDataUrl(body?.dataUrl);
-  if (!safeExt(mime) || !validMagic(mime, buf)) fail('Tipo ou conteúdo de arquivo não permitido.');
+  if (!safeExt(mime) || !validStructure(mime, buf)) fail('Tipo ou conteúdo de arquivo não permitido.');
   const id = uid('att'); const ext = safeExt(mime); const filename = path.basename(String(body?.filename || `arquivo.${ext}`)).replace(/[^\w. -]/g, '_').slice(0, 120) || `arquivo.${ext}`;
   const lineId = body?.orderLineId ? String(body.orderLineId) : null;
   if (lineId && !lineFor(order.id, lineId)) fail('Linha do pedido inválida.', 404);

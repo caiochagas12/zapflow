@@ -65,7 +65,7 @@ export function AgendaModule({
 
   // Form criar
   const [formContactId, setFormContactId] = useState(initialContactId || data.contacts[0]?.id || '');
-  const [formAgentId, setFormAgentId] = useState(data.agents[0]?.id || '');
+  const [formAgentId, setFormAgentId] = useState(data.agentRouting?.primaryAgentId || '');
   const [formDealId, setFormDealId] = useState('');
   const [formTitle, setFormTitle] = useState('Reunião de alinhamento');
   const [formDate, setFormDate] = useState(() => `${new Date().toISOString().slice(0, 10)}T14:00`);
@@ -176,7 +176,7 @@ export function AgendaModule({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contact_id: formContactId,
-          agent_id: formAgentId || null,
+          agent_id: data.agents.some(a => a.id === formAgentId && a.active) ? formAgentId : null,
           deal_id: formDealId || null,
           title: formTitle.trim() || 'Reunião',
           scheduled_at: formDate,
@@ -625,7 +625,7 @@ export function AgendaModule({
                   Agente responsável
                   <select value={formAgentId} onChange={(e) => setFormAgentId(e.target.value)}>
                     <option value="">Sem agente vinculado</option>
-                    {data.agents.map((a) => (
+                    {data.agents.filter(a => a.active).map((a) => (
                       <option key={a.id} value={a.id}>{a.name}</option>
                     ))}
                   </select>

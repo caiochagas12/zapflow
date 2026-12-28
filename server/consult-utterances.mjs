@@ -2,14 +2,10 @@
  * Mapa de intenções → frases reais (PT torto, gíria, EN).
  * Alimenta o matcher da Consulta e o gerador de corpus (~100k).
  */
+import { fold } from './fold.mjs';
 import { PUBLIC_API_CATALOG } from './api-catalog.mjs';
 
-export function fold(s) {
-  return String(s || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '');
-}
+export { fold };
 
 /** Prefixos que as pessoas digitam antes do assunto */
 export const ASK_PREFIXES = [

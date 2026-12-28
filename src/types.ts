@@ -499,7 +499,7 @@ export interface BootstrapData {
   contacts: Contact[];
   agents: AgentItem[];
   agentRouting: {
-    mode: 'automatic' | 'single';
+    mode: 'single';
     primaryAgentId: string | null;
   };
   importedAgentSkills?: AgentSkillItem[];

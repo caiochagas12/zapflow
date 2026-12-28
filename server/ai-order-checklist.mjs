@@ -61,7 +61,7 @@ function isCardAcceptanceQuestion(value) {
 }
 
 function asksCatalogPrice(text) {
-  return /\bquanto\s+(?:fica|ficam|custa|custam|sai|saem|da|dao)\b|\b(?:fica|ficam|custa|custam|sai|saem|da|dao)\s+quanto\b|\b(?:qual|quais)\s+(?:e\s+)?(?:o\s+)?(?:preco|valor|total)\b|\b(?:me\s+passa|me\s+diz|manda)\s+(?:o\s+)?(?:preco|valor|total)\b/.test(text);
+  return /\bquanto\s+(?:fica|ficam|custa|custam|sai|saem|da|dao)\b|\b(?:fica|ficam|custa|custam|sai|saem|da|dao)\s+quanto\b|\b(?:qual|quais)\s+(?:e\s+)?(?:o\s+)?(?:preco|valor|total)\b|\b(?:me\s+passa|me\s+diz|me\s+fala|manda)\s+(?:o\s+)?(?:preco|valor|total)\b/.test(text);
 }
 
 export function paymentChoiceFromText(raw) {
@@ -215,7 +215,14 @@ export function catalogPriceReply({ currentText = '', contextTexts = [], product
     const activeVariants = (product.variants || []).filter((variant) => variant.active !== false);
     const selectedVariant = activeVariants.find((variant) => normalize(variant.name) && normalized.includes(normalize(variant.name)));
     const price = Number(selectedVariant?.price ?? product.price);
-    if (!quantity || !Number.isFinite(price) || price <= 0 || (activeVariants.length > 0 && !selectedVariant)) return '';
+    if (!Number.isFinite(price) || price <= 0 || (activeVariants.length > 0 && !selectedVariant)) return '';
+    if (!quantity) {
+      if (matches.length !== 1 || /\d/.test(normalized)) return '';
+      const unit = product.unit || 'un';
+      return /^(?:un|unidade)$/i.test(unit)
+        ? `A unidade custa ${money(Math.round(price * 100))}.`
+        : `O valor por ${unit} é ${money(Math.round(price * 100))}.`;
+    }
     totalCents += Math.round(price * 100) * quantity;
   }
   if (/\bpix\b/.test(normalized)) {
@@ -280,9 +287,27 @@ export function nextOrderChecklistReply({ currentText = '', customerMessages = [
   const next = checklist.find((field) => !states[field]);
   if (!next) return orderConfirmation(selectedProducts, customers, companyProfile);
   const nextReply = FIELD_PROMPTS[next];
+  if (next === 'arte' && /\blogo(?:marca|tipo)?\b/.test(normalize(currentText))
+    && /\bnome(?:s)?\b.{0,40}\b(?:cada (?:um|uma|pessoa|cliente|funcionario|colaborador)|individuais?)\b/.test(normalize(currentText))) {
+    return 'Claro! Pode nos enviar o logo e a lista de nomes.';
+  }
+  if (hasCurrentImage && next === 'pagamento') {
+    const quote = orderConfirmationData(selectedProducts, customers, companyProfile);
+    if (!quote.items) return nextReply;
+    const pixDiscount = orderPixDiscountCents(companyProfile, 'PIX', quote.totalCents);
+    const rules = String(companyProfile.serviceRules || '').split(/[.!?;\n]+/).map(normalize);
+    const pixDenied = rules.some(rule => /\bnao (?:aceita(?:mos|m)?|recebe(?:mos|m)?)\b.*\bpix\b/.test(rule));
+    const pixAccepted = !pixDenied && (pixDiscount > 0 || rules.some(rule => /^aceita(?:mos|m)? (?:pix\b|.* e pix$)/.test(rule)));
+    const card = knownCardAcceptanceReply('Aceita cartão?', companyProfile).match(/^Sim, aceitamos (.+)\.$/)?.[1];
+    const pixOffer = pixAccepted && pixDiscount;
+    const methods = [pixAccepted && !pixOffer ? 'Pix' : '', card].filter(Boolean);
+    return [`Ficam ${money(quote.totalCents)} no total${pixOffer ? `, ou ${money(quote.totalCents - pixDiscount)} no Pix` : ''}.`,
+      methods.length ? `Aceitamos ${methods.join(' e ')}.` : '',
+      'Para iniciar, pedimos 50% de sinal.'].filter(Boolean).join(' ');
+  }
   if (quantityAnswer && next === 'pagamento') {
     const quote = catalogPriceReply({ currentText: `Quanto custa ${currentText} ${selectedProducts[0].name}?`, products: selectedProducts, companyProfile });
     if (quote) return `${quote} ${nextReply}`;
   }
-  return hasCurrentImage ? `Recebi a arte, obrigado. ${nextReply}` : nextReply;
+  return nextReply;
 }

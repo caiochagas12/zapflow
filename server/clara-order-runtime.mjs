@@ -60,17 +60,6 @@ export function readClaraOrderRuntime(contactId) {
   try { return { productId: row.product_id, ...JSON.parse(row.state_json), updatedAt: row.updated_at }; } catch { return null; }
 }
 
-export function readClaraOrderMessages(contactId) {
-  const state = readClaraOrderRuntime(contactId);
-  if (!state?.messageRefs?.length) return [];
-  const refs = state.messageRefs;
-  return db.prepare(`SELECT id, body, meta_json FROM messages WHERE contact_id = ? AND sender = 'client' AND id IN (${refs.map(() => '?').join(',')}) ORDER BY rowid`)
-    .all(contactId, ...refs).map((row) => {
-      let meta = {}; try { meta = JSON.parse(row.meta_json || '{}'); } catch {}
-      return { body: row.body, hasImage: Boolean(meta.imageUrl), messageId: row.id };
-    });
-}
-
 export function updateClaraOrderRuntime(contactId, { product, customerMessages = [], currentText = '', currentMessageId = null, currentImage = false, awaitingConfirmation = false, priorAi = '' } = {}) {
   const body = String(currentText || '');
   const normalized = normalize(body);
@@ -85,7 +74,9 @@ export function updateClaraOrderRuntime(contactId, { product, customerMessages =
   const replace = !existing || existing.phase === 'confirmed' || existing.productId !== product.id || (currentOtherProduct && /\b(?:quero|preciso|pedido|comprar)\b/.test(normalized));
   const state = replace ? { messageRefs: (customerMessages || []).filter((m) => m?.messageId).map((m) => m.messageId), quantity: null, payment: null, artwork: null, phase: 'collecting' } : { ...existing };
   const qty = normalized.match(/\b([1-9]\d{0,2})\s*(?:unidades?\s+de\s+)?canecas?\b/) || normalized.match(/\b([1-9]\d{0,2})\s+caneca\b/);
-  if (qty) state.quantity = Number(qty[1]);
+  const correctingSummary = /^confirmando:.*esta correto\?$/is.test(normalize(priorAi));
+  const revisedQty = correctingSummary && normalized.match(/^(?:nao[, ]+)?(?:mude para|troque para|quero|sao|na verdade|serao)\s+([1-9]\d{0,2})[.! ]*$/i);
+  if (qty || revisedQty) state.quantity = Number((qty || revisedQty)[1]);
   else if (state.phase === 'collecting' && /^\s*[1-9]\d{0,2}\s*$/.test(body) && /^qual quantidade voce precisa\?$/.test(normalize(priorAi))) state.quantity = Number(body.trim());
   const paymentChoice = paymentChoiceFromText(body);
   if (paymentChoice) state.payment = paymentChoice;

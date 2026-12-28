@@ -557,24 +557,6 @@ export function Pilula({ tom = 'neutro', children, ponto = true }: { tom?: Tom; 
   );
 }
 
-/* ───────────── Cabeçalho de página ───────────── */
-export function Cabecalho({ titulo, sub, acoes, icon: Icon, tom = 'escuro' }: { titulo: React.ReactNode; sub?: React.ReactNode; acoes?: React.ReactNode; icon?: LucideIcon; tom?: Tom }) {
-  return (
-    <header className="k-cab">
-      {Icon && (
-        <span className={`k-ico k-ico-g tom-${tom}`} aria-hidden>
-          <Icon size={20} strokeWidth={2.1} />
-        </span>
-      )}
-      <div>
-        <h1>{titulo}</h1>
-        {sub && <p>{sub}</p>}
-      </div>
-      {acoes && <div className="k-cab-acoes">{acoes}</div>}
-    </header>
-  );
-}
-
 export function Vazio({ icon: Icon, titulo, texto, acao }: { icon?: LucideIcon; titulo: string; texto?: React.ReactNode; acao?: React.ReactNode }) {
   return (
     <div className="k-vazio">

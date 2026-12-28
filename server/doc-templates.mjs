@@ -66,20 +66,6 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
-function htmlToPlainText(html) {
-  return String(html || '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h1|h2|h3|h4|tr)>/gi, '\n')
-    .replace(/<li[^>]*>/gi, '• ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
 
 function textToHtml(text) {
   return String(text || '')
@@ -375,13 +361,6 @@ function seedDefaultTemplates() {
 
 aoAbrirUnidade(seedDefaultTemplates);
 
-function fillTokens(html, map) {
-  let out = String(html || '');
-  for (const [k, v] of Object.entries(map)) {
-    out = out.split(k).join(v);
-  }
-  return out;
-}
 
 export function registerDocTemplateRoutes(app, { callBYOK }) {
   app.get('/api/doc-templates', (req, res) => {

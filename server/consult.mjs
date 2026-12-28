@@ -3,6 +3,7 @@
  * Pergunta em português → roteia → resposta legível.
  * Camada intel: dossiê multi-API, vínculo CRM, typos, mapa mental.
  */
+import { fold } from './fold.mjs';
 import { PUBLIC_API_CATALOG } from './api-catalog.mjs';
 import { safeFetch } from './net-guard.mjs';
 import { queryDataJudProcess } from './packs.mjs';
@@ -589,12 +590,6 @@ function onlyDigits(s) {
   return String(s || '').replace(/\D/g, '');
 }
 
-function fold(s) {
-  return String(s || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '');
-}
 
 function clip(s, n = 90) {
   const t = String(s || '').replace(/\s+/g, ' ').trim();

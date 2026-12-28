@@ -196,7 +196,7 @@ const cases = {
       const mediaDir=pastaDeMidia(unidadeAtualId());
       fs.mkdirSync(mediaDir,{recursive:true});
       fs.writeFileSync(path.join(mediaDir,'trajectory-valid.png'),Buffer.from(png,'base64'));
-      await turn(verified,'Imagem enviada',{imageDataUrl:'data:image/png;base64,'+png,meta:{imageUrl:'/api/media/trajectory-valid.png'},expected:'Recebi a arte, obrigado. Qual forma de pagamento você prefere?'});
+      await turn(verified,'Imagem enviada',{imageDataUrl:'data:image/png;base64,'+png,meta:{imageUrl:'/api/media/trajectory-valid.png'},expected:'Ficam R$ 100,00 no total, ou R$ 95,00 no Pix. Aceitamos cartão de crédito e débito. Para iniciar, pedimos 50% de sinal.'});
       active.ocr='verified';
     } else {
       active.ocr='inconclusive: Tesseract por+eng unavailable; positive upload is not counted as tested';

@@ -11,6 +11,7 @@
  * 8. APRENDER   — pessoa pode SALVAR o que a busca achou (persistente)
  */
 
+import { fold } from './fold.mjs';
 import { db, uid, aoAbrirUnidade } from './db.mjs';
 
 export const CONSULT_METHOD = {
@@ -45,12 +46,6 @@ const MISS_NUDGES = [
   'Pergunta torta eu engulo; pergunta vazia eu devolvo.',
 ];
 
-function fold(s) {
-  return String(s || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '');
-}
 
 function pick(arr) {
   return arr[Math.floor(Math.random() * arr.length)];

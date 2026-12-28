@@ -2,14 +2,7 @@
  * Cérebro da Consulta: leitura operacional, follow-ups, comandos em PT
  * e continuidade de assunto — sem despejar catálogo.
  */
-
-
-function fold(s) {
-  return String(s || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '');
-}
+import { fold } from './fold.mjs';
 
 function lines(...parts) {
   return parts.filter((p) => p != null && String(p).trim() !== '').join('\n');

@@ -97,6 +97,24 @@ export function clienteVisivel(req, c) {
 
 const lerCliente = (id) => (id ? db.prepare('SELECT id, vendedor_id, atendente_id, setor_id FROM contacts WHERE id = ?').get(id) : null);
 
+export function midiaNoAlcance(req, prefixo) {
+  const nome = req.path.match(/^\/([\w.-]+)$/)?.[1];
+  if (!nome || nome.startsWith('.')) return false;
+  const pessoas = pessoasDoAlcance(req, 'conversas');
+  if (prefixo === '/api/media' && !pessoas) return true;
+  const url = prefixo + '/' + nome;
+  const contatos = db.prepare(`
+    SELECT DISTINCT contact_id FROM messages
+    WHERE CASE WHEN json_valid(meta_json) THEN
+      json_extract(meta_json, '$.imageUrl') = ? OR json_extract(meta_json, '$.audioUrl') = ? OR json_extract(meta_json, '$.fileUrl') = ?
+      ELSE 0 END
+  `).all(url, url, url);
+  return contatos.length > 0 && contatos.every(({ contact_id }) => {
+    const contato = lerCliente(contact_id);
+    return contato && clienteNoModulo(req, 'conversas', contato);
+  });
+}
+
 function contratoVisivel(req, k) {
   if (!k) return true;
   const p = pessoasDoAlcance(req, 'contratos');

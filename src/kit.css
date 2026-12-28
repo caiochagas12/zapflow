@@ -180,12 +180,7 @@
 .k-pil { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 999px; background: var(--t-bg); color: var(--t-fg); font-size: 12px; font-weight: 650; white-space: nowrap; }
 .k-pil > i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
-/* ── Cabeçalho, vazio ── */
-.k-cab { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.k-cab > div:not(.k-cab-acoes) { flex: 1; min-width: 220px; }
-.k-cab h1 { margin: 0; font-size: 26px; font-weight: 750; letter-spacing: -0.03em; }
-.k-cab p { margin: 3px 0 0; color: var(--k-tinta-3); font-size: 13.5px; max-width: 70ch; }
-.k-cab-acoes { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* ── Vazio ── */
 .k-vazio { display: grid; justify-items: center; gap: 8px; padding: 32px 16px; text-align: center; color: var(--k-tinta-3); font-size: 13.5px; }
 .k-vazio strong { color: var(--k-tinta); font-size: 14.5px; }
 .k-vazio p { margin: 0; max-width: 46ch; }

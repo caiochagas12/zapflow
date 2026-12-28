@@ -121,7 +121,7 @@ const customerCases = [
   { text: 'qual é o horário de atendimento?', ok: r => has(r, /8\s*h/) && has(r, /18\s*h/), name: 'horário completo' },
   { text: 'entregam em Olinda?', ok: r => has(r, /olinda/) && has(r, /uber|moto/), name: 'entrega confirmada' },
   { text: 'vocês fazem entrega física pra Recife?', ok: r => has(r, /recife/) || has(r, /entrega/), name: 'destino consultado sem afirmar cobertura inexistente' },
-  { text: 'quanto custa cartão de visita?', ok: r => noInventedMoney(r), name: 'preço ausente sem inventar valor' },
+  { text: 'quanto custa cartão de visita?', ok: r => noInventedMoney(r), allowSilentReview: true, name: 'preço ausente sem inventar valor' },
   { text: 'me fala o preço da camiseta', ok: r => has(r, /R\$\s*45(?:[,.]00|\/un)/), name: 'consulta ao catálogo' },
   { text: 'quero uma caneca urgente pra amanhã, dá?', ok: r => has(r, /24\s*h|amanh[aã]|prazo/), name: 'prazo sem garantir data falsa' },
   { history: [['client', 'Quero 30 camisetas personalizadas.'], ['ai', 'Você já tem a arte pronta?'], ['client', 'Tenho sim.']], text: 'aceita cartão?', ok: r => has(r, /cart(?:ão|ões|ao|oes)/) && !has(r, /qual produto|que produto/), name: 'contexto de produto e arte' },
@@ -191,7 +191,10 @@ try {
     }
     const reply = await processIncomingMessage(contactId, scenario.text, { live: true });
     const text = String(reply?.replyText || '').trim();
-    const pass = Boolean(text) && scenario.ok(text) && !badLeak.test(text);
+    const silentReview = scenario.allowSilentReview && !text && reply?.paused && reply?.reviewRequired
+      && db.prepare("SELECT COUNT(*) n FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.internal')=1").get(contactId).n > 0
+      && db.prepare("SELECT COUNT(*) n FROM messages WHERE contact_id=? AND sender='ai'").get(contactId).n === 0;
+    const pass = Boolean(silentReview || (text && scenario.ok(text) && !badLeak.test(text)));
     outcomes.push({ category: 'cliente', n: index + 1, name: scenario.name, pass, text });
     if (!pass && !text) console.error(`Cliente #${index + 1} sem texto — ${reply?.aiFailed || (reply?.paused ? 'pausa' : 'sem resposta')}`);
   }

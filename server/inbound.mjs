@@ -4,8 +4,7 @@ import { scheduleBackground, runBackground } from './shutdown.mjs';
 // (palavra-chave, boas-vindas, fora do horário) e, se nada bater, a IA.
 import { db, getSetting, setSetting, uid, unidadeAtualId, naUnidade } from './db.mjs';
 import { processIncomingMessage } from './ai.mjs';
-import { getAgentRouting } from './agent-routing.mjs';
-import { classifyScopeReview, reviewInbound, scopeReviewContinuation } from './scope-review.mjs';
+import { classifyScopeReview, reviewInbound, scopeReviewContinuation, isScopeReviewPause, pauseForScopeReview } from './scope-review.mjs';
 import { contatoPorTelefone } from './telefone.mjs';
 import { claimApprovalContinuation, consumeApproval, getApproval, markContinuation, requireApprovalRecovery } from './human-approval.mjs';
 import { finishOperationalSend, operationalGuardrailBlock, reserveOperationalSend, waitOperationalSpacing } from './operational-guardrails.mjs';
@@ -215,6 +214,13 @@ export function pauseAutomation(contactId, hours = getAutoReplyConfig().humanPau
 /** Devolve a conversa para a automação. */
 export function resumeAutomation(contactId) {
   const resumedAt = new Date().toISOString();
+  const pendingCancellation = db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND sender='note'
+    AND json_extract(meta_json,'$.claraCancellationReview')=1 AND rowid > COALESCE((SELECT MAX(rowid) FROM messages
+      WHERE contact_id=? AND sender='human' AND json_extract(meta_json,'$.sent')=1),0) LIMIT 1`).get(contactId,contactId);
+  if (pendingCancellation) {
+    db.prepare('UPDATE contacts SET ai_paused_until=? WHERE id=?').run('9999-12-31T23:59:59.999Z',contactId);
+    return {scopeReviewBlocked:true,reason:'Cancelamento exige revisão humana.'};
+  }
   const review = db.prepare(`
     SELECT rowid, meta_json FROM messages
     WHERE contact_id = ? AND sender = 'note'
@@ -223,8 +229,29 @@ export function resumeAutomation(contactId) {
     ORDER BY rowid DESC LIMIT 1
   `).get(contactId);
   if (!review) {
+    const contact = db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(contactId);
+    const pending = contact?.ai_paused_until && !isScopeReviewPause(contact.ai_paused_until)
+      ? db.prepare(`SELECT rowid,id,body,meta_json FROM messages WHERE contact_id=? AND sender='client'
+          AND rowid > COALESCE((SELECT MAX(rowid) FROM messages WHERE contact_id=? AND sender IN ('ai','human')),0)
+          ORDER BY rowid`).all(contactId,contactId) : [];
+    const simulationFlags = pending.map(m => JSON.parse(m.meta_json || '{}').simulated === true);
+    if (simulationFlags.includes(true) && simulationFlags.includes(false)) {
+      return { scopeReviewBlocked:true, reason:'Mensagens de canais diferentes exigem revisão da equipe.' };
+    }
     db.prepare('UPDATE contacts SET ai_paused_until = NULL WHERE id = ?').run(contactId);
-    return { scopeReview: false, pendingText: '' };
+    const scopeCheck = scopeReviewContinuation(pending);
+    if (scopeCheck.reason) {
+      pauseForScopeReview(contactId,'',scopeCheck.reason,scopeCheck.flaggedMessageIds.at(-1));
+      return {scopeReviewBlocked:true,reason:scopeCheck.reason};
+    }
+    for (const message of pending) {
+      if (pauseClaraCancellationForReview(contactId,message.id,message.body,claraHomologationUnitSelected())) {
+        return {scopeReviewBlocked:true,reason:'Cancelamento exige revisão humana.'};
+      }
+    }
+    const pendingText = getAutoReplyConfig().aiFallback && getSetting('ai_config', {}).autoReply !== false
+      ? pending.map(m => String(m.body || '').trim()).filter(Boolean).join('\n') : '';
+    return {scopeReview:false,pendingText,contextFromRowid:pending[0]?.rowid,simulated:pending.length > 0 && simulationFlags.every(Boolean)};
   }
 
   let reviewMeta = {};
@@ -410,11 +437,13 @@ async function replyWithAi(contactId, text, send, options = {}) {
 
 export async function resumePendingAutomation(contactId, resumed, send) {
   if (resumed?.scopeReviewBlocked) return { resumed: false, scopeReviewBlocked: true, reason: resumed.reason };
-  if (!resumed?.scopeReview || !resumed.pendingText) return { resumed: false };
+  if (!resumed?.pendingText) return { resumed: false };
+  if (claraHomologationUnitSelected() && (!resumed.simulated || !claraHomologationAllowed())) return {resumed:false,blocked:true};
   if (resumed.simulated) {
     const homologation = claraHomologationUnitSelected();
-    if (homologation && !claraHomologationAllowed()) return {resumed:false,blocked:true};
-    const reply = await processIncomingMessage(contactId, resumed.pendingText, { homologation, contextFromRowid: resumed.contextFromRowid, excludeMessageIds: resumed.excludeMessageIds });
+    const reply = homologation
+      ? await replyWithAi(contactId,resumed.pendingText,async()=>({sent:false,simulated:true}),{homologation:true,simulated:true,resumeText:resumed.pendingText,contextFromRowid:resumed.contextFromRowid,excludeMessageIds:resumed.excludeMessageIds})
+      : await processIncomingMessage(contactId, resumed.pendingText, { homologation, contextFromRowid: resumed.contextFromRowid, excludeMessageIds: resumed.excludeMessageIds });
     return { resumed: true, simulated: true, messageId: reply?.messageId || null, aiFailed: reply?.aiFailed || null };
   }
   const reply = await replyWithAi(contactId, resumed.pendingText, send, {
@@ -751,7 +780,7 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   const cfg = getAutoReplyConfig();
   const aiCfg = getSetting('ai_config', {});
   let rule = pickRuleReply({ text: body, name: contact.name, isNew, lastAutoAt: lastAuto.get(`${unidadeAtualId()}:${contact.id}`) });
-  if (rule?.kind === 'boas-vindas' && cfg.aiFallback && aiCfg.autoReply !== false && getAgentRouting().mode === 'single') rule=null;
+  if (rule?.kind === 'boas-vindas' && cfg.aiFallback && aiCfg.autoReply !== false && (aiCfg.provider === 'ollama' || aiCfg.apiKey)) rule=null;
   if (rule) {
     if (rule.kind === 'fora-do-horario') lastAuto.set(`${unidadeAtualId()}:${contact.id}`, Date.now());
     const ruleMsgId = uid('msg');

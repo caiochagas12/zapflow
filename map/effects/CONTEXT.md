@@ -2,7 +2,7 @@
 
 ## Agente e entrada
 
-O fluxo de [entrada](../processes/inbound-to-reply.md) chega a [`processIncomingMessage`](../../server/ai.mjs#L793), que obtém histórico, catálogo e perfis ativos e chama [`initialAgent`](../../server/agent-routing.mjs#L20). [`saveAgentRouting`](../../server/agent-routing.mjs#L9) persiste a escolha. No modo `single`, `initialAgent` fixa o perfil principal; `automatic` mantém heurísticas de nicho e intenção. A seleção abastece prompt, skills, telemetria e `agent_name` persistido. Alterar seleção afeta todos esses consumidores; não cria entrada paralela. Mais: [roteamento](../processes/agent-routing.md), [perfil](../objects/runtime/agent-and-skills.md).
+O fluxo de [entrada](../processes/inbound-to-reply.md) chega a [`processIncomingMessage`](../../server/ai.mjs#L793), que obtém histórico, catálogo e perfis ativos e chama [`initialAgent`](../../server/agent-routing.mjs). [`saveAgentRouting`](../../server/agent-routing.mjs) persiste a escolha. O atendente único só é resolvido quando existe exatamente um perfil ativo correspondente à escolha persistida; não há troca por intenção. A seleção abastece prompt, skills, telemetria e `agent_name` persistido. Alterar seleção afeta todos esses consumidores; não cria entrada paralela. Mais: [roteamento](../processes/agent-routing.md), [perfil](../objects/runtime/agent-and-skills.md).
 
 ## Catálogo e estoque
 

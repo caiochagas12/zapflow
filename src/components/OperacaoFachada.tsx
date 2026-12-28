@@ -109,7 +109,6 @@ export function OperacaoFachada({
   const serie = um?.finance.activitySeries7d?.map((d) => d.receivedBrl) || [];
   const recebido7 = serie.reduce((s, v) => s + v, 0);
   const conv = um?.commercial.conversionRatePct;
-  const totalAgentes = data.agents.length;
 
   return (
     <header className="op-fachada">
@@ -131,7 +130,7 @@ export function OperacaoFachada({
             </button>
           </li>
           <li>
-            <Bot size={13} aria-hidden /> {agentesAtivos} de {totalAgentes} {totalAgentes === 1 ? 'agente ativo' : 'agentes ativos'}
+            <Bot size={13} aria-hidden /> {agentesAtivos === 1 ? 'Atendente ativo' : 'Sem atendente ativo'}
           </li>
           {alertas > 0 && (
             <li className="is-atencao">

@@ -2,6 +2,7 @@
  * Aprendizado automático com evidência — candidatos, não fatos inventados.
  * Transparente, controlável (ativar/desativar) e com filtros rígidos de relevância.
  */
+import { fold } from '../fold.mjs';
 import { db, getSetting, setSetting } from '../db.mjs';
 import { saveLearning, listLearnings } from './memory.mjs';
 import { rebuildKnowledgeGraph } from './graph.mjs';
@@ -15,12 +16,6 @@ const DEFAULT_AUTO_LEARN_CONFIG = {
   lastSummary: null,
 };
 
-function fold(s) {
-  return String(s || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '');
-}
 
 const ORIGIN_LABELS = {
   auto: 'Automático · Mensagens do CRM',
