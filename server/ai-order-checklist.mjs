@@ -22,11 +22,12 @@ function productMentions(text, product) {
 }
 
 function quantityForProduct(customerMessages, product) {
-  const aliases = aliasesFor(product).map((alias) => alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const aliases = aliasesFor(product).filter(alias => !/\d/.test(alias)).map((alias) => alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!aliases.length) return null;
   const aliasesPattern = aliases.length ? `(?:${aliases.join('|')})` : '';
   for (const message of [...customerMessages].reverse()) {
     const body = normalize(typeof message === 'object' ? message?.body : message);
-    const match = body.match(new RegExp(`\\b(\\d{1,3})\\s*(?:unidades?\\s+de\\s+|de\\s+)?${aliasesPattern}\\b`, 'i'));
+    const match = body.match(new RegExp(`\\b(\\d{1,3})\\s*(?:(?:unidades?|folhas?)\\s+(?:de\\s+)?|de\\s+)?${aliasesPattern}\\b`, 'i'));
     if (match) return Number(match[1]);
   }
   return null;
@@ -189,6 +190,12 @@ function isRejectionReply(text) {
 export function catalogAvailabilityReply({ currentText = '', products = [] } = {}) {
   if (isCardAcceptanceQuestion(currentText)) return '';
   const normalized = normalize(currentText);
+  const catalogRequest = /^(?:quais|que) (?:produtos|servicos) (?:(?:voces|vcs|vc) )?(?:fazem|faz|oferecem|vendem|tem|produzem|trabalham com)\b/.test(normalized)
+    || /^(?:(?:pode|podem|poderia) )?(?:(?:me|nos) )?(?:mostrar|mostra|enviar|envia|mandar|manda|ver) (?:o |seu |um )?catalogo\b/.test(normalized);
+  if (catalogRequest) {
+    const names = products.filter(p => p.active !== false && p.active !== 0).map(p => String(p.name || '').trim()).filter(Boolean);
+    return names.length ? 'Trabalhamos com: ' + names.join(', ') + '.' : 'Não tenho um catálogo disponível no momento.';
+  }
   const inquiry = normalized.match(/\b(?:voces\s+|vcs\s+)?(?:faz(?:em|e)?|produz(?:em|e)?|trabalha(?:m)?\s+com|tem|vende(?:m)?)\s+([^?!.]+)\??$/);
   if (!inquiry) return '';
   const subject = inquiry[1].trim();
@@ -204,7 +211,9 @@ export function catalogAvailabilityReply({ currentText = '', products = [] } = {
 export function catalogPriceReply({ currentText = '', contextTexts = [], products = [], companyProfile = {} } = {}) {
   const text = String(currentText || '');
   const normalized = normalize(text);
-  if (!asksCatalogPrice(normalized)) return '';
+  const previous = Array.isArray(contextTexts) ? contextTexts.at(-1) : contextTexts;
+  const contextualPix = text.includes('?') && /^(?:e )?(?:no|via|por|com) pix$/.test(normalized) && asksCatalogPrice(normalize(previous));
+  if (!asksCatalogPrice(normalized) && !contextualPix) return '';
   const customerTexts = [...(Array.isArray(contextTexts) ? contextTexts : [contextTexts]), text].map((value) => String(value || '')).filter(Boolean);
   const context = customerTexts.join('\n');
   const matches = products.filter((product) => productMentions(context, product));

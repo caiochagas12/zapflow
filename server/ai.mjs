@@ -871,7 +871,7 @@ export function knownDeliveryDeadlineReply(text, history, companyProfile) {
   if (!quantity) return 'Qual quantidade de canecas você precisa?';
   const requestedHours = Number(days) * 24;
   const hours = mugDeadlineHours(Number(quantity), companyProfile);
-  if (!hours) return '';
+  if (!hours) return null;
   const customerDeadline = `São ${hours}h após o pagamento do sinal, que é 50% do valor.`;
   if (!days) return customerDeadline;
   if (requestedHours >= hours) return 'Sim.';
@@ -1238,6 +1238,10 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   catch (error) { return pauseForSecurity(error.message); }
 
   const deadlineReply = knownDeliveryDeadlineReply(text, fullHistory, companyProfile);
+  const deliveryCoverageReply = knownDeliveryCoverageReply(text, companyProfile);
+  if (deadlineReply === null && !orderSupport.reply && !deliveryCoverageReply && !approvalId && !approvalContext.pending.length) {
+    return pauseClaraReview(contactId,'Prazo de canecas sem faixa confirmada para a quantidade solicitada. Atendimento pausado.');
+  }
   const imageTurnIsSubmission = Boolean(currentImageDataUrl) && !String(text || '').includes('?');
   const priorCustomerTexts = history
     .filter((message) => message.sender === 'client')
@@ -1310,7 +1314,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     ? checklistReply || 'Recebi a arte, obrigado.'
     : '';
   const missingOrderContextReply = missingOrderContextArtReply(text, hasKnownOrderContext);
-  let directReply = orderSupport.reply || knownDeliveryCoverageReply(text, companyProfile) || deadlineReply || knownCardAcceptanceReply(text, companyProfile) || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || checklistReply || imageReceiptReply;
+  let directReply = orderSupport.reply || deliveryCoverageReply || deadlineReply || knownCardAcceptanceReply(text, companyProfile) || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || checklistReply || imageReceiptReply;
   let claraQuote;
   const orderModule = !approvalId && !approvalContext.pending.length && autonomousOrder && (directReply === closing || /^Confirmando:/i.test(checklistReply)) ? await import('./clara-operational-order.mjs') : null;
   if (orderModule && /^Confirmando:/i.test(checklistReply) && (directReply === checklistReply || orderModule.logisticsChoiceFromText(text))) {
