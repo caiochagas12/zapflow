@@ -32,7 +32,7 @@ try {
   assert.equal(await contato('5566900000202'), undefined, 'fromMe da Z-API ignorado');
 
   // Conversa normal entra, e a resposta reserva (sem chave de IA) não leva aviso interno.
-  await post({ phone: '5566900000203', isGroup: false, fromMe: false, text: { message: 'bom dia, tudo bem?' }, senderName: 'Cliente Real' });
+  await post({ phone: '5566900000203', isGroup: false, fromMe: false, text: { message: 'Voc\u00eas atendem empresas?' }, senderName: 'Cliente Real' });
   const c = await contato('5566900000203');
   assert.ok(c, 'conversa normal entra');
   let msgs = [];
