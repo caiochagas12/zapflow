@@ -180,10 +180,11 @@ try {
   assert.equal(approved.status,200);
   assert.deepEqual(ready(a.order.id),[],'operador sem consentimento não recebe');
   redeDb.prepare('UPDATE rede_avisos_whats SET ativo=1 WHERE user_id=?').run(operator);
-  naUnidade(unit,()=>db.prepare('UPDATE contacts SET ai_paused_until=? WHERE id=?').run('9999-12-31T23:59:59.999Z',a.contact));
+  const { pauseClaraReview } = await import('../server/clara-order-runtime.mjs');
+  naUnidade(unit,()=>pauseClaraReview(a.contact,'Conferência humana do EVAL.'));
   assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);
   assert.deepEqual(ready(a.order.id),[],'revisão pendente não libera aviso');
-  naUnidade(unit,()=>db.prepare('UPDATE contacts SET ai_paused_until=NULL WHERE id=?').run(a.contact));
+  assert.equal((await api('/api/contacts/'+a.contact+'/automation',{unit,method:'POST',body:{paused:false}})).json.aiPausedUntil,null);
   assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);
   assert.deepEqual(ready(a.order.id),[{responsavel_id:operator,status:'simulado',user_id:operator}],'aviso único simulado ao operador após ambos aprovados');
   assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);

@@ -202,6 +202,7 @@ try {
   assert.equal(f.receivedCents,13750);assert.equal(f.outstandingCents,13750);assert.equal(f.depositOutstandingCents,0);
   assert.equal(f.claraPix.status,'confirmed');
   assert.equal((await qr(a.order.id)).status,409,'RECEIVED nao mostra QR');
+  assert.ok(naUnidade(unit,()=>db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.orderClosingHandoff')=1").get(a.contact)),'pausa normal de encerramento não é revisão pendente');
   assert.deepEqual(ready(a.order.id),expected,'Pix após arte aprovada');
   const beforeReplay=snapshot(unit);
   await sync(a.order.id);await naUnidade(unit,()=>pollClaraAsaasSandbox());

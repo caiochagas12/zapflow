@@ -27,7 +27,12 @@ export function recordClaraProductionNotice(orderId) {
   const total = Math.round(Number(order.total_amount)*100);
   if (!entry || !['pending','partial','paid','overdue'].includes(entry.status) || entry.currency !== 'BRL' || entry.refunded_cents !== 0 || entry.amount_cents-entry.discount_cents !== total || entry.paid_cents !== (paid ? intent.amount_cents : 0) || intent.total_cents !== total || intent.amount_cents !== Math.ceil(total/2) || order.deposit_required_cents !== intent.amount_cents || JSON.parse(order.payment_terms_json || '{}').kind !== 'upfront_50') return false;
   const contact = db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(order.contact_id);
-  if (!contact || Date.parse(contact.ai_paused_until) > Date.now()) return false;
+  if (!contact) return false;
+  if (Date.parse(contact.ai_paused_until) > Date.now()) {
+    const note = db.prepare("SELECT rowid,meta_json FROM messages WHERE contact_id=? AND sender='note' ORDER BY rowid DESC LIMIT 1").get(order.contact_id);
+    const meta = JSON.parse(note?.meta_json || '{}');
+    if (meta.orderClosingHandoff !== true || meta.orderId !== orderId || db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND sender='client' AND rowid>? LIMIT 1").get(order.contact_id,note.rowid)) return false;
+  }
   if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND created_at>=? AND json_extract(meta_json,'$.claraCancellationReview')=1").get(order.contact_id,intent.created_at)) return false;
   if (db.prepare('SELECT 1 FROM order_lines WHERE order_id=? AND cancelled_qty>0').get(orderId)) return false;
   try { assertProductionAssetsReady(orderId,'em_producao'); } catch (error) { if (error.statusCode === 409) return false; throw error; }
