@@ -4,13 +4,30 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+const realReception = process.argv.includes('--real-reception');
+if (realReception) {
+  if (fs.existsSync('/.dockerenv')) throw new Error('EVAL de recepção exige Ollama no host local.');
+  process.env.NODE_ENV = 'test';
+  process.env.ZAPFLOW_TEST_MEMORY = '1';
+  delete process.env.TRACKING_PUBLIC_PORT;
+  await import('./lib/test-network-isolation.mjs');
+}
 if (process.env.NODE_ENV !== 'test') throw new Error('Somente EVAL isolado.');
 const disk = process.env.ZAPFLOW_TEST_MEMORY !== '1';
-const realModel = process.argv.includes('--real-model');
+const realModel = realReception || process.argv.includes('--real-model');
 if (realModel && disk) throw new Error('EVAL real exige banco em memória.');
 const modelBase = realModel && fs.existsSync('/.dockerenv') ? 'http://host.docker.internal:11434' : 'http://127.0.0.1:11434';
 if (disk && (!fs.existsSync('/.dockerenv') || !/^\/tmp\/clara-homologation-eval-[\w-]+$/.test(process.env.ZAPFLOW_DATA_DIR || ''))) throw new Error('Disco exige Docker descartável e diretório temporário exclusivo.');
 if (!disk) process.env.ZAPFLOW_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'clara-homologation-eval-'));
+if (realReception) {
+  const temporary = path.resolve(process.env.ZAPFLOW_DATA_DIR);
+  const root = path.resolve(os.tmpdir());
+  process.on('exit',()=>{
+    if (path.dirname(temporary)===root && path.basename(temporary).startsWith('clara-homologation-eval-')) {
+      try { fs.rmSync(temporary,{recursive:true,force:true,maxRetries:3}); } catch {}
+    }
+  });
+}
 process.env.ZAPFLOW_SEED_EXAMPLES = '0';
 process.env.ZAPFLOW_CLARA_HOMOLOGATION_UNIT = 'uni_clara_fixture';
 process.env.HOST = '127.0.0.1';
@@ -21,6 +38,18 @@ await new Promise(resolve => listener.close(resolve));
 const base = 'http://127.0.0.1:' + process.env.PORT;
 const art = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAAAAABVicqIAAAAPUlEQVR4nO3NAQkAAAwDoPUvvbU4HLSA6YFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUTyPxkx2OsrwSn2FgAAAABJRU5ErkJggg==';
 const realFetch = globalThis.fetch;
+const receptionStarted = Date.now();
+const receptionMetrics = [];
+let receptionBlocked = false;
+if (realReception) {
+  try {
+    const tags = await realFetch(modelBase+'/api/tags',{signal:AbortSignal.timeout(10000),redirect:'error'});
+    assert.ok(tags.ok && (await tags.json()).models.some(m=>m.name==='qwen3.5:9b'));
+  } catch {
+    console.error('BLOCKED: Qwen 9B local indisponível, nenhuma pontuação.');
+    process.exit(2);
+  }
+}
 let modelCalls = 0;
 const modelRequests = [];
 const modelResponses = [];
@@ -30,7 +59,24 @@ globalThis.fetch = async (input, init) => {
   if (realModel && url.href === modelBase+'/api/chat') {
     modelCalls++;
     modelRequests.push(JSON.parse(init.body));
-    return realFetch(input,{...init,redirect:'error'});
+    if (!realReception) return realFetch(input,{...init,redirect:'error'});
+    if (receptionMetrics.length >= 30 || Date.now()-receptionStarted>360000) {
+      receptionBlocked=true;
+      throw new Error('Orçamento local do EVAL atingido');
+    }
+    const start=performance.now();
+    const m={ok:false,input:null,output:null,ms:0};
+    receptionMetrics.push(m);
+    try {
+      const response=await realFetch(input,{...init,redirect:'error'});
+      if(response.ok){
+        const data=await response.clone().json();
+        m.ok=Boolean(data.message?.content?.trim());
+        m.input=data.prompt_eval_count??null;
+        m.output=data.eval_count??null;
+      }
+      return response;
+    } finally { m.ms=Math.round(performance.now()-start); }
   }
   if (url.href === 'http://127.0.0.1:11434/api/chat' && modelResponses.length) {
     const body = JSON.parse(init.body);
@@ -38,6 +84,7 @@ globalThis.fetch = async (input, init) => {
     modelRequests.push(body);
     return new Response(JSON.stringify({model:body.model,message:{content:modelResponses.shift()},prompt_eval_count:10,eval_count:5}),{status:200,headers:{'Content-Type':'application/json'}});
   }
+  if (realReception) receptionBlocked=true;
   modelCalls++;
   throw new Error('EVAL não permite conexão externa: '+url.origin);
 };
@@ -65,7 +112,7 @@ const tables = ['orders','order_lines','fin_entries','stock_movements','order_at
 const snapshot = id => naUnidade(id, () => Object.fromEntries(tables.map(t => [t,db.prepare('SELECT * FROM '+t+' ORDER BY rowid').all()])));
 const orders = id => snapshot(id).orders;
 async function setupContact(unit, label) {
-  const result = await api('/api/contacts',{method:'POST',unit,body:{name:'EVAL '+label,phone:'556600000'+String(phoneCounter++)}});
+  const result = await api('/api/contacts',{method:'POST',unit,body:{name:realReception?label:'EVAL '+label,phone:'556600000'+String(phoneCounter++)}});
   assert.equal(result.status,200,JSON.stringify(result)); return result.json.id;
 }
 async function textTurn(unit, id, text) {
@@ -213,6 +260,11 @@ try {
     assert.ok(naUnidade(unit,()=>db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(cancel).ai_paused_until));
     console.log('PASS: retomada de pausa manual com contexto, sem duplicar, cancelamento em revisão silenciosa.');
     if(process.argv.includes('--resume-only'))process.exit(0);
+  }
+  if (realReception) {
+    const {runReception}=await import('./lib/clara-real-reception.mjs');
+    const code=await runReception({unit,principal,other,setupContact,textTurn,db,naUnidade,setSettingDaUnidade,createCatalogProduct,modelRequests,metrics:receptionMetrics,blocked:()=>receptionBlocked,started:receptionStarted});
+    process.exit(code);
   }
   if (realModel) {
     const config={provider:'ollama',model:'qwen3.5:9b',baseUrl:modelBase,autoReply:true};

@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +25,9 @@ assert.equal(dataUrlDaMidia(imageName, 'image/png', imageFolder), imageDataUrl, 
 
 setSetting('ai_config', { provider: 'ollama', model: 'qwen3.5:9b', baseUrl: 'http://127.0.0.1:11434', autoReply: true });
 setSetting('agent_routing', { mode: 'single', primaryAgentId: 'ag_sdr' });
+const {createCatalogProduct}=await import('../server/catalog-v3.mjs');
+createCatalogProduct({name:'Caneca personalizada',price:25,unit:'un',item_type:'service',track_stock:false,category:'Personalizados'});
+setSetting('company_profile',{companyName:'Gráfica Horizonte',serviceRules:'Aceitamos Pix e cartões de crédito e débito. CANECAS: sinal de 50%.'});
 setSetting('auto_reply_rules', { aiDebounceSec: 0 });
 const requestLog = [];
 const fakeFetch = async (url, init) => {
@@ -91,10 +94,10 @@ const artResult = await handleInboundMessage({
   send: async (text) => (artSent.push(text), { sent: true }),
 });
 assert.equal(artResult?.ai, true, 'art upload uses the normal customer IA channel');
-assert.deepEqual(artSent, ['Recebi a arte, obrigado.'], 'a imagem enviada depois de produto e quantidade recebe só a confirmação da arte');
+assert.deepEqual(artSent, ['Ficam R$ 250,00 no total. Aceitamos Pix e cartão de crédito e débito. Para iniciar, pedimos 50% de sinal.'], 'após arte recebida, valor e sinal vêm do catálogo com quantidade confirmada');
 assert.equal(requestLog.length, 2, 'a confirmação não chama o modelo, evitando que ele repita o checklist');
 const simulatedArt = await processIncomingMessage(artContactId, 'Imagem recebida', { imageDataUrl });
-assert.equal(simulatedArt?.replyText, 'Recebi a arte, obrigado.', 'simulação e WhatsApp usam a mesma confirmação determinística');
+assert.equal(simulatedArt?.replyText, artSent[0], 'simulação e WhatsApp usam a mesma cotação determinística');
 assert.equal(requestLog.length, 2, 'a simulação também não chama o modelo para repetir as perguntas');
 
 const visionContactId = uid('cnt');
@@ -115,12 +118,14 @@ await handleInboundMessage({
 assert.deepEqual(visualSent, ['Na imagem, há um quadrado azul e um círculo vermelho sobre fundo branco. Recebi a arte.'], 'responde sobre a foto sem reabrir produto ou quantidade já informados');
 const simulatedVisual = await processIncomingMessage(visionContactId, 'O que aparece nesta imagem?', { imageDataUrl });
 assert.equal(simulatedVisual?.replyText, visualSent[0], 'simulação mantém a mesma descrição sem perguntar de novo produto, quantidade ou arte');
+const beforeConfirmedCalls=requestLog.length;
 const confirmedSent = [];
 await handleInboundMessage({
   phone: '556600000084', name: 'EVAL imagem pergunta visual', text: 'Essa mesma, são 10', waId: 'eval-image-confirmed-quantity',
   send: async (text) => (confirmedSent.push(text), { sent: true }),
 });
 assert.deepEqual(confirmedSent, ['Ficam R$ 250,00 no total.'], 'após a imagem recebida, não pede que o cliente envie a arte novamente');
+assert.equal(requestLog.length,beforeConfirmedCalls,'valor da confirmação da arte calculado sem modelo');
 
 console.log('OK: imagem, contexto de pedido, confirmação visual e preço sem perguntas repetidas.');
 globalThis.fetch = originalFetch;
