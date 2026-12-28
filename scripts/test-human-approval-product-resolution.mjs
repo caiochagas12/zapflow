@@ -80,9 +80,8 @@ try {
   clientMessage('Consegue um desconto para as 10?', 2_000);
   const discount = await processIncomingMessage(contactId, 'Consegue um desconto para as 10?', { live: true });
   assert.ok(discount.approvalRequested);
-  assert.match(discount.replyText, /ainda não está confirmada/i);
-  assert.doesNotMatch(discount.replyText, new RegExp(product.id));
-  assert.doesNotMatch(discount.replyText, new RegExp(similarProduct.id));
+  assert.equal(discount.replyText,null);
+  assert.ok(db.prepare("SELECT id FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.approvalReview')=1").get(contactId));
 
   const approval = getApproval(discount.approvalRequested, contactId);
   assert.equal(approval.request.productId, product.id);

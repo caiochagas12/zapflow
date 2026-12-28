@@ -7,16 +7,36 @@ export function claraAutonomousOrderAllowedInLab() {
 
 const homologationUnit = process.env.ZAPFLOW_CLARA_HOMOLOGATION_UNIT;
 
+export function claraHomologationUnitSelected() {
+  return Boolean(homologationUnit && contextoAtual()?.unidadeId === homologationUnit && !ehUnidadePrincipal());
+}
+
 export function claraHomologationAllowed() {
-  return Boolean(homologationUnit && contextoAtual()?.unidadeId === homologationUnit && !ehUnidadePrincipal()
+  return Boolean(claraHomologationUnitSelected()
     && getSettingDaUnidade('clara_autonomous_order_enabled', false) === true
     && db.prepare('SELECT COUNT(*) n FROM wa_numeros').get().n === 0);
+}
+
+export function pauseClaraReview(contactId, reason, metadata = {}) {
+  const now = new Date().toISOString();
+  db.exec('SAVEPOINT clara_review');
+  try {
+    db.prepare('UPDATE contacts SET ai_paused_until=? WHERE id=?').run('9999-12-31T23:59:59.999Z',contactId);
+    db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'note','Clara',?,?,?)")
+      .run(uid('msg'),contactId,reason,JSON.stringify({claraReview:true,internal:true,...metadata}),now);
+    db.exec('RELEASE clara_review');
+  } catch(error) {
+    db.exec('ROLLBACK TO clara_review');
+    db.exec('RELEASE clara_review');
+    throw error;
+  }
+  return {replyText:null,paused:true,reviewRequired:true,handoffToHuman:true};
 }
 
 const normalize = (value) => String(value || '').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '');
 
 export function pauseClaraCancellationForReview(contactId, messageId, text, homologation = false) {
-  if (!(homologation ? claraHomologationAllowed() : claraAutonomousOrderAllowedInLab())) return false;
+  if (homologation && !claraHomologationAllowed()) return false;
   if (!/\b(?:cancel(?:ar|a|e|amento|ei|ad[oa])|desist(?:i|o|ir|encia|indo)|reembols(?:o|ar|e|ado)|estorn(?:o|ar|e|ado)|devolucao|devolver|devolva|nao quero mais)\b|\b(?:sinal|dinheiro|valor)\b.{0,50}\b(?:de volta|volta)\b/.test(normalize(text))) return false;
   const now = new Date().toISOString();
   db.exec('BEGIN IMMEDIATE');

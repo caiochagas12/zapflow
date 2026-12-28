@@ -47,7 +47,7 @@ def text_to_html(text: str) -> str:
             continue
         if all(ln.startswith("•") or ln.startswith("- ") for ln in lines):
             items = "".join(
-                f"<li>{html.escape(re.sub(r'^[•-]\\s*', '', ln))}</li>" for ln in lines
+                "<li>{}</li>".format(html.escape(re.sub(r'^[•-]\\s*', '', ln))) for ln in lines
             )
             out.append(f'<ul style="margin:6px 0 10px 18px;">{items}</ul>')
         else:

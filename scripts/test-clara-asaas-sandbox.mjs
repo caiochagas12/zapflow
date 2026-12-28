@@ -98,6 +98,7 @@ try {
   }
   for(const id of [principal,unit,other])naUnidade(id,()=>{
     setSettingDaUnidade('clara_autonomous_order_enabled',true);
+    setSettingDaUnidade('auto_reply_rules',{enabled:false,aiFallback:true,aiDebounceSec:0,welcome:{enabled:false},away:{enabled:false},keywords:[]});
     setSettingDaUnidade('clara_pix_homologation_enabled',true);
     setSettingDaUnidade('clara_card_homologation_enabled',true);
     setSettingDaUnidade('clara_pix_homologation_provider','asaas_sandbox');
@@ -117,7 +118,8 @@ try {
   assert.equal(initial.claraPix?.provider,'asaas_sandbox','pedido usa provedor sandbox explicitamente selecionado');
   assert.equal(initial.claraPix.amountCents,13750);
   assert.equal(initial.depositOutstandingCents,13750);
-  assert.match(a.reply,/Asaas Sandbox/);
+  assert.match(a.reply,/Sinal Pix de R\$\s*137,50 aguardando pagamento/);
+  assert.doesNotMatch(a.reply,/\[TESTE\]|simulad|Sandbox/i);
   assert.equal(fixture.calls.length,0,'nenhuma chamada ao provedor na transação do pedido');
   assert.equal((await api('/api/orders/'+a.order.id+'/clara-pix-simulate',{unit,method:'POST',body:{}})).status,409);
   assert.equal((await sync(a.order.id,principal)).status,403);
