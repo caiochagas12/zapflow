@@ -38,7 +38,7 @@ async function api(route, { method = 'GET', body, unit, cookie = true } = {}) {
 const auth = { name:'Owner EVAL', email:'owner@fixture.test', password:'FixturePass123!' };
 const unit = 'uni_clara_fixture', other = 'uni_other_fixture', principal = ID_UNIDADE_PRINCIPAL;
 const now = new Date().toISOString();
-const tables = ['orders','order_lines','fin_entries','fin_entry_payments','stock_movements','order_attachments','clara_pix_intents','avisos'];
+const tables = ['orders','order_lines','fin_entries','fin_entry_payments','stock_movements','order_attachments','clara_pix_intents','avisos','avisos_whats'];
 const snapshot = id => naUnidade(id, () => Object.fromEntries(tables.map(t => [t,db.prepare('SELECT * FROM '+t+' ORDER BY rowid').all()])));
 const orders = id => snapshot(id).orders;
 async function setupContact(unit, label) {
@@ -89,6 +89,7 @@ try {
     assert.equal(feeEntries.length,2);assert.equal(feeEntries.reduce((sum,e)=>sum+e.paid_cents,0),654);
     assert.equal(cards.filter(c=>c.settled_net_cents===13673).length,2);
     assert.equal(cards.filter(c=>c.settled_net_cents===14000).length,1);
+    assert.equal(naUnidade(unit,()=>db.prepare("SELECT COUNT(*) n FROM avisos_whats w JOIN avisos a ON a.id=w.aviso_id WHERE a.tipo='clara_production_ready' AND w.status='simulado'").get().n),2);
     console.log('PASS: cobranças recebidas, saldo e avisos persistiram após reinício; nenhuma chamada ao provedor no restart do EVAL.');
     process.exit(0);
   }
@@ -106,6 +107,11 @@ try {
     setSettingDaUnidade('company_profile',{companyName:'Fixture',serviceRules:'Aceitamos Pix e cartões de crédito e débito. CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1-15 un. 24h; 16-30 un. 48h; 31-100 un. 72h. Desconto via PIX: R$ 5,00 por pedido.'});
     createCatalogProduct({name:'Caneca personalizada',price:28,unit:'un',item_type:'service',track_stock:false,category:'Personalizados'});
   });
+  const operator = redeDb.prepare('SELECT id FROM auth_users WHERE dono=1 AND ativo=1').get().id;
+  redeDb.prepare('INSERT INTO rede_avisos_whats(user_id,telefone,ativo,todos,atualizado_em) VALUES(?,?,1,0,?)').run(operator,'5500000000000',now);
+  naUnidade(unit,()=>setSettingDaUnidade('clara_production_operator_id',operator));
+  const ready = orderId => naUnidade(unit,()=>db.prepare("SELECT a.responsavel_id,w.status,w.user_id FROM avisos a LEFT JOIN avisos_whats w ON w.aviso_id=a.id WHERE a.chave=?").all('clara-production-ready:'+orderId).map(row=>({...row})));
+  const expected = [{responsavel_id:operator,status:'simulado',user_id:operator}];
   const mainBefore=snapshot(principal),otherBefore=snapshot(other);
   const createOrder=async(label,payment='PIX')=>{
     const contact=await setupContact(unit,label);await throughSummary(unit,contact,'Retirada',payment);
@@ -179,9 +185,16 @@ try {
   assert.equal((await financial(a.order.id)).json.claraPix.providerStatus,'UNAVAILABLE');
   assert.equal((await financial(a.order.id)).json.depositOutstandingCents,13750);
   assert.equal((await sync(a.order.id)).json.claraPix.providerStatus,'PENDING');
+  const pixLine=snapshot(unit).order_lines.find(l=>l.order_id===a.order.id);
+  const pixAttachment=snapshot(unit).order_attachments.find(l=>l.order_id===a.order.id);
+  const pixVersion=await api('/api/orders/'+a.order.id+'/lines/'+pixLine.id+'/artwork-versions',{unit,method:'POST',body:{attachmentId:pixAttachment.id}});
+  assert.equal(pixVersion.status,201);
+  assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+pixVersion.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);
+  assert.deepEqual(ready(a.order.id),[],'arte aprovada ainda sem sinal');
   payment.status='CONFIRMED';
   assert.equal((await sync(a.order.id)).json.depositOutstandingCents,13750,'CONFIRMED não é liquidação final');
   assert.equal((await qr(a.order.id)).status,409,'CONFIRMED nao mostra QR');
+  assert.deepEqual(ready(a.order.id),[],'Pix ainda não recebido');
   payment.status='RECEIVED';
   const { pollClaraAsaasSandbox }=await import('../server/clara-pix-homologation.mjs');
   await naUnidade(unit,()=>pollClaraAsaasSandbox());
@@ -189,6 +202,8 @@ try {
   assert.equal(f.receivedCents,13750);assert.equal(f.outstandingCents,13750);assert.equal(f.depositOutstandingCents,0);
   assert.equal(f.claraPix.status,'confirmed');
   assert.equal((await qr(a.order.id)).status,409,'RECEIVED nao mostra QR');
+  assert.ok(naUnidade(unit,()=>db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.orderClosingHandoff')=1").get(a.contact)),'pausa normal de encerramento não é revisão pendente');
+  assert.deepEqual(ready(a.order.id),expected,'Pix após arte aprovada');
   const beforeReplay=snapshot(unit);
   await sync(a.order.id);await naUnidade(unit,()=>pollClaraAsaasSandbox());
   assert.deepEqual(snapshot(unit),beforeReplay);
@@ -275,12 +290,14 @@ try {
   await sync(cardId);assert.equal(noticeCount(),1);
   const moveCard=()=>api('/api/kanban/move',{unit,method:'POST',body:{board:'operational',entityId:cardId,toStage:'em_producao',override:true,overrideReason:'EVAL cartão aprovado'}});
   const artBlocked=await moveCard();assert.equal(artBlocked.status,409);assert.match(artBlocked.json.error,/arte/i);
+  assert.deepEqual(ready(cardId),[],'cartão capturado sem aprovação da arte');
   const cardLine=snapshot(unit).order_lines.find(l=>l.order_id===cardId);
   const cardAttachment=snapshot(unit).order_attachments.find(l=>l.order_id===cardId);
   const version=await api('/api/orders/'+cardId+'/lines/'+cardLine.id+'/artwork-versions',{unit,method:'POST',body:{attachmentId:cardAttachment.id}});
   assert.equal(version.status,201);
   const approval=await api('/api/orders/'+cardId+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}});
   assert.equal(approval.status,200);
+  assert.deepEqual(ready(cardId),expected,'cartão capturado e arte aprovada, sem aguardar liquidação');
   const moved=await moveCard();assert.equal(moved.status,200,JSON.stringify(moved));assert.equal(orders(unit).find(o=>o.id===cardId).op_stage,'em_producao');
   const balance=async()=>{const r=await api('/api/finance/v3/accounts',{unit});assert.equal(r.status,200);return r.json.accounts.reduce((sum,a)=>sum+a.balanceCents,0);};
   const overview=async()=>{const r=await api('/api/finance/v3/overview',{unit});assert.equal(r.status,200);return r.json;};
@@ -289,6 +306,7 @@ try {
   assert.equal(snapshot(unit).fin_entries.filter(e=>e.origin_type==='asaas_card_fee').length,0,'sem taxa antes de RECEIVED');
   cardPayment.status='RECEIVED';
   cf=(await sync(cardId)).json;
+  assert.deepEqual(ready(cardId),expected,'liquidação não duplica aviso');
   assert.equal(cf.claraPix.netReceivedCents,13673,'liquidação deve expor o líquido observado');
   assert.equal(cf.claraPix.feeCents,327);
   const feeEntries=()=>snapshot(unit).fin_entries.filter(e=>e.origin_type==='asaas_card_fee');
@@ -345,6 +363,12 @@ try {
   canceledPayment.status='CONFIRMED';assert.equal((await sync(canceled.order.id)).json.cardCaptured,true);
   await textTurn(unit,canceled.contact,'Quero cancelar e receber meu sinal de volta.');
   assert.equal((await financial(canceled.order.id)).json.cardReview,true);
+  const cancelledLine=snapshot(unit).order_lines.find(l=>l.order_id===canceled.order.id);
+  const cancelledAttachment=snapshot(unit).order_attachments.find(l=>l.order_id===canceled.order.id);
+  const cancelledVersion=await api('/api/orders/'+canceled.order.id+'/lines/'+cancelledLine.id+'/artwork-versions',{unit,method:'POST',body:{attachmentId:cancelledAttachment.id}});
+  assert.equal(cancelledVersion.status,201);
+  assert.equal((await api('/api/orders/'+canceled.order.id+'/artwork/'+cancelledVersion.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);
+  assert.deepEqual(ready(canceled.order.id),[],'cancelamento em revisão não libera aviso');
   canceledPayment.status='RECEIVED';assert.equal((await sync(canceled.order.id)).status,409);
   assert.equal((await financial(canceled.order.id)).json.receivedCents,0);
   const persist=await createOrder('Cartao persistente','Crédito');
