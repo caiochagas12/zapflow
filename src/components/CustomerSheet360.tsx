@@ -124,21 +124,61 @@ export function CustomerSheet360({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  const [deleteError, setDeleteError] = useState('');
+  const deleteLock = React.useRef(false);
+  const deleteDialog = React.useRef<HTMLDialogElement>(null);
+  const deleteTrigger = React.useRef<HTMLButtonElement>(null);
+  const deleteCancel = React.useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!deleteTarget || !deleteDialog.current) return;
+    const dialog = deleteDialog.current;
+    dialog.showModal();
+    return () => { if (dialog.open) dialog.close(); };
+  }, [deleteTarget]);
+  useEffect(() => {
+    if (deleteTarget && !deleting) deleteCancel.current?.focus();
+  }, [deleteTarget, deleting]);
+
+  function cancelDelete() {
+    if (deleteLock.current) return;
+    deleteDialog.current?.close();
+    setDeleteTarget(null);
+    setDeleteError('');
+    deleteTrigger.current?.focus();
+  }
+
   async function deleteClient() {
-    const name = liveContact.name;
-    if (deleting || !window.confirm(`Excluir definitivamente "${name}"? O cadastro e o histórico de conversas serão removidos.`)) return;
+    if (!deleteTarget || deleteLock.current) return;
+    if (deleteTarget.id !== contact.id) {
+      setDeleteError('O cliente selecionado mudou. Cancele e abra a confirmação novamente.');
+      return;
+    }
+    const { id } = deleteTarget;
+    deleteLock.current = true;
     setDeleting(true);
+    setDeleteError('');
     try {
-      const response = await fetch(`/api/contacts/${encodeURIComponent(liveContact.id)}`, { method: 'DELETE' });
+      const response = await fetch('/api/contacts/' + encodeURIComponent(id), { method: 'DELETE' });
       const result = await response.json().catch(() => null);
       if (!response.ok || !result?.ok) throw new Error(result?.error || 'Não foi possível excluir o cliente.');
-      onBack();
-      toast('Cliente excluído.');
-      await reload();
+      if (result.deletedContactId !== id) throw new Error('A resposta não confirmou a exclusão do cliente selecionado.');
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Não foi possível excluir o cliente.');
+      setDeleteError(error instanceof Error ? error.message : 'Não foi possível excluir o cliente.');
+      return;
     } finally {
+      deleteLock.current = false;
       setDeleting(false);
+    }
+    deleteDialog.current?.close();
+    setDeleteTarget(null);
+    onBack();
+    toast('Cliente excluído.');
+    try {
+      await reload();
+    } catch {
+      toast('Cliente excluído, mas não foi possível atualizar a lista.');
     }
   }
   const [printMenuOpen, setPrintMenuOpen] = useState(false);
@@ -441,9 +481,21 @@ export function CustomerSheet360({
             <button type="button" className="btn" onClick={() => { setTab('dados'); setEditing(true); }}>
               <Pencil size={14} /> Editar cliente
             </button>
-            <button type="button" className="btn btn-perigo" disabled={deleting || saving} onClick={() => void deleteClient()}>
+            <button ref={deleteTrigger} type="button" className="btn btn-perigo" disabled={deleting || saving || c.id !== contact.id} onClick={() => setDeleteTarget({ id: c.id, name: c.name })}>
               Excluir cliente
             </button>
+            {deleteTarget && (
+              <dialog ref={deleteDialog} className="cli360-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="cli360-delete-title" aria-describedby="cli360-delete-description" aria-busy={deleting} onCancel={(event) => { event.preventDefault(); cancelDelete(); }}>
+                <span className="cli360-delete-icon" aria-hidden="true"><Trash2 size={22} /></span>
+                <h3 id="cli360-delete-title">Excluir cliente definitivamente?</h3>
+                <p id="cli360-delete-description">O cadastro de <strong>{deleteTarget.name}</strong> e o histórico de conversas serão removidos. Esta ação não pode ser desfeita.</p>
+                {deleteError && <p className="cli360-delete-error" role="alert">{deleteError}</p>}
+                <div className="cli360-delete-actions">
+                  <button ref={deleteCancel} type="button" className="btn btn-acao" disabled={deleting} onClick={cancelDelete}>Cancelar</button>
+                  <button type="button" className="btn btn-perigo" disabled={deleting} onClick={() => void deleteClient()}>{deleting ? 'Excluindo...' : 'Excluir definitivamente'}</button>
+                </div>
+              </dialog>
+            )}
             <div className="cli360-print-wrap">
               <button
                 type="button"
