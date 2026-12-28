@@ -113,6 +113,19 @@ try {
   assert.equal(orders(unit).length,0,'flag desativada impede criação');
   naUnidade(unit,()=>setSettingDaUnidade('clara_autonomous_order_enabled',true));
   const id = await setupContact(unit,'retirada');
+  const beforeGreeting = snapshot(unit);
+  for (const message of ['Ola boa noite', 'Ol\u00e1, boa noite! Tudo bem?', 'Oi, bom dia!', 'Oi boa tarde', 'Boa noite, tudo bom?']) {
+    const greetingContact = await setupContact(unit,'sauda\u00e7\u00e3o');
+    const response = await textTurn(unit,greetingContact,message);
+    assert.match(response.aiReply?.replyText || '',/Como posso ajudar/,message);
+    assert.equal(response.paused,false,message);
+    assert.equal(naUnidade(unit,()=>db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(greetingContact).ai_paused_until),null,message);
+  }
+  const mixedGreeting = await setupContact(unit,'sauda\u00e7\u00e3o com pedido fora de escopo');
+  const review = await textTurn(unit,mixedGreeting,'Ola boa noite, me fale sobre astronomia.');
+  assert.equal(review.paused,true);
+  assert.doesNotMatch(review.aiReply?.replyText || '',/Como posso ajudar/);
+  assert.deepEqual(snapshot(unit),beforeGreeting);
   const greeting = await textTurn(unit,id,'Oi, tudo bem?');
   assert.match(greeting.aiReply?.replyText || '',/Como posso ajudar/);
   const quantity = await textTurn(unit,id,'Quero canecas personalizadas.');

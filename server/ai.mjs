@@ -1293,7 +1293,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     }
   }
   if (homologation && !directReply) {
-    if (/^(?:oi|ol[áa]|bom dia|boa tarde|boa noite)(?:[!.,\s]*(?:tudo bem|tudo bom))?[!.,?\s]*$/i.test(text.trim())) directReply = 'Olá! Como posso ajudar?';
+    if (/^(?:(?:oi|ol[áa])(?:[!.,\s]+(?:bom dia|boa tarde|boa noite))?|bom dia|boa tarde|boa noite)(?:[!.,\s]*(?:tudo bem|tudo bom))?[!.,?\s]*$/i.test(text.trim())) directReply = 'Olá! Como posso ajudar?';
     else {
       directReply = 'Esta simulação exige revisão humana antes de continuar.';
       autoReview = true;
