@@ -45,7 +45,7 @@ import { registerOperacaoRoutes } from './operacao.mjs';
 import { registerChatInternoRoutes } from './chat-interno.mjs';
 import { registerFinanceiroRedeRoutes } from './financeiro-rede.mjs';
 import { registerRelatoriosRedeRoutes } from './relatorios-rede.mjs';
-import { registerAtendimentoRoutes, assumirSeLivre, autorDaMensagem } from './atendimento.mjs';
+import { registerAtendimentoRoutes, autorDaMensagem } from './atendimento.mjs';
 import { registerSetoresRoutes } from './setores.mjs';
 import { registerNotasInternasRoutes, notasComoMensagens } from './notas-internas.mjs';
 import { approvalsAsMessages, recoverInterruptedApprovals, registerHumanApprovalRoutes } from './human-approval.mjs';
@@ -1466,8 +1466,7 @@ app.post('/api/contacts/:id/send', async (req, res) => {
     mid, contact.id, 'human', autor.autorNome || 'Você', text, JSON.stringify({ ...wa, ...autor }), now
   );
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
-  assumirSeLivre(contact.id, req);
-  // O atendente assumiu: a IA e as regras param neste contato por um tempo (configurável).
+  // Resposta humana: a IA e as regras param neste contato por um tempo (configurável).
   const aiPausedUntil = pauseAutomation(contact.id);
   res.json({ ok: true, messageId: mid, aiPausedUntil, ...wa });
 });
@@ -1534,7 +1533,6 @@ app.post('/api/contacts/:id/audio-upload', async (req, res) => {
   db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     mid, contact.id, sender, sender === 'human' ? `${autor.autorNome || 'Sua voz'} (microfone)` : contact.name, 'Áudio gravado no microfone', JSON.stringify(meta), now
   );
-  if (sender === 'human') assumirSeLivre(contact.id, req);
   db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
   res.json({ ok: true, messageId: mid, audioUrl, wa });
 });

@@ -13,7 +13,7 @@ import { ChatInterno, useChatNaoLidas } from './ChatInterno';
 import { FinanceiroRede } from './FinanceiroRede';
 import { RelatoriosRede } from './RelatoriosRede';
 import { WhatsAppRede } from './WhatsAppRede';
-import { espera, FilaRede, PlacarRede, urgencia, type ItemFila, type LinhaPlacar } from './OperacaoRede';
+import { espera, FilaRede, PlacarRede, semAlertasDeDistribuicao, urgencia, type ItemFila, type LinhaPlacar } from './OperacaoRede';
 import { MapaDaUnidade } from './MapaModule';
 import { RedeModule } from './RedeModule';
 import { GestaoModule } from './GestaoModule';
@@ -145,7 +145,7 @@ const GRUPOS: GrupoCentral[] = [
     rotulo: 'Unidades',
     abas: [
       { id: 'unidades', rotulo: 'Visão geral' },
-      { id: 'filas', rotulo: 'Fila de espera' },
+      { id: 'filas', rotulo: 'Aguardando resposta' },
       { id: 'whatsapp', rotulo: 'WhatsApp' },
       { id: 'territorio', rotulo: 'Mapa' },
     ],
@@ -189,8 +189,8 @@ const TITULO: Record<AbaCentral, [string, string]> = {
   inicio: ['Início', ''],
   unidades: ['Unidades', 'Cada unidade numa linha: quem espera, quanto fechou e como vai a meta. As que pedem atenção ficam em cima.'],
   placar: ['Unidades', ''],
-  filas: ['Fila de espera', 'Quem está esperando resposta agora, unidade por unidade.'],
-  whatsapp: ['WhatsApp', 'Os números de cada unidade, quem espera e quem da equipe está online.'],
+  filas: ['Aguardando resposta', 'Conversas aguardando resposta, unidade por unidade.'],
+  whatsapp: ['WhatsApp', 'Conexão dos números e conversas aguardando resposta de cada unidade.'],
   territorio: ['Mapa', 'Onde estão os clientes e a área que cada unidade atende.'],
   gestao: ['Gestão', 'Processos, contratos, dinheiro, equipe, qualidade e carteira de todas as unidades. Clique num número para ver de onde vem.'],
   financeiro: ['Financeiro', 'O caixa das unidades lado a lado: o que entrou, saiu, sobrou e está em aberto.'],
@@ -217,7 +217,7 @@ function useRedeAoVivo() {
       fetch('/api/rede/operacao/fila').then((r) => (r.ok ? r.json() : { itens: [] })),
     ])
       .then(([p, f]) => {
-        setPlacar(p.unidades);
+        setPlacar(semAlertasDeDistribuicao(p.unidades));
         setFila(f.itens);
         setAgora(Date.now());
       })
@@ -707,7 +707,7 @@ function VisaoEmpresa({
                     {fila.length > 4 && (
                       <li>
                         <button type="button" className="ct-mais" onClick={() => onVerFila(u.id)}>
-                          Ver as {fila.length} na fila
+                          Ver as {fila.length} conversas
                         </button>
                       </li>
                     )}
@@ -823,7 +823,7 @@ function Filas({ vivo, unidadeInicial, onAbrirConversaAqui }: { vivo: Vivo; unid
           {ordenadas.map((u) => {
             const itens = porUnidade.get(u.id) || [];
             return (
-              <section key={u.id} className={`ct-kanban-col ${u.id === unidadeInicial ? 'is-destaque' : ''}`} aria-label={`Fila de ${u.nome}`}>
+              <section key={u.id} className={`ct-kanban-col ${u.id === unidadeInicial ? 'is-destaque' : ''}`} aria-label={`Aguardando resposta em ${u.nome}`}>
                 <header>
                   <i style={{ background: u.cor }} aria-hidden />
                   <span>
@@ -856,7 +856,6 @@ function Filas({ vivo, unidadeInicial, onAbrirConversaAqui }: { vivo: Vivo; unid
                           </span>
                           <span className="ct-kanban-msg">{i.trecho}</span>
                           <span className="ct-kanban-pe">
-                            <small className={i.atendente ? '' : 'is-sem'}>{i.meu ? 'Com você' : i.atendente ? `Com ${i.atendente}` : 'Sem atendente'}</small>
                             <span>{abrindo === i.contatoId ? 'Abrindo…' : 'Responder'}</span>
                           </span>
                         </button>

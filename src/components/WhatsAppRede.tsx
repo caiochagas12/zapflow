@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Shuffle, Smartphone } from 'lucide-react';
+import { ArrowUpRight, Smartphone } from 'lucide-react';
 import { abrirUnidade } from '../lib/rede';
-import { minutosDesde, tempoDeEspera, type Pessoa } from './CentralAtendimento';
+import { minutosDesde, tempoDeEspera } from './CentralAtendimento';
 
 // Central da rede → WhatsApp: os números de cada unidade (no ar ou caídos),
-// quem está esperando, os setores e quem da equipe está online.
+// e as conversas aguardando resposta.
 
 type Numero = { id: string; nome: string; cor: string; telefone: string | null; status: string; provedor: string; oficial: boolean; padrao: boolean };
 type Unidade = {
@@ -17,13 +17,7 @@ type Unidade = {
   uf: string;
   numeros: Numero[];
   esperando: number;
-  emAtendimento: number;
-  naFila: number;
   maiorEspera: string | null;
-  finalizadasHoje: number;
-  distribuicao: boolean;
-  equipe: Pessoa[];
-  setores: { id: string | null; nome: string; cor: string; esperando: number; naFila: number }[];
 };
 
 const STATUS: Record<string, [string, string]> = {
@@ -68,8 +62,7 @@ export function WhatsAppRede({ onToast }: { onToast: (m: string) => void }) {
 
   const todos = unidades.flatMap((u) => u.numeros);
   const noAr = todos.filter((n) => n.status === 'connected').length;
-  const soma = (k: 'esperando' | 'emAtendimento') => unidades.reduce((s, u) => s + u[k], 0);
-  const online = new Set(unidades.flatMap((u) => u.equipe.filter((p) => p.online).map((p) => p.id))).size;
+  const aguardando = unidades.reduce((total, u) => total + u.esperando, 0);
   const semNumero = unidades.filter((u) => !u.numeros.length).length;
 
   return (
@@ -84,16 +77,8 @@ export function WhatsAppRede({ onToast }: { onToast: (m: string) => void }) {
           <dt>números no ar</dt>
         </div>
         <div>
-          <dd className="num">{soma('esperando')}</dd>
-          <dt>clientes esperando</dt>
-        </div>
-        <div>
-          <dd className="num">{soma('emAtendimento')}</dd>
-          <dt>em atendimento</dt>
-        </div>
-        <div>
-          <dd className="num">{online}</dd>
-          <dt>pessoas online</dt>
+          <dd className="num">{aguardando}</dd>
+          <dt>Aguardando resposta</dt>
         </div>
       </dl>
 
@@ -122,7 +107,6 @@ export function WhatsAppRede({ onToast }: { onToast: (m: string) => void }) {
       <div className="wr-grade">
         {lista.map((u) => {
           const maior = minutosDesde(u.maiorEspera);
-          const on = u.equipe.filter((p) => p.online);
           return (
             <section key={u.id} className={`wr-cartao ${caida(u) ? 'is-caida' : ''}`} style={{ '--cor': u.cor } as React.CSSProperties}>
               <header>
@@ -172,37 +156,10 @@ export function WhatsAppRede({ onToast }: { onToast: (m: string) => void }) {
                 )}
               </ul>
 
-              <div className="wr-fila">
-                <div className={u.esperando ? 'is-quente' : ''}>
+              <footer className="wr-espera">
+                <span className={u.esperando ? 'is-quente' : ''}>
                   <b>{u.esperando}</b>
-                  <small>esperando</small>
-                </div>
-                <div>
-                  <b>{u.emAtendimento}</b>
-                  <small>em atendimento</small>
-                </div>
-                <div>
-                  <b>{u.finalizadasHoje}</b>
-                  <small>finalizadas hoje</small>
-                </div>
-              </div>
-              <p className={`wr-dist ${u.distribuicao ? 'on' : ''}`}>
-                <Shuffle size={13} /> {u.distribuicao ? 'Distribuição automática ligada' : 'Fila manual (cada um assume)'}
-              </p>
-              {u.setores.length > 1 && (
-                <div className="wr-setores">
-                  {u.setores.map((s) => (
-                    <span key={s.id ?? 'none'} style={{ '--cor': s.cor } as React.CSSProperties}>
-                      {s.nome}
-                      {s.esperando > 0 && <b>{s.esperando}</b>}
-                    </span>
-                  ))}
-                </div>
-              )}
-              <footer>
-                <span>
-                  <i className={`wr-ponto ${on.length ? 'is-on' : ''}`} aria-hidden /> {on.length} de {u.equipe.length} online
-                  {on.length > 0 && <small> · {on.slice(0, 3).map((p) => p.nome.split(' ')[0]).join(', ')}</small>}
+                  <small>Aguardando resposta</small>
                 </span>
                 {maior !== null && u.esperando > 0 && <span className={maior >= 30 ? 'is-atraso' : maior >= 10 ? 'is-aviso' : ''}>espera {tempoDeEspera(maior)}</span>}
               </footer>

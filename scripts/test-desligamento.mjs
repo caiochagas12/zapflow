@@ -8,9 +8,9 @@
  *   node scripts/test-desligamento.mjs
  */
 import assert from 'node:assert/strict';
-import { startTestServer } from './lib/servidor-de-teste.mjs';
+import { startLegacyTestServer } from './lib/servidor-legado-teste.mjs';
 
-const { api, stop, novoCliente } = await startTestServer();
+const { api, stop, novoCliente, legado } = await startLegacyTestServer();
 const ok = async (p, init, c = api) => {
   const r = await c(p, init);
   assert.ok(r.status < 300, `${init?.method || 'GET'} ${p} → ${r.status} ${r.text}`);
@@ -37,6 +37,7 @@ try {
   await ok(`/api/contacts/${cli.id}/vendedor`, { method: 'POST', body: { vendedor_id: vera.id } });
   const conv = (await api('/api/contacts', { method: 'POST', body: { name: 'Conversa da Vera', phone: '5531966660002' } })).json;
   await ok(`/api/contacts/${conv.id}/send`, { method: 'POST', body: { text: 'Oi, aqui é a Vera.' } }, vera.c);
+  legado(A,db=>db.prepare('UPDATE contacts SET atendente_id=?,atendente_nome=?,atendente_em=? WHERE id=?').run(vera.id,'Vera Saindo',new Date().toISOString(),conv.id));
   const modelo = await ok('/api/processos/modelos', { method: 'POST', body: { nome: 'Entrega', dias_uteis: false, etapas: [{ nome: 'Separar', duracao_dias: 2, responsavel_id: vera.id }] } });
   const proc = await ok('/api/processos', { method: 'POST', body: { cliente_id: cli.id, modelo_id: modelo.id, inicio: hoje, responsavel_id: vera.id } });
 

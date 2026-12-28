@@ -1,21 +1,13 @@
-// Multiatendimento: cada conversa pode ter um atendente responsável.
-//
-// - Quem responde uma conversa sem dono vira o responsável por ela.
-// - Dá para assumir, transferir para outra pessoa da unidade ou devolver para a fila.
-// - Sem a ação "ver as conversas de todos", a pessoa só abre as conversas dela
-//   e as que estão na fila (sem dono). O servidor recusa o resto.
-// - Cada mensagem enviada guarda quem escreveu.
-import { db, uid } from './db.mjs';
-import { sendWhatsAppTextUnified } from './whatsapp-dispatcher.mjs';
+// Controle de alcance legado e autoria de mensagens; atribuição de atendimento desativada.
+import { db } from './db.mjs';
 import { redeDb } from './rede.mjs';
 import { formatarNumero, listarNumeros } from './wa-numeros.mjs';
 import { permissoesNaUnidade, temEspecial } from './permissoes.mjs';
 import { atendeFila } from './alcance.mjs';
-import { atendentesDaUnidade, lerEncerramento, listarSetores, setorLiberaPara, textoDeEncerramento } from './setores.mjs';
+import { atendentesDaUnidade, listarSetores, setorLiberaPara } from './setores.mjs';
 
-const agora = () => new Date().toISOString();
 const ROTA_DE_CONVERSA = [
-  /^\/api\/contacts\/([^/]+)\/(messages|send|send-audio|audio-upload|image-upload|pix|followup|automation|notas)(\/|$)/i,
+  /^\/api\/contacts\/([^/]+)\/(messages|send|send-audio|audio-upload|image-upload|pix|followup|automation|notas|ai-retry|approvals)(\/|$)/i,
   /^\/api\/conversas\/([^/]+)\/atendimento$/i,
 ];
 
@@ -35,12 +27,6 @@ export function veTodasAsConversas(req) {
 export function autorDaMensagem(req) {
   if (req.authType === 'session' && req.authUser) return { autorId: req.authUser.id, autorNome: req.authUser.name };
   return { autorId: null, autorNome: 'Integração' };
-}
-
-/** Respondeu uma conversa sem dono: vira o responsável. */
-export function assumirSeLivre(contactId, req) {
-  if (req.authType !== 'session' || !req.authUser) return;
-  db.prepare('UPDATE contacts SET atendente_id = ?, atendente_nome = ?, atendente_em = ? WHERE id = ? AND atendente_id IS NULL').run(req.authUser.id, req.authUser.name, agora(), contactId);
 }
 
 export function registerAtendimentoRoutes(app) {
@@ -80,60 +66,8 @@ export function registerAtendimentoRoutes(app) {
     res.json({ ok: true, atendentes: atendentesDaUnidade(req.unidadeId), setores: listarSetores(), eu: req.authUser?.id || null, veTodas: veTodasAsConversas(req) });
   });
 
-  app.post('/api/conversas/:id/atendimento', async (req, res) => {
-    const c = db.prepare('SELECT id, name, phone, atendente_id, atendente_nome, setor_id, finalizada_em FROM contacts WHERE id = ?').get(req.params.id);
-    if (!c) return res.status(404).json({ error: 'Conversa não encontrada.' });
-    if (req.authType !== 'session' || !req.authUser) return res.status(403).json({ error: 'Disponível só para quem está logado.' });
-    const acao = String(req.body?.acao || '');
-    const todas = veTodasAsConversas(req);
-    const minha = c.atendente_id === req.authUser.id;
-    const t = agora();
-    const definir = (u) => db.prepare('UPDATE contacts SET atendente_id = ?, atendente_nome = ?, atendente_em = ? WHERE id = ?').run(u?.id || null, u?.nome || null, u ? t : null, c.id);
-
-    const daMinhaMao = !c.atendente_id ? todas || setorLiberaPara(c.setor_id, req.authUser.id) : minha || todas;
-    if (acao === 'assumir') {
-      if (c.atendente_id && !minha && !todas) return res.status(403).json({ error: 'Esta conversa já tem atendente.', code: 'CONVERSA_DE_OUTRO' });
-      if (!daMinhaMao) return res.status(403).json({ error: 'Esta conversa está na fila de outro setor.', code: 'CONVERSA_DE_OUTRO_SETOR' });
-      definir({ id: req.authUser.id, nome: req.authUser.name });
-    } else if (acao === 'transferir') {
-      if (c.atendente_id && !minha && !todas) return res.status(403).json({ error: 'Só quem atende a conversa transfere.', code: 'CONVERSA_DE_OUTRO' });
-      const destino = atendentesDaUnidade(req.unidadeId).find((a) => a.id === String(req.body?.userId || ''));
-      if (!destino) return res.status(400).json({ error: 'Essa pessoa não atende nesta unidade.' });
-      definir(destino);
-    } else if (acao === 'liberar') {
-      if (c.atendente_id && !minha && !todas) return res.status(403).json({ error: 'Só quem atende a conversa devolve para a fila.', code: 'CONVERSA_DE_OUTRO' });
-      definir(null);
-    } else if (acao === 'setor') {
-      // Mandar para um setor: a conversa vai para a fila dele.
-      if (!daMinhaMao) return res.status(403).json({ error: 'Só quem atende a conversa muda o setor.', code: 'CONVERSA_DE_OUTRO' });
-      const setorId = req.body?.setorId ? String(req.body.setorId) : null;
-      if (setorId && !db.prepare('SELECT 1 FROM wa_setores WHERE id = ?').get(setorId)) return res.status(400).json({ error: 'Setor não encontrado.' });
-      db.prepare('UPDATE contacts SET setor_id = ?, finalizada_em = NULL WHERE id = ?').run(setorId, c.id);
-      definir(null);
-    } else if (acao === 'finalizar' || acao === 'reabrir') {
-      if (!daMinhaMao) return res.status(403).json({ error: 'Só quem atende a conversa finaliza.', code: 'CONVERSA_DE_OUTRO' });
-      db.prepare('UPDATE contacts SET finalizada_em = ? WHERE id = ?').run(acao === 'finalizar' ? t : null, c.id);
-      // Mensagem de encerramento: só na primeira vez que finaliza, e quem finaliza pode pular (semMensagem).
-      const enc = lerEncerramento();
-      if (acao === 'finalizar' && enc.ligada && !c.finalizada_em && req.body?.semMensagem !== true && c.phone) {
-        const autor = autorDaMensagem(req);
-        const texto = textoDeEncerramento(enc.texto, { cliente: c.name, atendente: c.atendente_nome || autor.autorNome });
-        const wa = await sendWhatsAppTextUnified(c.phone, texto, { typing: false });
-        db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-          uid('msg'),
-          c.id,
-          'human',
-          autor.autorNome || 'Você',
-          texto,
-          JSON.stringify({ ...wa, ...autor, automatica: true, encerramento: true }),
-          agora()
-        );
-        db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(agora(), c.id);
-      }
-    } else {
-      return res.status(400).json({ error: 'Ação inválida.' });
-    }
-    const depois = db.prepare('SELECT atendente_id, atendente_nome, atendente_em, setor_id, finalizada_em FROM contacts WHERE id = ?').get(c.id);
-    res.json({ ok: true, atendenteId: depois.atendente_id, atendenteNome: depois.atendente_nome, atendenteEm: depois.atendente_em, setorId: depois.setor_id, finalizadaEm: depois.finalizada_em });
+  app.post('/api/conversas/:id/atendimento', (req,res) => {
+    if (req.authType !== 'session' || !req.authUser) return res.status(403).json({error:'Disponível só para quem está logado.'});
+    return res.status(410).json({error:'Distribuição de atendimento removida.',code:'ATENDIMENTO_REMOVIDO'});
   });
 }
