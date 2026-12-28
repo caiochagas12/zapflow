@@ -105,7 +105,9 @@ try {
   await turn('Vou retirar na loja.', 'eval-clara-pickup');
 
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE contact_id = ?').get(contactId).n, 0, 'não cria pedido antes de confirmação explícita do resumo');
-  assert.match(sent.at(-1), /verde sálvia/);
+  assert.doesNotMatch(sent.at(-1), /verde sálvia|Instruções recebidas/,'briefing bruto não deve ser enviado ao cliente');
+  const quoteMetadata=JSON.parse(db.prepare("SELECT meta_json FROM messages WHERE contact_id=? AND sender='ai' ORDER BY rowid DESC LIMIT 1").get(contactId).meta_json).claraQuote;
+  assert.match(quoteMetadata.briefing,/verde sálvia/,'briefing original retido internamente antes do aceite');
   await turn('Não, quero 12 canecas.', 'eval-clara-change');
   assert.match(sent.at(-1), /12 unidades.*295,00/);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE contact_id=?').get(contactId).n, 0);
