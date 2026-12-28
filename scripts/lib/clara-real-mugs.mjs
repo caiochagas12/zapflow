@@ -45,7 +45,7 @@ export async function runMugs({unit,principal,other,setupContact,textTurn,photo,
     assert.deepEqual(snap(unit),before,'revisão não cria efeito financeiro ou operacional');
   };
   const preOrder=id=>assert.equal(order(id),undefined,'pedido somente após confirmação explícita');
-  const currency=cents=>(cents/100).toFixed(2).replace('.',',');
+  const currency=cents=>(cents/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
   async function throughSummary(id,n,{changeTo=null}={}){
     await turn(id,'Olá, boa tarde!');
     const q=await turn(id,'Vocês atendem empresas?');
