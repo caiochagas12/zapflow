@@ -137,7 +137,7 @@ db.prepare('UPDATE human_approvals SET id=? WHERE id=?').run(fixtureId, delivery
 const deliveryDecision = approve(deliveryContact, { ...deliveryRequest, id: fixtureId });
 const deliveryAi = ligarIaSimulada({ resposta: JSON.stringify({ kind: 'authorized_reply', approvalId: deliveryDecision.id, terms: deliveryDecision.decision.terms, nextAction: 'none', text: 'R$ 1' }) });
 const deliveryResult = await continueAfterHumanApproval(deliveryDecision.id, async () => ({ sent: false, reason: 'transporte indisponivel' }));
-assert.equal(deliveryResult.ok, true, 'RED_APPROVAL_INTERNAL_METADATA: ' + JSON.stringify(deliveryResult));
+assert.equal(deliveryResult.ok, false, 'RED_APPROVAL_DELIVERY_STATUS: ' + JSON.stringify(deliveryResult));
 const failedDelivery = db.prepare('SELECT rowid, * FROM messages WHERE id = ?').get(deliveryResult.messageId);
 const failedDeliveryMeta = JSON.parse(failedDelivery.meta_json);
 assert.equal(failedDeliveryMeta.approvalDeliveryFailed, true);
@@ -220,6 +220,29 @@ await racing;
 globalThis.fetch = originalFetch;
 assert.equal(raceSent.length, 0);
 assert.equal(getApproval(raceDecision.id).consumedAt, null);
+
+const {criarNumero,editarNumero}=await import('../server/wa-numeros.mjs');
+const approvalNumber=criarNumero({nome:'Fixture approval',cor:'#123456',provedor:'baileys'}).numero.id;
+editarNumero(approvalNumber,{claraPilotMode:'assisted'});
+const pilotContact=contact('Fixture desligamento');
+const pilotClient=client(pilotContact);
+db.prepare("UPDATE contacts SET wa_numero_id=? WHERE id=?").run(approvalNumber,pilotContact);
+db.prepare("UPDATE messages SET meta_json=? WHERE id=?").run(JSON.stringify({numeroId:approvalNumber}),pilotClient);
+const pilotDecision=approve(pilotContact,request(pilotContact).approval);
+const pilotModel=ligarIaSimulada({resposta:()=>{editarNumero(approvalNumber,{claraPilotMode:'off'});return JSON.stringify({kind:'authorized_reply',approvalId:pilotDecision.id,terms:pilotDecision.decision.terms,nextAction:'none'});}});
+let pilotSends=0;
+const pilotResult=await continueAfterHumanApproval(pilotDecision.id,async()=>{pilotSends++;return {sent:true};});
+assert.equal(pilotResult.ok,false,'approval interruption must not report success');
+assert.equal(pilotSends,0);
+assert.equal(getApproval(pilotDecision.id).consumedAt,null);
+recoverInterruptedApprovals();
+assert.equal(getApproval(pilotDecision.id).consumedAt,null);
+if(pilotResult.messageId) {
+  assert.equal((await retryFailedAiTurn(pilotContact,pilotResult.messageId,async()=>{pilotSends++;return {sent:true};})).ok,false);
+  assert.equal(pilotSends,0);
+}
+pilotModel.desligar();
+console.log('PASS approval transport failure and pilot interruption do not report success or consume decision');
 
 const multiContact = contact('Multiplas categorias');
 client(multiContact, 'Quero desconto e um prazo especial');

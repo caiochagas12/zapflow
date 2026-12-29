@@ -589,8 +589,8 @@ registerWhatsAppWebhookRoutes(app, {
 registerNumerosRoutes(app);
 registerAtendimentoRoutes(app);
 registerHumanApprovalRoutes(app, {
-  continueApproval: (approval) => continueAfterHumanApproval(approval.id, (text, numeroId) => {
-    const contact = db.prepare('SELECT phone, wa_numero_id FROM contacts WHERE id = ?').get(approval.contactId);
+  continueApproval: (approval) => continueAfterHumanApproval(approval.id, (text, numeroId, sourceContactId) => {
+    const contact = db.prepare('SELECT phone, wa_numero_id FROM contacts WHERE id = ?').get(sourceContactId || approval.contactId);
     if (!contact) return { sent: false, reason: 'Contato não encontrado.' };
     return sendWhatsAppText(contact.phone, text, { typing: false, numeroId:numeroId || contact.wa_numero_id });
   }),
@@ -2303,8 +2303,8 @@ const mainServer = app.listen(PORT, HOST, () => {
         retomarNumerosDaUnidade(unidadeId);
         runBackground(() => naUnidade(unidadeId, async () => {
           for (const approval of recoverInterruptedApprovals()) {
-            await continueAfterHumanApproval(approval.id, (text, numeroId) => {
-              const contact = db.prepare('SELECT phone, wa_numero_id FROM contacts WHERE id = ?').get(approval.contactId);
+            await continueAfterHumanApproval(approval.id, (text, numeroId, sourceContactId) => {
+              const contact = db.prepare('SELECT phone, wa_numero_id FROM contacts WHERE id = ?').get(sourceContactId || approval.contactId);
               if (!contact) return { sent: false, reason: 'Contato não encontrado.' };
               return sendWhatsAppText(contact.phone, text, { typing: false, numeroId:numeroId || contact.wa_numero_id });
             });

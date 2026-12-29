@@ -93,6 +93,28 @@ try {
   assert.equal((await cmd({tipo:'teste_envios'})).json.envios.length,1,'off A cannot send through B transfer');
   assert.equal((await t.api('/api/contacts/'+destContact+'/automation',{method:'POST',headers:destHeaders,body:{paused:false}})).json.scopeReviewBlocked,true);
   assert.equal((await t.api('/api/whatsapp/numeros/'+create.id+'/desconectar',{method:'POST',headers,body:{}})).status,200);
+  await t.api('/api/settings/auto-reply',{method:'POST',headers:destHeaders,body:{enabled:true,aiFallback:true,aiDebounceSec:0,welcome:{enabled:false},away:{enabled:false},keywords:[]}});
+  await t.api('/api/settings/ai',{method:'POST',headers:destHeaders,body:{provider:'ollama',model:'qwen3.5:9b',baseUrl:'http://127.0.0.1:11434',autoReply:true}});
+  await t.api('/api/company-profile',{method:'PUT',headers:destHeaders,body:{companyName:'Grafica Fixture',whatWeDo:'Canecas personalizadas',serviceRules:'Atendemos empresas e pessoas fisicas.'}});
+  const legacy=(await t.api('/api/whatsapp/numeros',{method:'POST',headers,body:{nome:'Legacy',cor:'#123456',provedor:'baileys'}})).json.numero;
+  assert.equal(legacy.claraPilotMode,null);
+  assert.equal((await t.api('/api/whatsapp/numeros/'+legacy.id+'/conectar',{method:'POST',headers})).status,200);
+  await poll(async()=> (await t.api('/api/whatsapp/numeros',{headers})).json.numeros.find(n=>n.id===legacy.id)?.status==='connected');
+  const legacyCmd=body=>t.api('/api/_teste/wa/'+legacy.id,{method:'POST',headers,body});
+  await legacyCmd({tipo:'teste_receber',telefone:'5531911110222',texto:'Ola',nome:'Fixture Legacy'});
+  const legacyContact=await poll(async()=> (await t.api('/api/contacts',{headers})).json.find(c=>c.phone==='5531911110222'));
+  const legacyTransfer=await t.api('/api/contacts/'+legacyContact.id+'/transferir',{method:'POST',headers,body:{unidade_id:other,motivo:'Fixture legado'}});
+  assert.equal(legacyTransfer.status,200,legacyTransfer.text);
+  const legacyDest=legacyTransfer.json.clienteNoDestino;
+  await t.api('/api/contacts/'+legacyDest+'/automation',{method:'POST',headers:destHeaders,body:{paused:true}});
+  await legacyCmd({tipo:'teste_receber',telefone:'5531911110222',texto:'Ola',nome:'Fixture Legacy'});
+  await poll(async()=>{const r=(await t.api('/api/contacts/'+legacyDest+'/messages?notas=1',{headers:destHeaders})).json; const rows=Array.isArray(r)?r:r?.messages;return rows?.some(m=>m.meta?.automationOrigin?.numeroId===legacy.id);});
+  const beforeLegacy=(await legacyCmd({tipo:'teste_envios'})).json.envios.length;
+  const resumedLegacy=await t.api('/api/contacts/'+legacyDest+'/automation',{method:'POST',headers:destHeaders,body:{paused:false}});
+  assert.notEqual(resumedLegacy.json.scopeReviewBlocked,true,'legacy transfer origin is resolvable');
+  await poll(async()=> (await legacyCmd({tipo:'teste_envios'})).json.envios.length>beforeLegacy);
+  assert.equal((await t.api('/api/whatsapp/numeros/'+legacy.id+'/desconectar',{method:'POST',headers,body:{}})).status,200);
+  console.log('PASS legacy transfer origin resolved on resume');
   console.log('PASS Clara pilot authenticated configuration, restricted operator and other unit refused');
 } finally {t.stop();}
 
