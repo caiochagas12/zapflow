@@ -167,7 +167,7 @@ try {
           await page.goto('/?tab=dashboard');
           await expect(nav).toBeVisible();
         }
-        for (const [nome,titulo] of [['Início operacional','Início'],['Configurações','Integrações'],['Consulta','Consulta']]) {
+        for (const [nome,titulo] of [['Início operacional','Início'],['Configurações','Configurações'],['Consulta','Consulta']]) {
           await dock.getByRole('button',{name:nome,exact:true}).click();
           await expect(page.getByRole('heading',{name:titulo,exact:true,level:1})).toBeVisible();
           await page.goto('/?tab=dashboard');

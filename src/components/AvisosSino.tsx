@@ -105,7 +105,7 @@ export function AvisosSino({ onAbrir }: { onAbrir: (destino: DestinoAviso) => vo
       {aberto && (
         <div className="sino-caixa" role="dialog" aria-label="Avisos">
           <div className="sino-topo">
-            <strong>Avisos</strong>
+            <strong>Notificações</strong>
             <button type="button" className={`btn btn-quieto sino-mini${verWhats ? ' on' : ''}`} onClick={() => setVerWhats(!verWhats)} aria-expanded={verWhats}><MessageCircle size={14} /> No WhatsApp</button>
             {dados.naoLidos > 0 && (
               <button type="button" className="btn btn-quieto sino-mini" onClick={() => marcar()}><CheckCheck size={14} /> Marcar todos como lidos</button>

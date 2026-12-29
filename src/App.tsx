@@ -1357,14 +1357,14 @@ export default function App() {
     carregarAtendimento();
   }, [tab, carregarAtendimento]);
   useEffect(() => {
-    if(tab!=='inbox')return;
+    if(tab!=='inbox'||!mostraPainel||instagramSelected)return;
     const header=document.querySelector<HTMLElement>('.atlas-header');
     const inbox=document.querySelector<HTMLElement>('.atlas-inbox');
     if(!header||!inbox)return;
     const measure=()=>inbox.style.setProperty('--atlas-inbox-header-height', `${header.getBoundingClientRect().height}px`);
     const observer=new ResizeObserver(measure);observer.observe(header);measure();
     return ()=>observer.disconnect();
-  },[tab,data!==null]);
+  },[tab,mostraPainel,instagramSelected]);
   const contatosDaCaixa = useMemo(() => {
     if (atendimento.status !== 'pronto') return [];
     const eu = atendimento.eu;
@@ -1767,7 +1767,7 @@ export default function App() {
   const atlasCustomers = tab === 'customers';
   const atlasInbox = tab === 'inbox';
   const atlasFinance = tab === 'cash';
-  const atlasConnections = tab === 'connections' && (systemSubTab === 'provedores' || systemSubTab === 'construtor');
+  const atlasConnections = tab === 'connections';
   const atlasDashboard = tab === 'dashboard' || atlasOrders || atlasCatalog || atlasCustomers || atlasInbox || atlasFinance || atlasConnections;
   const temaTopo = (
 <div className="topbar-theme-pill" role="group" aria-label="Alternar tema">
@@ -2382,7 +2382,7 @@ export default function App() {
 
         {atlasDashboard && <nav className="atlas-dock" aria-label="Atalhos do painel">
           <button type="button" title="Início operacional" aria-label="Início operacional" onClick={() => setTab('mesa')}><LayoutDashboard size={18} strokeWidth={1.7}/></button>
-          {podeAba('connections') && <button type="button" title="Configurações" aria-label="Configurações" onClick={() => setTab('connections')}><Settings size={18} strokeWidth={1.7}/></button>}
+          {podeAba('connections') && <button type="button" title="Configurações" aria-label="Configurações" onClick={() => {setSystemSubTab('configuracoes');setTab('connections');}}><Settings size={18} strokeWidth={1.7}/></button>}
           {podeNoCargo(eu,'consulta') && <button type="button" title="Consulta" aria-label="Consulta" onClick={() => { setTab('agents'); setAgentsSubTab('consulta'); setShowNewToolForm(false); }}><Bot size={18} strokeWidth={1.7}/></button>}
           <hr aria-hidden/>
           {avisosTopo}
@@ -3970,7 +3970,7 @@ export default function App() {
           />
         )}
 
-        {atlasConnections && <div className="atlas-pedido-titulo"><AtlasRiseTitle text={systemSubTab==='construtor'?'Automação':'Integrações'}/>{acoesTopo}</div>}
+        {atlasConnections && <div className="atlas-pedido-titulo"><AtlasRiseTitle text={systemSubTab==='construtor'?'Automação':systemSubTab==='provedores'?'Integrações':'Configurações'}/>{acoesTopo}</div>}
         {tab === 'connections' && (
           <ConnectionsHub
             instagram={instagramScope||undefined}
