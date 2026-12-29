@@ -46,6 +46,7 @@ import { AudioWave, EnergyBar, RingGauge, SegmentBlocks } from './BentoWidgets';
 import { ThemeSettingsTab } from './ThemeSettingsTab';
 import { GoogleCalendarConnectionPanel } from './GoogleCalendarConnectionPanel';
 import { emitZapFlowSync } from '../lib/liveSync';
+import { InstagramConnectionCard } from './InstagramManual';
 import { copyToClipboard } from '../lib/clipboard';
 
 export type SystemSubTab = 'provedores' | 'unidade' | 'chaves' | 'configuracoes' | 'regras' | 'construtor' | 'travas' | 'tema';
@@ -167,6 +168,7 @@ export function abrirConexoesNaCentral() {
 type Props = {
   /** Editando o padrão de uma empresa (Central › Conexões): só os grupos herdáveis, sem as outras abas. */
   nivelEmpresa?: string;
+  instagram?: {unitId:string;actorId:string;canConnect:boolean};
   onPadraoSalvo?: () => void;
   subTab: SystemSubTab;
   onSubTabChange: (next: SystemSubTab) => void;
@@ -239,6 +241,7 @@ function formatDateShort(iso: string | null) {
 }
 
 export function ConnectionsHub({
+  instagram,
   nivelEmpresa,
   onPadraoSalvo,
   subTab,
@@ -850,6 +853,8 @@ export function ConnectionsHub({
               );
             })}
           </nav>
+
+          {!nivelEmpresa && instagram && <InstagramConnectionCard {...instagram}/>}
 
           {/* WhatsApp: vários números por unidade, cada um com o próprio provedor. */}
           {faixaHeranca}

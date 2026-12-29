@@ -6,6 +6,7 @@
 - [Orçamento comercial](commercial-proposal.md) (verified)
 - [Conversa, mensagem e persistência](conversation-and-message.md) (verified)
 - [Aprovação humana comercial](human-approval.md) (verified)
+- [Instagram manual (MVP offline)](instagram-manual.md) (pending)
 - [Provedor LLM e término da resposta](llm-provider.md) (verified)
 - [Espaço operacional](operations-workspace.md) (verified)
 - [Ativos, personalizações e arte](order-assets.md) (verified)

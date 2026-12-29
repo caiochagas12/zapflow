@@ -6,7 +6,12 @@ import { dismissOnboarding } from './lib/e2e-onboarding.mjs';
 
 const t = await startTestServer({ env: { ZAPFLOW_SEED_EXAMPLES: '0' } });
 let browser;
+const directCounts=new Map();
+const requestPath=url=>new URL(url,'http://fixture.local').pathname.replace(/\/(?:ord_|ct_|cli_|c_)[a-z0-9_-]+/gi,'/:synthetic-id');
+const record=(map,path)=>map.set(path,(map.get(path)||0)+1);
+const total=map=>[...map.values()].reduce((sum,count)=>sum+count,0);
 const ok = async (url, init, api = t.api) => {
+  record(directCounts,requestPath(url));
   const r = await api(url, init);
   assert.ok(r.status < 300, r.text);
   return r.json;
@@ -27,8 +32,22 @@ try {
   const artifactDir = process.env.ZAPFLOW_EVAL_ARTIFACT_DIR;
   const failures = [];
   const metricsByPeriod=new Map();
+  const finish=async ({context,counts,baseline,started},name,wait=false)=>{
+    await context.close();
+    const closed=total(counts);
+    const direct=new Map([...directCounts].map(([k,v])=>[k,v-(baseline.get(k)||0)]).filter(([,v])=>v>0));
+    const elapsed=Date.now()-started;
+    assert.ok(closed+total(direct)<400,'uma jornada sintética isolada não pode esgotar o limite de 400 requisições');
+    console.log('ATLAS_JOURNEY',JSON.stringify({name,elapsedMs:elapsed,browser:closed,direct:total(direct),byRoute:Object.fromEntries(counts),directByRoute:Object.fromEntries(direct)}));
+    if(wait){
+      await new Promise(resolve=>setTimeout(resolve,61000));
+      assert.equal(total(counts),closed,'contexto fechado não continua emitindo requests');
+    }
+  };
   const open = async (api, width, theme, podeRepetir=true) => {
     const context = await browser.newContext({baseURL:t.base,viewport:{width,height:960},reducedMotion:'reduce'});
+    const counts=new Map(),baseline=new Map(directCounts),started=Date.now();
+    context.on('request',r=>{const path=requestPath(r.url());if(path.startsWith('/api/'))record(counts,path)});
     await context.route('**/*',r=>new URL(r.request().url()).origin===t.base?r.continue():r.abort());
     await context.addCookies(api.cookies().split('; ').filter(Boolean).map(pair=>{const i=pair.indexOf('=');return {name:pair.slice(0,i),value:pair.slice(i+1),url:t.base};}));
     const page = await context.newPage();
@@ -42,10 +61,7 @@ try {
       const {retryAfterSeconds}=await first.json();
       assert.ok(podeRepetir&&Number.isInteger(retryAfterSeconds)&&retryAfterSeconds>0&&retryAfterSeconds<=60,'limite real de bootstrap; uma repetição limitada');
       await expect(page.getByRole('button',{name:'Tentar de novo',exact:true})).toBeVisible();
-      await context.close();
-      // A janela real de 60s é compartilhada por IP; fechar a sessão de teste
-      // evita polling durante a espera, sem desativar ou contornar o limite.
-      await new Promise(resolve=>setTimeout(resolve,61000));
+      await finish({context,counts,baseline,started},'retry-'+width+'-'+theme,true);
       return open(api,width,theme,false);
     }
     assert.equal(first.status(),200);
@@ -53,10 +69,10 @@ try {
     const painel=page.getByRole('region',{name:'Painel da unidade'});
     await expect(painel).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
-    return {context,page,painel,errors};
+    return {context,page,painel,errors,counts,baseline,started};
   };
   for (const [width,theme] of [[1917,'light'],[1440,'light'],[1440,'dark'],[390,'light'],[320,'dark']]) {
-    const {context,page,painel,errors}=await open(t.api,width,theme);
+    const journey=await open(t.api,width,theme),{context,page,painel,errors}=journey;
     const filtros=painel.getByRole('group',{name:'Período'});
     await expect(filtros.getByRole('button',{name:'30 dias'})).toHaveAttribute('aria-pressed','true');
     const receita=painel.locator('article').filter({has:page.getByRole('heading',{name:'Receita',exact:true})});
@@ -198,9 +214,9 @@ try {
       await expect(page.getByRole('region',{name:'Lista de conversas'})).toBeVisible();
     }
     assert.deepEqual(errors,[]);
-    await context.close();
+    await finish(journey,'owner-'+width+'-'+theme,width===1440&&theme==='light');
   }
-  const {context,page,painel,errors}=await open(restricted,390,'light');
+  const journey=await open(restricted,390,'light'),{context,page,painel,errors}=journey;
   await expect(painel.getByRole('heading',{name:'Receita'})).toHaveCount(0);
   await expect(painel.getByRole('heading',{name:/Recebido em/})).toHaveCount(0);
   await expect(painel.getByRole('heading',{name:'Consumo de IA'})).toHaveCount(0);
@@ -215,7 +231,7 @@ try {
   assert.deepEqual(errors,[]);
   await page.locator('.moldura,.atlas-header').getByRole('button',{name:'Sair da conta'}).click();
   await expect(page.getByRole('button',{name:'Entrar no ZapFlow'})).toBeVisible();
-  await context.close();
+  await finish(journey,'restricted-390-light');
   assert.deepEqual(failures,[],'RED_ATLAS_CORBEL: estrutura visual aprovada ausente');
   console.log('PASS: painel Corbel, métricas com bootstrap, acesso, navegação, foco, tema e geometria preservados.');
 } finally {

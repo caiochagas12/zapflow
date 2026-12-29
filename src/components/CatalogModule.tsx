@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
   Bot,
@@ -27,6 +27,8 @@ import {
 import { QuandoVendido } from './QuandoVendido';
 import type { BootstrapData } from '../types';
 import { AtlasOrderSegments } from './AtlasNavigation';
+import { CatalogPhotoField, CatalogPhotoImage, readCatalogPhotoFile, type CatalogPhotoDraft } from './CatalogPhoto';
+import { CABECALHO_UNIDADE, unidadeDaAba } from '../lib/unidade-da-aba';
 import { emitZapFlowSync, subscribeZapFlowSync } from '../lib/liveSync';
 
 type CatSubTab = 'itens' | 'estoque' | 'fornecedores' | 'reposicao' | 'movimentacoes';
@@ -121,6 +123,10 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
   const daEmpresa = Boolean(editingProductId && (ov?.products || []).find((p: any) => p.id === editingProductId)?.catalogo_id);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [showAdvancedForm, setShowAdvancedForm] = useState(false);
+  const [photoDraft, setPhotoDraft] = useState<CatalogPhotoDraft>();
+  const [photoSource, setPhotoSource] = useState('');
+  const [photoUnit, setPhotoUnit] = useState('');
+  const [photoError, setPhotoError] = useState('');
 
   // Form produto progressivo
   const [prodForm, setProdForm] = useState({
@@ -145,6 +151,12 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
     variants: [] as { id?: string; name: string; sku: string; price: string; cost: string; stock: string }[],
     components: [] as { component_product_id: string; quantity: string; unit: string; waste_pct: string }[],
   });
+
+  const openedProductForm = useRef<typeof prodForm | null>(null);
+  const setOpenedProductForm = (form: typeof prodForm) => {
+    openedProductForm.current = form;
+    setProdForm(form);
+  };
 
   // Form categorias
   const [newCatName, setNewCatName] = useState('');
@@ -228,10 +240,18 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
   useEffect(() => {
     if (!drawer) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDrawer(null);
+      if (e.key === 'Escape' && !(drawer === 'product_form' && busy)) setDrawer(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, [drawer, busy]);
+
+  useEffect(() => {
+    if (drawer !== 'product_form') {
+      setPhotoDraft(undefined);
+      setPhotoSource('');
+      setPhotoError('');
+    }
   }, [drawer]);
 
   const products: any[] = ov?.products || [];
@@ -273,9 +293,13 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
   // Abre cadastro limpo ou preenchido para edição
   const openProductDrawer = (prod?: any) => {
     if (prod ? !podeEditar : !podeCriar) {toast('Seu cargo não permite esta ação no catálogo.');return;}
+    setPhotoDraft(undefined);
+    setPhotoSource(prod?.photo_url || '');
+    setPhotoUnit(unidadeDaAba());
+    setPhotoError('');
     if (prod) {
       setEditingProductId(prod.id);
-      setProdForm({
+      setOpenedProductForm({
         name: prod.name || '',
         item_type: prod.item_type || 'physical',
         category: prod.category || categories[0]?.name || 'Geral',
@@ -311,7 +335,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
       });
     } else {
       setEditingProductId(null);
-      setProdForm({
+      setOpenedProductForm({
         name: '',
         item_type: 'physical',
         category: categories[0]?.name || 'Geral',
@@ -371,9 +395,17 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!prodForm.name.trim()) return;
+    if (!prodForm.name.trim() || busy || (editingProductId ? !podeEditar : !podeCriar)) return;
+    if (photoDraft !== undefined && (!podeEditar || !photoUnit || photoUnit !== unidadeDaAba())) {
+      setPhotoError('A unidade ou a permissão mudou. Reabra o item antes de salvar a foto.');
+      return;
+    }
     setBusy(true);
+    setPhotoError('');
     try {
+      const photo = photoDraft instanceof File ? await readCatalogPhotoFile(photoDraft) : photoDraft;
+      const photoOnly = !!editingProductId && photo !== undefined && openedProductForm.current === prodForm;
+      const headers = { 'Content-Type': 'application/json', ...(photo !== undefined ? { [CABECALHO_UNIDADE]: photoUnit } : {}) };
       const chosenCategory = prodForm.newCategoryInline.trim() || prodForm.category || 'Geral';
       const payload = {
         name: prodForm.name.trim(),
@@ -417,19 +449,55 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
       };
       const url = editingProductId ? `/api/catalog/v3/products/${editingProductId}` : '/api/catalog/v3/products';
       const method = editingProductId ? 'PATCH' : 'POST';
-      const r = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const out = await r.json();
-      if (!r.ok || !out.ok) {
-        toast(out.error || 'Erro ao salvar item.');
-        return;
+      let savedProduct: any = null;
+      if (!photoOnly) {
+        const r = await fetch(url, {
+          method,
+          headers,
+          body: JSON.stringify(payload),
+        });
+        const out = await r.json();
+        if (!r.ok || !out.ok) {
+          toast(out.error || 'Erro ao salvar item.');
+          return;
+        }
+        savedProduct = out.product;
       }
+      if (photo !== undefined) {
+        const savedId = photoOnly ? editingProductId : savedProduct?.id;
+        if (!savedId) {
+          setDrawer(null);
+          await loadAll(true);
+          toast('Item salvo. Não foi possível localizar o registro para salvar a foto.');
+          return;
+        }
+        setEditingProductId(savedId);
+        if (savedProduct) setPhotoSource(savedProduct.photo_url || '');
+        try {
+          const response = await fetch(`/api/catalog/v3/products/${encodeURIComponent(savedId)}/photo`, {
+            method: 'PUT', headers, body: JSON.stringify({ photo_base64: photo }),
+          });
+          const result = await response.json().catch(() => ({}));
+          if (!response.ok || !result.ok) throw new Error(result.error || 'Não foi possível confirmar a foto.');
+        } catch (err) {
+          const message = (photoOnly ? 'Foto não confirmada. ' : 'Item salvo, mas a foto não foi confirmada. ') + (err instanceof Error ? err.message : 'Tente salvar novamente.');
+          if (savedProduct) {
+            openProductDrawer(savedProduct);
+            setPhotoDraft(photoDraft);
+            setPhotoUnit(photoUnit);
+            await loadAll(true);
+          }
+          setPhotoError(message);
+          toast(message);
+          return;
+        }
+      }
+      setPhotoDraft(undefined);
       setDrawer(null);
       await loadAll(true);
-      toast(editingProductId ? 'Item atualizado no catálogo.' : 'Item criado no catálogo.');
+      toast(photoOnly ? 'Foto atualizada no catálogo.' : editingProductId ? 'Item atualizado no catálogo.' : 'Item criado no catálogo.');
+    } catch {
+      toast('Não foi possível confirmar o salvamento do item.');
     } finally {
       setBusy(false);
     }
@@ -487,7 +555,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
               const stockTone=p.availability==='paused'||p.is_low_stock||(cap&&!cap.unlimited&&cap.producibleUnits===0)?'alert':!p.track_stock?'neutral':'ok';
               const stockTotal=Number(p.stock), stockAvailable=Number(p.available_stock); const showStockBar=p.track_stock&&!cap&&p.available_stock!=null&&Number.isFinite(stockAvailable)&&Number.isFinite(stockTotal)&&stockTotal>0;
               return <article key={p.id} className="atlas-catalog-card">
-                <div className="atlas-catalog-photo"><div className="atlas-catalog-photo-fallback" aria-hidden><Package size={38} strokeWidth={1.2}/><span>{TYPE_LABELS[p.item_type]||'Item'}</span></div>{p.image_url&&<img src={p.image_url} alt={p.name} loading="lazy" onError={e=>{e.currentTarget.hidden=true;}}/>}</div>
+                <div className="atlas-catalog-photo"><div className="atlas-catalog-photo-fallback" aria-hidden><Package size={38} strokeWidth={1.2}/><span>{TYPE_LABELS[p.item_type]||'Item'}</span></div><CatalogPhotoImage localUrl={p.photo_url} externalUrl={p.image_url} alt={p.name}/></div>
                 <div className="atlas-catalog-card-body"><div className="atlas-catalog-card-title"><div><h3 title={p.name}>{p.name}</h3><p>{p.category} · {TYPE_LABELS[p.item_type]||p.item_type}</p></div>{veValores&&<strong>{fmtMoney(p.price)}<small>/{p.unit}</small></strong>}</div>
                   <p className="atlas-catalog-description" title={p.description||undefined}>{p.description||'Sem descrição cadastrada.'}</p>
                   <div className="atlas-catalog-card-meta"><span>{p.sku?`SKU: ${p.sku}`:'Sem SKU'}</span><span className={`atlas-catalog-stock is-${stockTone}`}>{stockText}</span></div>
@@ -1037,19 +1105,20 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
 
       {/* Drawer 1: Cadastro / Edição Progressiva de Produto ou Serviço */}
       {drawer === 'product_form' && (
-        <aside className="proposal-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Cadastro de item" onClick={() => setDrawer(null)}>
+        <aside className="proposal-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Cadastro de item" onClick={() => {if (!busy) setDrawer(null);}}>
           <section className="proposal-drawer" onClick={(e) => e.stopPropagation()}>
             <div className="proposal-drawer-head">
               <div>
                 <span className="proposal-kicker">CATÁLOGO UNIVERSAL</span>
                 <h3>{editingProductId ? 'Editar item' : 'Novo produto ou serviço'}</h3>
               </div>
-              <button type="button" className="btn btn-quieto" aria-label="Fechar" onClick={() => setDrawer(null)}>
+              <button type="button" className="btn btn-quieto" aria-label="Fechar" disabled={busy} onClick={() => setDrawer(null)}>
                 <X size={16} />
               </button>
             </div>
 
             <form className="proposal-fields" onSubmit={handleSaveProduct}>
+              {podeEditar && <CatalogPhotoField localUrl={photoSource} externalUrl={prodForm.image_url} draft={photoDraft} onChange={setPhotoDraft} error={photoError} onError={setPhotoError} disabled={busy}/>}
               {(() => {
                 // Item do catálogo da empresa: nome, categoria e descrição vêm da Central.
                 const v = editingProductId ? (ov?.products || []).find((p: any) => p.id === editingProductId) : null;
@@ -1379,7 +1448,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
               )}
 
               <div className="proposal-drawer-actions">
-                <button type="button" className="btn" onClick={() => setDrawer(null)}>Cancelar</button>
+                <button type="button" className="btn" disabled={busy} onClick={() => setDrawer(null)}>Cancelar</button>
                 <button type="submit" className="btn btn-acao" disabled={busy}>
                   {busy ? 'Salvando...' : editingProductId ? 'Salvar alterações' : 'Criar item'}
                 </button>

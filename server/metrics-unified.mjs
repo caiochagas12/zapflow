@@ -46,7 +46,7 @@ export function computeUnifiedMetrics({
   const sinceIso = `${isoDateDaysAgo(windowDays)}T00:00:00.000Z`;
 
   // 1. Financeiro 3.0 (fonte oficial financeira)
-  const finOverview = computeFinancialOverview({ days: windowDays });
+  const finOverview = computeFinancialOverview({ days: windowDays, period: 'daily' });
   const fs = finOverview.summary || {};
 
   // Série real dos últimos 7 dias (caixa recebido + faturado + saídas) — ZERO valores hardcoded
@@ -57,9 +57,9 @@ export function computeUnifiedMetrics({
   }
   const activitySeries7d = last7Dates.map((date) => {
     const f = finByDate.get(date);
-    const received = Number(f?.inflowRealizedBrl || 0);
-    const billed = Number(f?.inflowForecastBrl || 0) + received;
-    const paidOut = Number(f?.outflowRealizedBrl || 0);
+    const received = Number(f?.realizedInBrl || 0);
+    const billed = Number(f?.forecastInBrl || 0) + received;
+    const paidOut = Number(f?.realizedOutBrl || 0);
     return {
       date,
       label: `${date.slice(8, 10)}/${date.slice(5, 7)}`,

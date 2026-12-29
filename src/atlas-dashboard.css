@@ -717,3 +717,31 @@ html.atlas-theme-transition::view-transition-old(root),html.atlas-theme-transiti
 
 .atlas-connections-shell .atlas-integration-grid .sys-group-card.active .sys-icon-chip{background:var(--atlas-well);color:var(--atlas-text);border-color:var(--atlas-line);}
 .atlas-connections-shell .atlas-integration-grid .sys-group-card.active .sys-group-status{color:var(--atlas-muted);}
+.atlas-inbox .atlas-inbox-filters{display:flex;align-items:center;padding:3px;gap:2px;border-radius:999px;background:var(--atlas-well);min-width:0;}
+.atlas-inbox .atlas-inbox-filters button{border:0;border-radius:999px;background:transparent;color:var(--atlas-muted);padding:6px 5px;white-space:nowrap;flex:1;font:650 11px/1.2 Urbanist,sans-serif;cursor:pointer;}
+.atlas-inbox .atlas-inbox-filters button[aria-pressed=true]{background:var(--atlas-pill);color:var(--atlas-on-pill);}
+.atlas-inbox .atlas-inbox-filters button small{font-size:10px;opacity:.8;}
+.atlas-inbox .atlas-inbox-indicators{display:inline-flex;align-items:center;gap:4px;flex:none;color:var(--atlas-muted);}
+.atlas-inbox .atlas-inbox-unread-dot{width:7px;height:7px;border-radius:50%;background:var(--atlas-pill);display:inline-block;}
+.atlas-inbox .atlas-inbox-row-tags{font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--atlas-muted);}
+.atlas-inbox .atlas-inbox-actions,.atlas-inbox .atlas-inbox-quick-chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center;min-width:0;}
+.atlas-inbox .atlas-inbox-actions{flex-shrink:0;padding:6px 12px;border-bottom:1px solid var(--atlas-line);}
+.atlas-inbox .atlas-inbox-actions .composer-mode-pill,.atlas-inbox .atlas-inbox-quick-chips .composer-mode-pill{display:inline-flex;align-items:center;gap:4px;max-width:100%;font-size:11px;white-space:normal;text-align:left;overflow-wrap:anywhere;}
+.atlas-inbox .atlas-inbox-actions .composer-mode-pill[aria-pressed=true]{background:var(--atlas-pill);color:var(--atlas-on-pill);}
+.atlas-inbox .atlas-inbox-quick{min-width:0;}
+.atlas-inbox .atlas-inbox-quick-chips{max-height:60px;overflow:auto;}
+.atlas-inbox .atlas-inbox-quick-editor{margin:4px 0;padding:8px;border:1px solid var(--atlas-line);border-radius:14px;background:var(--atlas-glass);max-height:160px;overflow:auto;}
+.atlas-inbox .atlas-inbox-quick-edit-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) auto;gap:5px;margin-bottom:5px;align-items:start;}
+.atlas-inbox .atlas-inbox-quick-edit-row input,.atlas-inbox .atlas-inbox-quick-edit-row textarea,.atlas-inbox .atlas-inbox-tag-form input{font:500 12px/1.3 Urbanist,sans-serif;min-width:0;color:var(--atlas-text);background:var(--atlas-glass-2);border:1px solid var(--atlas-line);border-radius:10px;padding:6px 8px;}
+.atlas-inbox .atlas-inbox-quick-tools,.atlas-inbox .atlas-inbox-tag-form{display:flex;flex-wrap:wrap;gap:5px;}
+.atlas-inbox .atlas-inbox-tag-form input{flex:1;min-width:90px;}
+.atlas-inbox .atlas-inbox-profile-section{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-bottom:1px solid var(--atlas-line);min-width:0;}
+.atlas-inbox .atlas-inbox-profile-section>strong{font:700 12px/1.3 Urbanist,sans-serif;}
+.atlas-inbox .atlas-inbox-profile-section small,.atlas-inbox .atlas-inbox-error,.atlas-inbox .atlas-inbox-quick>small{font:500 11px/1.35 Urbanist,sans-serif;color:var(--atlas-muted);overflow-wrap:anywhere;}
+.atlas-inbox .atlas-inbox-tag-list{display:flex;flex-wrap:wrap;gap:4px;}
+.atlas-inbox .atlas-inbox-tag{display:inline-flex;align-items:center;gap:3px;border-radius:999px;background:var(--atlas-well);padding:4px 7px;font:600 11px/1.2 Urbanist,sans-serif;overflow-wrap:anywhere;max-width:100%;}
+.atlas-inbox .atlas-inbox-tag button{border:0;background:transparent;color:inherit;padding:0;line-height:0;cursor:pointer;}
+.atlas-inbox .atlas-inbox-context-row{display:flex;flex-direction:column;gap:2px;padding:6px 0;font-size:12px;overflow-wrap:anywhere;white-space:pre-wrap;}
+.atlas-inbox .atlas-inbox-context-row + .atlas-inbox-context-row{border-top:1px solid var(--atlas-line);}
+@media (max-width:768px){.atlas-inbox .atlas-inbox-actions{padding:5px 8px;gap:4px;}.atlas-inbox .atlas-inbox-actions .composer-mode-pill,.atlas-inbox .atlas-inbox-quick-chips .composer-mode-pill{font-size:10.5px;padding:4px 6px;}.atlas-inbox .atlas-inbox-quick-editor{max-height:120px;}.atlas-inbox .atlas-inbox-quick-edit-row{grid-template-columns:minmax(0,1fr) auto;}.atlas-inbox .atlas-inbox-quick-edit-row textarea{grid-column:1;grid-row:2;}.atlas-inbox .atlas-inbox-quick-edit-row button{grid-column:2;grid-row:1/3;}.atlas-inbox .atlas-inbox-quick-tools .btn{font-size:11px;min-height:28px;}}
+.atlas-inbox .atlas-inbox-action-error{padding:4px 12px;color:var(--atlas-muted);font:600 11px/1.35 Urbanist,sans-serif;}

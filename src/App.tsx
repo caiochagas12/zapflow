@@ -1,5 +1,7 @@
+import { InstagramChannelSwitcher, InstagramManualInbox } from './components/InstagramManual';
 import './atlas-dashboard.css';
 import { AtlasNavigation, AtlasRiseTitle } from './components/AtlasNavigation';
+import { InboxActions, InboxFilters, InboxIndicators, InboxProfileContext, InboxQuickReplies, InboxTags, useInboxOrganization, type InboxFilter } from './components/InboxOrganization';
 import { flushSync } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -320,6 +322,9 @@ export default function App() {
   const [consultPrompt, setConsultPrompt] = useState('');
   const [selectedContactId, setSelectedContactId] = useState<string>('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messagesLoadedFor, setMessagesLoadedFor] = useState('');
+  const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all');
+  const [readIntent, setReadIntent] = useState<{ id: string } | null>(null);
   const [retryingAiMessageId, setRetryingAiMessageId] = useState<string | null>(null);
   const [decidingApprovalId, setDecidingApprovalId] = useState<string | null>(null);
   const [approvalDrafts, setApprovalDrafts] = useState<Record<string, string>>({});
@@ -761,6 +766,17 @@ export default function App() {
 
   const rede = useRede();
   const eu = useEu();
+  const instagramScope=rede.carregado && eu.carregado && !!authUser?.id && !!rede.unidadeAtual?.id && eu.pessoa?.id===authUser.id && eu.unidadeId===rede.unidadeAtual.id && !eu.verComo && (eu.dono || (eu.alcance.conversas==='unidade' && podeNoCargo(eu,'conversas','ver')))
+    ? {unitId:rede.unidadeAtual!.id,actorId:authUser!.id,canConnect:eu.dono,canEdit:eu.dono||podeNoCargo(eu,'conversas','editar')} : null;
+  const [instagramChannelScope,setInstagramChannelScope]=useState<string|null>(null);
+  const instagramScopeKey=instagramScope?instagramScope.unitId+':'+instagramScope.actorId:null;
+  const instagramSelected=!!instagramScopeKey && instagramChannelScope===instagramScopeKey;
+  useEffect(()=>{if(tab!=='inbox')setInstagramChannelScope(null)},[tab]);
+  useEffect(()=>{setInstagramChannelScope(prev=>prev===instagramScopeKey?prev:null)},[instagramScopeKey]);
+  const inboxScope = (authUser?.id || '') + ':' + (rede.unidadeAtual?.id || '') + ':' + (eu.verComo?.id || '');
+  const inboxOrganization = useInboxOrganization(inboxScope, tab === 'inbox' && !instagramSelected && !!authUser && eu.carregado && podeNoCargo(eu,'conversas'));
+  const inboxMetadata = useMemo(() => new Map((inboxOrganization.items || []).map(item => [item.contactId,item])), [inboxOrganization.items]);
+  const canOrganizeInbox = eu.carregado && !eu.verComo && podeNoCargo(eu, 'conversas','editar');
   // Recarrega as permissões a cada login (antes rodava só ao abrir a página: quem entrava
   // pela tela de login ficava sem cargo carregado e via o menu inteiro).
   useEffect(() => {
@@ -1142,6 +1158,7 @@ export default function App() {
   const versaoContatosRef = useRef('');
   useEffect(() => {
     openContactRef.current = selectedContactId;
+    setMessagesLoadedFor('');
     // Trocou de conversa: o texto fica guardado com o cliente para quem foi escrito.
     if (conversaDoCampoRef.current !== selectedContactId) {
       const r = trocarConversa(rascunhosRef.current, conversaDoCampoRef.current, composerTextRef.current, selectedContactId);
@@ -1158,7 +1175,10 @@ export default function App() {
       const res = await fetch(`/api/contacts/${cid}/messages?notas=1`);
       if (!res.ok) return; // mantém o que já está na tela em vez de quebrar o .map com um objeto de erro
       const list = await res.json();
-      if (cid === openContactRef.current && Array.isArray(list)) setMessages(list);
+      if (cid === openContactRef.current && Array.isArray(list)) {
+        setMessages(list);
+        setMessagesLoadedFor(cid);
+      }
     } catch {
       // Falha de rede: mantém as mensagens que já estão na tela.
     }
@@ -1253,14 +1273,14 @@ export default function App() {
 
   useEffect(() => {
     // Só quem abre Conversas lê o histórico (os outros cargos levariam 403 à toa).
-    if (selectedContactId && podeAba('inbox')) loadMessages(selectedContactId);
+    if (selectedContactId && !instagramSelected && podeAba('inbox')) loadMessages(selectedContactId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedContactId, eu.carregado]);
+  }, [selectedContactId, eu.carregado, instagramSelected]);
 
   // Conversas ao vivo: com a aba Conversas aberta, busca mensagens e lista de contatos a cada 4 s
   // (e na hora em que a janela volta ao foco). Antes só atualizava com F5.
   useEffect(() => {
-    if (tab !== 'inbox' || !authUser) return;
+    if (tab !== 'inbox' || !authUser || instagramSelected) return;
     let busy = false;
     let voltas = 0;
     const tick = async () => {
@@ -1281,7 +1301,10 @@ export default function App() {
         }
         if (msgsRes?.ok && cid === openContactRef.current) {
           const list = await msgsRes.json();
-          if (Array.isArray(list)) setMessages((prev) => (JSON.stringify(prev) === JSON.stringify(list) ? prev : list));
+          if (Array.isArray(list)) {
+            setMessages((prev) => (JSON.stringify(prev) === JSON.stringify(list) ? prev : list));
+            setMessagesLoadedFor(cid);
+          }
         }
       } catch {
         // rede caiu: tenta de novo no próximo ciclo
@@ -1298,7 +1321,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onVisible);
     };
-  }, [tab, authUser]);
+  }, [tab, authUser, instagramSelected]);
 
   useEffect(() => {
     if (tab !== 'connections') return;
@@ -1346,6 +1369,7 @@ export default function App() {
     if (atendimento.status !== 'pronto') return [];
     const eu = atendimento.eu;
     return (data?.contacts || []).filter((c) => {
+      if (inboxOrganization.items !== null && !inboxMetadata.has(c.id)) return false;
       // Sem "ver as conversas de todos": só as minhas e as da fila.
       if (!atendimento.veTodas && c.atendente_id && c.atendente_id !== eu) return false;
       // Fila de setor com gente fixa: só quem atende nele.
@@ -1353,10 +1377,10 @@ export default function App() {
       if (!atendimento.veTodas && !c.atendente_id && setor && setor.membros.length && !setor.membros.includes(eu || '')) return false;
       return true;
     });
-  }, [data, atendimento]);
+  }, [data, atendimento, inboxOrganization.items, inboxMetadata]);
   const conversaAutorizada = contatosDaCaixa.some((c) => c.id === selectedContactId);
   const filteredContacts = useMemo(() => {
-    const list = contatosDaCaixa;
+    const list = !inboxOrganization.items || inboxFilter === 'all' ? contatosDaCaixa : contatosDaCaixa.filter(c => inboxMetadata.get(c.id)?.[inboxFilter]);
     const q = contactSearch.trim().toLowerCase();
     if (!q) return list;
     return list.filter(
@@ -1366,9 +1390,27 @@ export default function App() {
         telefoneCasaComBusca(c.phone, q) ||
         (c.dossier?.pain || '').toLowerCase().includes(q)
     );
-  }, [contatosDaCaixa, contactSearch]);
+  }, [contatosDaCaixa, contactSearch, inboxFilter, inboxOrganization.items, inboxMetadata]);
+  const inboxCounts = {
+    all: contatosDaCaixa.length,
+    unread: contatosDaCaixa.filter(c=>inboxMetadata.get(c.id)?.unread).length,
+    resolved: contatosDaCaixa.filter(c=>inboxMetadata.get(c.id)?.resolved).length
+  };
+  const selectedInboxMetadata = inboxMetadata.get(selectedContactId);
+  const observedInboxCursor = messagesLoadedFor === selectedContactId && !!selectedInboxMetadata &&
+    (selectedInboxMetadata.latestInboundId === null || messages.some(m=>m.contact_id===selectedContactId && m.sender==='client' && m.id===selectedInboxMetadata.latestInboundId));
+  useEffect(()=>{
+    if(!readIntent)return;
+    if(readIntent.id!==selectedContactId || tab!=='inbox' || instagramSelected){setReadIntent(null);return;}
+    if(!canOrganizeInbox || !selectedInboxMetadata || inboxOrganization.saving)return;
+    if(window.matchMedia('(max-width: 768px)').matches && !mobileConversationOpen)return;
+    if(!selectedInboxMetadata.unread){setReadIntent(null);return;}
+    if(!observedInboxCursor)return;
+    setReadIntent(null);
+    void inboxOrganization.patch(selectedContactId,{read:true,latestInboundId:selectedInboxMetadata.latestInboundId});
+  },[readIntent,selectedContactId,tab,instagramSelected,canOrganizeInbox,selectedInboxMetadata,observedInboxCursor,mobileConversationOpen,inboxOrganization.saving,inboxOrganization.patch]);
   // A lista desenha 60 conversas e traz mais ao rolar (10 mil de uma vez travava a tela).
-  const paginaConversas = useAosPoucos(filteredContacts, 60, [contactSearch]);
+  const paginaConversas = useAosPoucos(filteredContacts, 60, [contactSearch,inboxFilter]);
 
   const handleSendAudio = async () => {
     if (!selectedContact || !composerText.trim()) {
@@ -2375,7 +2417,9 @@ export default function App() {
 
         {/* TELA 1: CONVERSAS — Inbox Pro em 3 colunas (com painel direito recolhível + foto + gravar voz) */}
         {atlasInbox && <div className="atlas-pedido-titulo atlas-inbox-title"><AtlasRiseTitle text="Conversas"/>{acoesTopo}</div>}
-        {tab === 'inbox' && (
+        {tab==='inbox' && instagramScope && <InstagramChannelSwitcher {...instagramScope} selected={instagramSelected} blocked={recordingMic||sending||sendingAudio||inboxOrganization.saving} onSelect={selected=>{if(selected)setReadIntent(null);setInstagramChannelScope(selected?instagramScopeKey:null)}}/>}
+        {tab==='inbox' && instagramSelected && instagramScope && <InstagramManualInbox {...instagramScope}/>}
+        {tab === 'inbox' && !instagramSelected && (
           <div className="miolo-flush atlas-inbox">
             <div className={`prontuario-grid ${showContactPanel && conversaAutorizada ? '' : 'sem-ficha'} ${mobileConversationOpen && conversaAutorizada ? 'mostra-conversa' : ''} ${mobileConversationOpen && mobileContactPanelOpen && conversaAutorizada ? 'mostra-ficha' : ''}`}>
               {/* COLUNA 1: lista única de conversas */}
@@ -2413,6 +2457,8 @@ export default function App() {
                     />
                     <Search size={14} style={{ position: 'absolute', left: 11, top: 12, color: 'var(--tinta-3)', pointerEvents: 'none' }} />
                   </div>
+                  {inboxOrganization.items !== null && <InboxFilters value={inboxFilter} onChange={setInboxFilter} counts={inboxCounts}/>}
+                  {inboxOrganization.failure && !selectedInboxMetadata && <small className="atlas-inbox-error" role="alert">{inboxOrganization.failure} <button className="btn btn-quieto" type="button" onClick={()=>void inboxOrganization.refresh()}>Atualizar</button></small>}
                 </div>
 
                 {showNewContact && (
@@ -2434,6 +2480,7 @@ export default function App() {
                           setNewContactPhone('');
                           setShowNewContact(false);
                           await loadBootstrap();
+                          await inboxOrganization.refresh();
                           setSelectedContactId(created.id);
                           showToast('Contato salvo');
                         }
@@ -2454,6 +2501,7 @@ export default function App() {
                       className={`fio-item ${selectedContactId === c.id ? 'active' : ''}`}
                       onClick={() => {
                         setSelectedContactId(c.id);
+                        setReadIntent({id:c.id});
                         setMobileConversationOpen(true);
                         setMobileContactPanelOpen(false);
                         // No celular, a conversa aberta ocupa a tela: rola até ela para o campo de digitar ficar visível.
@@ -2469,10 +2517,12 @@ export default function App() {
                           <span className="selo" style={{ fontSize: 10.5, padding: '2px 7px', flexShrink: 0 }}>
                             {todasEtapasComerciais.find((s) => s.id === c.stage)?.label || c.stage}
                           </span>
+                          <InboxIndicators metadata={inboxMetadata.get(c.id)}/>
                         </div>
                         <span className="fio-preview">
                           {c.dossier?.pain || c.phone}
                         </span>
+                        {!!inboxMetadata.get(c.id)?.tags.length && <span className="fio-preview atlas-inbox-row-tags">{inboxMetadata.get(c.id)?.tags.join(' · ')}</span>}
                         {c.wa_numero_id && atendimento.numeros.length > 1 && (
                           <span className="fio-atendimento">
                             <span className="fila-cor" style={{ background: atendimento.numeros.find((n) => n.id === c.wa_numero_id)?.cor || 'var(--tinta-3)' }} aria-hidden="true" />
@@ -2568,6 +2618,8 @@ export default function App() {
                       </div>
                     </div>
 
+                    {selectedInboxMetadata && <InboxActions metadata={selectedInboxMetadata} canEdit={canOrganizeInbox} saving={inboxOrganization.saving} observed={observedInboxCursor} onPatch={body=>void inboxOrganization.patch(selectedContactId,body)}/>}
+                    {selectedInboxMetadata && inboxOrganization.failure && <small className="atlas-inbox-action-error" role="alert">{inboxOrganization.failure}</small>}
                     {showPixBar && (
                       <div className="pix-drawer">
                         <div style={{ flex: '1 1 130px' }}>
@@ -2738,6 +2790,7 @@ export default function App() {
                         }}
                       />
 
+                      {!eu.verComo && <InboxQuickReplies key={inboxScope} canEdit={canOrganizeInbox} canDraft={eu.carregado && podeNoCargo(eu,'conversas','criar') && sendMode!=='nota' && !recordingMic} onInsert={text=>{if(conversaDoCampoRef.current!==selectedContactId)return;setComposerText(prev=>prev.trim()?prev+' '+text:text);requestAnimationFrame(()=>composerRef.current?.focus());}}/>}
                       {recordingMic ? (
                         <div className="rec-bar">
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -2912,6 +2965,8 @@ export default function App() {
                       </div>
                     </div>
 
+                    {selectedInboxMetadata && <InboxTags key={selectedContact.id} metadata={selectedInboxMetadata} canEdit={canOrganizeInbox} saving={inboxOrganization.saving} onPatch={body=>inboxOrganization.patch(selectedContact.id,body)}/>}
+                    <InboxProfileContext key={inboxScope+':'+selectedContact.id} contactId={selectedContact.id}/>
                     <div className="ficha-acoes-row">
                       <button className="btn" type="button" style={{ padding: 0, minHeight: 36 }} title="Cobrar Pix" aria-label="Cobrar Pix" onClick={() => { setMobileContactPanelOpen(false); setShowPixBar((v) => !v); }}>
                         <QrCode size={15} />
@@ -3914,6 +3969,7 @@ export default function App() {
         {atlasConnections && <div className="atlas-pedido-titulo"><AtlasRiseTitle text={systemSubTab==='construtor'?'Automação':'Integrações'}/>{acoesTopo}</div>}
         {tab === 'connections' && (
           <ConnectionsHub
+            instagram={instagramScope||undefined}
             subTab={systemSubTab}
             onSubTabChange={setSystemSubTab}
             initialGroup={systemGroup}

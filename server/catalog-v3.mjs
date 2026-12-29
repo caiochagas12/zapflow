@@ -117,6 +117,12 @@ export function initCatalogV3Schema() {
   }
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS catalog_product_photos (
+      product_id TEXT PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+      sha256 TEXT NOT NULL CHECK(length(sha256) = 64),
+      bytes BLOB NOT NULL CHECK(typeof(bytes) = 'blob' AND length(bytes) BETWEEN 1 AND 3145728)
+    );
+
     CREATE TABLE IF NOT EXISTS catalog_categories (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL UNIQUE,
@@ -597,8 +603,10 @@ export function hydrateProduct(row) {
       ? available !== null && available <= Number(row.min_stock ?? 5)
       : false;
 
+  const { photo_revision: photoRevision, ...product } = row;
   return {
-    ...row,
+    ...product,
+    photo_url: photoRevision ? `/api/catalog/v3/products/${encodeURIComponent(row.id)}/photo?v=${photoRevision}` : '',
     price,
     cost: effectiveCost,
     marginBrl,
@@ -617,7 +625,7 @@ export function hydrateProduct(row) {
 
 export function getProductDetailed(id) {
   const row = db
-    .prepare('SELECT p.*, s.name as supplier_name FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = ?')
+    .prepare('SELECT p.*, s.name as supplier_name, f.sha256 as photo_revision FROM products p LEFT JOIN suppliers s ON s.id = p.supplier_id LEFT JOIN catalog_product_photos f ON f.product_id = p.id WHERE p.id = ?')
     .get(id);
   return hydrateProduct(row);
 }
@@ -636,9 +644,10 @@ export function listCatalogProducts({ type = null, category = null, search = '',
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = db
     .prepare(
-      `SELECT p.*, s.name as supplier_name
+      `SELECT p.*, s.name as supplier_name, f.sha256 as photo_revision
        FROM products p
        LEFT JOIN suppliers s ON s.id = p.supplier_id
+       LEFT JOIN catalog_product_photos f ON f.product_id = p.id
        ${where}
        ORDER BY p.created_at DESC`
     )

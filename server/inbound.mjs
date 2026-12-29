@@ -211,6 +211,18 @@ export function pauseAutomation(contactId, hours = getAutoReplyConfig().humanPau
   return until;
 }
 
+function lastAnsweredRow(contactId, fromRowid = 0) {
+  return db.prepare(`SELECT COALESCE(MAX(rowid),0) AS rowid FROM messages
+    WHERE contact_id=? AND rowid>=? AND sender IN ('ai','human')
+    AND NOT (sender='ai' AND COALESCE(json_extract(meta_json,'$.aiFailed'),0)=1
+      AND json_extract(meta_json,'$.humanApprovalId') IS NULL
+      AND COALESCE(json_extract(meta_json,'$.deliveryAmbiguous'),0)<>1
+      AND COALESCE(json_extract(meta_json,'$.ambiguous'),0)<>1)
+    AND NOT (sender='human' AND COALESCE(json_extract(meta_json,'$.sent'),1)=0
+      AND COALESCE(json_extract(meta_json,'$.ambiguous'),0)<>1)
+  `).get(contactId,fromRowid).rowid;
+}
+
 /** Devolve a conversa para a automação. */
 export function resumeAutomation(contactId) {
   const resumedAt = new Date().toISOString();
@@ -233,8 +245,8 @@ export function resumeAutomation(contactId) {
     const claraReview = db.prepare("SELECT json_extract(meta_json,'$.claraReview') AS is_review FROM messages WHERE contact_id=? AND sender='note' ORDER BY rowid DESC LIMIT 1").get(contactId)?.is_review === 1;
     const pending = contact?.ai_paused_until && (!isScopeReviewPause(contact.ai_paused_until) || claraReview)
       ? db.prepare(`SELECT rowid,id,body,meta_json FROM messages WHERE contact_id=? AND sender='client'
-          AND rowid > COALESCE((SELECT MAX(rowid) FROM messages WHERE contact_id=? AND sender IN ('ai','human')),0)
-          ORDER BY rowid`).all(contactId,contactId) : [];
+          AND rowid > ?
+          ORDER BY rowid`).all(contactId,lastAnsweredRow(contactId)) : [];
     const simulationFlags = pending.map(m => JSON.parse(m.meta_json || '{}').simulated === true);
     if (simulationFlags.includes(true) && simulationFlags.includes(false)) {
       return { scopeReviewBlocked:true, reason:'Mensagens de canais diferentes exigem revisão da equipe.' };
@@ -270,15 +282,16 @@ export function resumeAutomation(contactId) {
   const contextFromRowid = Number(reviewMeta.contextFromRowid) || db.prepare(`
     SELECT MAX(rowid) AS rowid FROM messages WHERE contact_id = ? AND sender = 'client' AND rowid < ?
   `).get(contactId, review.rowid)?.rowid || review.rowid;
-  const lastReplyRowid = db.prepare(`
-    SELECT MAX(rowid) AS rowid FROM messages
-    WHERE contact_id = ? AND rowid >= ? AND sender IN ('ai', 'human')
-  `).get(contactId, contextFromRowid)?.rowid || 0;
+  const lastReplyRowid = lastAnsweredRow(contactId, contextFromRowid);
   const pending = db.prepare(`
     SELECT id, body, meta_json FROM messages
     WHERE contact_id = ? AND sender = 'client' AND rowid >= ? AND rowid > ?
     ORDER BY rowid
   `).all(contactId, contextFromRowid, lastReplyRowid);
+  const simulationFlags = pending.map(m => JSON.parse(m.meta_json || '{}').simulated === true);
+  if (simulationFlags.includes(true) && simulationFlags.includes(false)) {
+    return { scopeReviewBlocked:true, reason:'Mensagens de canais diferentes exigem revisão da equipe.' };
+  }
   const scopeCheck = scopeReviewContinuation(pending);
   const resumablePending = scopeCheck.reason ? scopeCheck.safeMessages : pending;
   const pendingText = resumablePending.map((message) => String(message.body || '').trim()).filter(Boolean).join('\n');
@@ -455,14 +468,17 @@ export async function resumePendingAutomation(contactId, resumed, send) {
     const reply = homologation
       ? await replyWithAi(contactId,resumed.pendingText,async()=>({sent:false,simulated:true}),{homologation:true,simulated:true,resumeText:resumed.pendingText,contextFromRowid:resumed.contextFromRowid,excludeMessageIds:resumed.excludeMessageIds})
       : await processIncomingMessage(contactId, resumed.pendingText, { homologation, contextFromRowid: resumed.contextFromRowid, excludeMessageIds: resumed.excludeMessageIds });
-    return { resumed: Boolean(reply?.replyText || reply?.scheduled), simulated: true, messageId: reply?.messageId || null, aiFailed: reply?.aiFailed || null };
+    return { resumed: Boolean(reply?.replyText || reply?.scheduled), simulated: true, scheduled: Boolean(reply?.scheduled), messageId: reply?.messageId || null, aiFailed: reply?.aiFailed || null };
   }
   const reply = await replyWithAi(contactId, resumed.pendingText, send, {
     resumeText: resumed.pendingText,
     contextFromRowid: resumed.contextFromRowid,
     excludeMessageIds: resumed.excludeMessageIds,
   });
-  return { resumed: Boolean(reply?.replyText || reply?.scheduled), simulated: false, scheduled: Boolean(reply?.scheduled), messageId: reply?.messageId || null, aiFailed: reply?.aiFailed || null };
+  const delivery = reply?.messageId && db.prepare("SELECT json_extract(meta_json,'$.sent') AS sent FROM messages WHERE id=? AND contact_id=?").get(reply.messageId,contactId);
+  const sent = delivery?.sent === 1;
+  return { resumed: Boolean(sent || reply?.scheduled), simulated: false, scheduled: Boolean(reply?.scheduled), messageId: reply?.messageId || null,
+    aiFailed: reply?.aiFailed || (reply?.replyText && !sent ? 'Envio da resposta não confirmado; a equipe deve conferir a conversa.' : null) };
 }
 
 function clientTurnBefore(contactId, createdAt, excludedMessageId = '', beforeRowId = null) {
