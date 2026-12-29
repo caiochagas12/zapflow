@@ -17,3 +17,7 @@ verified: 2026-12-16
 Após o build, execute `node scripts/e2e-commercial-dartes.mjs` para percorrer o fluxo em memória no Chromium e pela API.
 
 [Fluxo comercial](../../server/commercial-workflow.mjs) · [Contratos](../../server/contratos.mjs) · [Tela de propostas](../../src/components/ProposalsModule.tsx)
+
+A aba Clientes usa a projeção somente leitura customerPurchases do bootstrap: disponível para acesso aos módulos Clientes e Funil, interseção do alcance de ambos, e só pedidos vinculados por contact_id com pelo menos uma linha efetiva não cancelada. A data local da última compra válida define ativo (< clientes.inativo_dias) ou inativo (>=), inclusive pedido aberto antigo; configuração por unidade, padrão 60. Não altera contatos, ciclo da carteira, contratos, processos, pagamentos ou conversas, nem dispara reativação. [EVAL](../../scripts/test-customer-purchase-status.mjs).
+
+Os KPIs de compradores usam a mesma projeção autorizada: asOfDate é a data local da unidade; firstPurchaseDate é a menor data local de pedido válido. Novos compradores são os de primeira compra no mês local; recompra é a proporção com orderCount >= 2 entre compradores selecionados (base vazia: zero); inativos usam o universo autorizado. Sem métrica financeira. [EVAL KPI](../../scripts/test-customer-purchase-kpis.mjs).
