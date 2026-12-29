@@ -120,7 +120,7 @@ export function registrarEvento({ clienteId = null, entidade, tipo, resumo = '',
   return ev.id;
 }
 
-// Quem quer saber dos eventos (as regras "quando → então"). O ouvinte não pode
+// Quem quer saber dos eventos de domínio. O ouvinte não pode
 // demorar nem gravar aqui dentro: o evento pode estar no meio de uma transação.
 const ouvintes = [];
 export function aoRegistrarEvento(fn) {

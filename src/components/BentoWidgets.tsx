@@ -148,7 +148,7 @@ export function EnergyBar({
   percent?: number;
   color?: string;
 }) {
-  const p = Math.max(8, Math.min(100, percent));
+  const p = Math.max(0, Math.min(100, percent));
   return (
     <div className="bento-energy" aria-hidden="true">
       <div className="bento-energy-scale">
@@ -157,9 +157,7 @@ export function EnergyBar({
         <span>100%</span>
       </div>
       <div className="bento-energy-track">
-        <div className="bento-energy-fill" style={{ width: `${p}%` }}>
-          <span className="bento-energy-notch" />
-        </div>
+        <div className="bento-energy-fill" style={{ width: `${p}%`, backgroundColor: color }} />
       </div>
     </div>
   );

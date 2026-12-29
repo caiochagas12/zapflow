@@ -16,7 +16,7 @@ try{
  });
  const evidence=atlasEvidenceDir(), failures=[];
  browser=await chromium.launch(process.platform==='win32'?{channel:'chrome',headless:true}:{headless:true});
- const cases=[['Conexões','.atlas-integrations-summary'],['Esta unidade','.au-card'],['API e chaves','.sys-keys-grid .sys-col'],['Conta e sistema','.sys-profile-card'],['Regras de trabalho','.rdt .cab-bloco'],['Travas','.sys-guards .sys-guard-card'],['Tema','.theme-section-card']];
+ const cases=[['Conexões','.atlas-integrations-summary'],['Esta unidade','.au-card'],['API e chaves','.sys-keys-grid .sys-col'],['Conta e sistema','.sys-profile-card'],['Regras de trabalho','.rdt .cab-bloco'],['Calendário e campos','.atlas-calendar-fields'],['Travas','.sys-guards .sys-guard-card']];
  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
    const context=await browser.newContext({baseURL:t.base,viewport:{width,height:900},reducedMotion:'reduce'});
    await context.route('**/*',r=>new URL(r.request().url()).origin===t.base?r.continue():r.abort());
@@ -36,13 +36,17 @@ try{
    await page.screenshot({path:join(evidence,'notifications-'+width+'.png')});
    if(payload.naoLidos>0&&width===1440){await pop.getByRole('button',{name:'Marcar todos como lidos'}).click();await expect.poll(async()=>(await api('/api/avisos')).naoLidos).toBe(0);}
    await page.keyboard.press('Escape');await expect(pop).toBeHidden();
-   await page.locator('#atlas-mais').click();await page.locator('#atlas-menu').getByRole('button',{name:'Automação',exact:true}).click();
-   await expect(page.getByRole('heading',{name:'Automação',exact:true})).toBeVisible();
+   await page.locator('#atlas-mais').click();const menu=page.locator('#atlas-menu');await expect(menu.getByRole('button',{name:'Integrações',exact:true})).toBeVisible();if(await menu.getByRole('button',{name:'Automação',exact:true}).count()!==0)failures.push(width+': RED_MENU_AUTOMATION_PRESENT');await menu.getByRole('button',{name:'Integrações',exact:true}).click();
+   await expect(page.getByRole('heading',{name:'Integrações',exact:true})).toBeVisible();
    await dock.getByRole('button',{name:'Configurações',exact:true}).click();
    const tabs=page.getByRole('tablist',{name:'Módulos do sistema'});
-   if(await tabs.getByRole('tab',{name:'Conta e sistema'}).getAttribute('aria-selected')!=='true')failures.push(width+': gear keeps Automation');
+   if(await tabs.getByRole('tab',{name:'Tema',exact:true}).count()!==0)failures.push(width+': obsolete theme tab');
+   if(await tabs.getByRole('tab',{name:'Conta e sistema'}).getAttribute('aria-selected')!=='true')failures.push(width+': gear keeps Integrations');
+   if(await tabs.getByRole('tab',{name:'Construtor',exact:true}).count()!==0)failures.push(width+': RED_SETTINGS_CONSTRUTOR_PRESENT');
    for(const [label,selector] of cases){
-     await tabs.getByRole('tab',{name:label,exact:label!=='Travas'}).click();
+     const tab= tabs.getByRole('tab',{name:label,exact:label!=='Travas'});
+     if(label==='Calendário e campos' && await tab.count()===0){failures.push(width+': RED_SETTINGS_CALENDAR_FIELDS_MISSING');continue;}
+     await tab.click();
      const card=page.locator(selector).first();await expect(card).toBeVisible();
      const shell=await page.locator('.app-shell').getAttribute('class');
      if(!shell.includes('atlas-connections-shell'))failures.push(width+': '+label+' lacks Corbel shell');
@@ -59,7 +63,6 @@ try{
      }
      if(label==='Esta unidade')await expect(page.getByLabel('Nome da unidade')).toBeVisible();
      if(label==='Travas')await expect(page.getByText('Pausar os robôs',{exact:true})).toBeVisible();
-     if(label==='Tema')await expect(page.getByRole('button',{name:'Restaurar padrão'})).toBeVisible();
      if(label==='API e chaves')await expect(page.getByRole('button',{name:'Nova chave'})).toBeVisible();
      const over=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
      if(over)failures.push(width+': '+label+' horizontal overflow');

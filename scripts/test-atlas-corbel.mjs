@@ -194,8 +194,10 @@ try {
         await expect(page.locator('form.kb-new-order')).toBeVisible();
         await page.goto('/?tab=dashboard');
         await expect(nav).toBeVisible();
-        for (const [nome,destino] of [['Orçamentos','proposals'],['Automação','connections'],['Integrações','connections']]) {
+        for (const [nome,destino] of [['Orçamentos','proposals'],['Integrações','connections']]) {
           await mais.click();
+          await expect(menu.getByRole('button',{name:nome,exact:true})).toBeVisible();
+          await expect(menu.getByRole('button',{name:'Automação',exact:true})).toHaveCount(0);
           await menu.getByRole('button',{name:nome,exact:true}).click();
           await expect(page).toHaveURL(new RegExp('tab='+destino));
           if(nome !== 'Orçamentos') await expect(page.getByRole('heading',{name:nome,exact:true,level:1})).toBeVisible();

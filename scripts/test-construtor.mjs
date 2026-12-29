@@ -1,6 +1,6 @@
 /**
  * V2 Fase 2 (Construtor): calendário da empresa/unidade, campos próprios,
- * regras "quando → então" e salvar processo como modelo.
+ * salvar processo como modelo.
  *   node scripts/test-construtor.mjs
  */
 import assert from 'node:assert/strict';
@@ -18,7 +18,6 @@ const soma = (d, n) => {
   x.setUTCDate(x.getUTCDate() + n);
   return x.toISOString().slice(0, 10);
 };
-const drenar = () => ok('/api/construtor/regras-rodar', { method: 'POST', body: {} });
 try {
   const cli = await ok('/api/contacts', { method: 'POST', body: { name: 'Joana Prado', phone: '5531944443333' } });
 
@@ -71,78 +70,8 @@ try {
 
   // ── Regras ───────────────────────────────────────────────────────────
   const site = await ok('/api/processos/modelos', { method: 'POST', body: { nome: 'Site', dias_uteis: false, etapas: [{ nome: 'Briefing', duracao_dias: 3 }, { nome: 'Layout', duracao_dias: 5 }] } });
-  const reg = (await ok('/api/construtor/regras')).funil.map((f) => f.id);
-  assert.equal((await api('/api/construtor/regras', { method: 'POST', body: { nome: 'x', gatilho: { tipo: 'etapa.concluida' }, acoes: [] } })).status, 400, 'precisa de ação');
-  assert.equal((await api('/api/construtor/regras', { method: 'POST', body: { nome: 'x', gatilho: { tipo: 'nada' }, acoes: [{ tipo: 'avisar' }] } })).status, 400);
-  const r1 = await ok('/api/construtor/regras', {
-    method: 'POST',
-    body: {
-      nome: 'Briefing pronto',
-      gatilho: { tipo: 'etapa.concluida', modelo_id: site.id, etapa: 'brief' },
-      acoes: [
-        { tipo: 'avisar', para: 'gestores', texto: '{cliente} terminou {etapa} em {processo}' },
-        { tipo: 'atividade', texto: 'Ligar para {primeiro_nome} sobre o layout' },
-        { tipo: 'funil', etapa: reg[2] },
-        { tipo: 'mensagem', texto: 'Oi {primeiro_nome}! O briefing do {processo} ficou pronto.' },
-      ],
-    },
-  });
-  const pSite = await ok('/api/processos', { method: 'POST', body: { cliente_id: cli.id, modelo_id: site.id, inicio: hoje } });
-  const pOutro = await ok('/api/processos', { method: 'POST', body: { cliente_id: cli.id, modelo_id: m5.id, inicio: hoje } });
-  await ok(`/api/processos/${pOutro.id}/etapas/${pOutro.etapas[0].id}/acao`, { method: 'POST', body: { acao: 'concluir' } });
-  await drenar();
-  assert.equal((await ok(`/api/construtor/regras/${r1.id}/execucoes`)).execucoes.length, 0, 'outro modelo não dispara');
-  await ok(`/api/processos/${pSite.id}/etapas/${pSite.etapas[0].id}/acao`, { method: 'POST', body: { acao: 'concluir' } });
-  await drenar();
-  const ex = (await ok(`/api/construtor/regras/${r1.id}/execucoes`)).execucoes;
-  assert.equal(ex.length, 1);
-  assert.ok(ex[0].resultado.every((x) => x.ok), JSON.stringify(ex[0].resultado));
-  const boot = await ok('/api/bootstrap');
-  const c2 = boot.contacts.find((c) => c.id === cli.id);
-  assert.equal(c2.stage, reg[2], 'mudou no funil');
-  assert.ok(JSON.parse(c2.dossier_json).checklist.some((t) => t.text === 'Ligar para Joana sobre o layout'), 'atividade com variáveis');
-  const msgs = await ok(`/api/contacts/${cli.id}/messages`);
-  assert.ok(msgs.some((m) => m.agent_name === 'Regra: Briefing pronto' && /Oi Joana! O briefing do PR-\d+ · Site ficou pronto\./.test(m.body)));
-  const av = await ok('/api/avisos');
-  assert.ok(av.avisos.some((a) => a.tipo === 'regra' && /Joana Prado terminou Briefing em PR-/.test(a.texto)));
-  assert.ok((await ok(`/api/contacts/${cli.id}/linha-do-tempo?limite=200`)).itens.some((x) => x.tipo === 'regra.executada'));
-
-  // Campo mudou → abre processo; regra não dispara regra.
-  const r2 = await ok('/api/construtor/regras', { method: 'POST', body: { nome: 'Premium ganha onboarding', gatilho: { tipo: 'campo.alterado', campo_id: plano.id, valor: 'Premium' }, acoes: [{ tipo: 'processo', modelo_id: site.id }] } });
-  const r3 = await ok('/api/construtor/regras', { method: 'POST', body: { nome: 'Processo novo', gatilho: { tipo: 'processo.criado' }, acoes: [{ tipo: 'atividade', texto: 'Conferir {processo}' }] } });
-  const antes = (await ok(`/api/processos?cliente=${cli.id}`)).processos.length;
-  await ok(`/api/campos/cliente/${cli.id}`, { method: 'PUT', body: { valores: { [plano.id]: 'Premium' } } });
-  await drenar();
-  assert.equal((await ok(`/api/processos?cliente=${cli.id}`)).processos.length, antes + 1, 'Premium abriu o processo');
-  assert.equal((await ok(`/api/construtor/regras/${r3.id}/execucoes`)).execucoes.length, 0, 'o processo aberto pela regra não dispara outra regra');
-  await ok('/api/processos', { method: 'POST', body: { cliente_id: cli.id, titulo: 'Avulso', inicio: hoje } });
-  await drenar();
-  assert.equal((await ok(`/api/construtor/regras/${r3.id}/execucoes`)).execucoes.length, 1, 'processo aberto por pessoa dispara');
-  assert.equal((await ok(`/api/construtor/regras/${r2.id}/execucoes`)).execucoes.length, 1);
-
-  // Tempo: prazo chegando em 3 dias. Roda uma vez só.
-  const r4 = await ok('/api/construtor/regras', { method: 'POST', body: { nome: 'Lembrete de prazo', gatilho: { tipo: 'prazo.chegando', modelo_id: site.id, dias: 3 }, acoes: [{ tipo: 'avisar', para: 'responsavel', texto: '{etapa} vence {data}' }] } });
   const pTempo = await ok('/api/processos', { method: 'POST', body: { cliente_id: cli.id, modelo_id: site.id, inicio: hoje } });
   assert.equal(pTempo.etapas[0].data_prevista, soma(hoje, 3));
-  assert.ok((await drenar()).disparos >= 1);
-  assert.equal((await drenar()).disparos, 0, 'não repete');
-  assert.ok((await ok(`/api/construtor/regras/${r4.id}/execucoes`)).execucoes.some((x) => x.resumo.includes('Briefing')));
-
-  // Mensagem respeita o atendente que assumiu.
-  await ok(`/api/contacts/${cli.id}/send`, { method: 'POST', body: { text: 'Oi, aqui é a Bia da equipe.' } });
-  const pPausa = await ok('/api/processos', { method: 'POST', body: { cliente_id: cli.id, modelo_id: site.id, inicio: hoje } });
-  await ok(`/api/processos/${pPausa.id}/etapas/${pPausa.etapas[0].id}/acao`, { method: 'POST', body: { acao: 'concluir' } });
-  await drenar();
-  const ult = (await ok(`/api/construtor/regras/${r1.id}/execucoes`)).execucoes[0];
-  assert.match(ult.resultado.find((x) => x.acao === 'mensagem').detalhe, /atendente assumiu/);
-  // Desligar a regra.
-  await ok(`/api/construtor/regras/${r1.id}`, { method: 'PUT', body: { ...r1, ativa: false } });
-  const pDesl = await ok('/api/processos', { method: 'POST', body: { cliente_id: cli.id, modelo_id: site.id, inicio: hoje } });
-  await ok(`/api/processos/${pDesl.id}/etapas/${pDesl.etapas[0].id}/acao`, { method: 'POST', body: { acao: 'concluir' } });
-  await drenar();
-  assert.equal((await ok(`/api/construtor/regras/${r1.id}/execucoes`)).execucoes.length, 2, 'desligada não roda');
-
-  // ── Salvar como modelo ───────────────────────────────────────────────
   await ok(`/api/processos/${pTempo.id}/etapas`, { method: 'POST', body: { nome: 'Fotos do cliente', duracao_dias: 2, depois_de: pTempo.etapas[0].id } });
   const novo = await ok(`/api/processos/${pTempo.id}/salvar-como-modelo`, { method: 'POST', body: { modo: 'novo', nome: 'Site com fotos' } });
   assert.deepEqual(novo.etapas.map((x) => x.nome), ['Briefing', 'Fotos do cliente', 'Layout']);
@@ -164,7 +93,6 @@ try {
   };
   const at = await entra('at@t.local', 'Atendente');
   assert.equal((await at('/api/construtor/campos', { method: 'POST', body: { entidade: 'cliente', nome: 'Y', tipo: 'texto' } })).status, 403, 'Atendente não cria campo');
-  assert.equal((await at('/api/construtor/regras')).status, 403, 'nem vê as regras');
   assert.equal((await at('/api/calendario/unidade', { method: 'PUT', body: { folgas: [] } })).status, 403);
   assert.equal((await at(`/api/processos/${pTempo.id}/salvar-como-modelo`, { method: 'POST', body: { modo: 'novo' } })).status, 403, 'nem cria modelo pelo processo');
   assert.equal((await at(`/api/campos/processo/${proc.id}`)).status, 200, 'mas vê os campos do processo');
@@ -172,7 +100,7 @@ try {
   assert.equal((await fin(`/api/campos/processo/${proc.id}`, { method: 'PUT', body: { valores: { [area.id]: 10 } } })).status, 403, 'Financeiro só vê processo');
   assert.equal((await api('/api/campos/pedido/x')).status, 404, 'entidade desconhecida não tem rota');
 
-  console.log('✅ Construtor: calendário (cidade, sábado, recesso), campos próprios com histórico, regras de evento e de tempo sem laço, salvar como modelo, permissões.');
+  console.log('✅ Construtor: calendário (cidade, sábado, recesso), campos próprios com histórico, salvar como modelo, permissões.');
 } finally {
   stop();
 }

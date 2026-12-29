@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as EventoPonteiro, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Building2, Check, ListChecks, MessageCircle, MousePointerClick, Workflow, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Building2, Check, ListChecks, MessageCircle, MousePointerClick } from 'lucide-react';
 import { Mascote, type PoseMascote } from './Mascote';
 import { abrirCortina, useBoasVindas } from '../lib/animacoes';
 
@@ -12,7 +12,7 @@ import { abrirCortina, useBoasVindas } from '../lib/animacoes';
  */
 export const EDICAO = '2026-12';
 
-type Pecas = 'mesa' | 'central' | 'processos' | 'construtor';
+type Pecas = 'mesa' | 'central' | 'processos';
 type Novidade = {
   id: Pecas;
   pose: PoseMascote;
@@ -61,17 +61,7 @@ const NOVIDADES: Novidade[] = [
     rotulo: 'Processos',
     lado: 'direita',
   },
-  {
-    id: 'construtor',
-    pose: 'feliz',
-    fala: 'E fica do seu jeito!',
-    titulo: 'Do jeito da sua empresa',
-    texto: 'Automações que agem sozinhas, campos próprios e o calendário da empresa. Você monta, o ZapFlow segue.',
-    foto: '/novidades/construtor.jpg',
-    marca: [69, 13.6],
-    rotulo: 'Construtor',
-    lado: 'baixo',
-  },
+
 ];
 
 const chave = (usuarioId: string) => `zapflow-novidades:${usuarioId}`;
@@ -307,7 +297,6 @@ const CHIP: Record<Pecas, { icone: ReactNode; texto: string }> = {
   mesa: { icone: <MessageCircle size={13} />, texto: '1 nova conversa' },
   central: { icone: <Building2 size={13} />, texto: '3 unidades' },
   processos: { icone: <ListChecks size={13} />, texto: '7 no prazo' },
-  construtor: { icone: <Workflow size={13} />, texto: 'Sem código' },
 };
 
 /** Peças de interface que flutuam em volta da janela, no estilo do próprio ZapFlow. */
@@ -349,17 +338,7 @@ function PecasDe({ id }: { id: Pecas }) {
         </span>
       </div>
     ),
-    construtor: (
-      <div className="nv-peca nv-peca-clara nv-peca-regra">
-        <span>
-          <small>Quando</small> o cliente aceita a proposta
-        </span>
-        <span>
-          <small>Então</small> abre o processo
-        </span>
-        <span className="nv-chave" />
-      </div>
-    ),
+
   };
   const direita: Record<Pecas, ReactNode> = {
     mesa: (
@@ -398,15 +377,7 @@ function PecasDe({ id }: { id: Pecas }) {
         </span>
       </div>
     ),
-    construtor: (
-      <div className="nv-peca nv-peca-escura nv-peca-raio">
-        <Zap size={16} />
-        <span>
-          <small>Automação</small>
-          <b>Ligada</b>
-        </span>
-      </div>
-    ),
+
   };
   return (
     <>

@@ -1342,6 +1342,8 @@ export default function App() {
     [data, selectedContactId]
   );
 
+  const contactProfilePhone = selectedContact?.phone.match(/^55([1-9]{2})([2-9]\d{7}|9\d{8})$/);
+
   const [atendimento, setAtendimento] = useState<{
     status: 'carregando' | 'pronto' | 'erro';
     eu: string | null;
@@ -1985,7 +1987,6 @@ export default function App() {
             ))}
             {!sidebarMini && <p className="sb-secao">Mais</p>}
             {podeAba('connections') && <>
-              <button type="button" className="nav-item" title="Automação" aria-label="Automação" onClick={()=>{setAtlasSettingsFromDock(false);setSystemSubTab('construtor');setTab('connections');}}><span className="nav-item-left"><GitBranch size={17}/>{!sidebarMini && 'Automação'}</span></button>
               <button type="button" className="nav-item" title="Integrações" aria-label="Integrações" onClick={()=>{setAtlasSettingsFromDock(false);setSystemSubTab('provedores');setTab('connections');}}><span className="nav-item-left"><Wrench size={17}/>{!sidebarMini && 'Integrações'}</span></button>
             </>}
 
@@ -2966,7 +2967,7 @@ export default function App() {
                           {selectedContact.name}
                         </strong>
                         <span className="mono" style={{ fontSize: 11.5, color: 'var(--tinta-3)' }}>
-                          {selectedContact.phone}
+                          {contactProfilePhone ? <>(55) <strong>{contactProfilePhone[1]} {contactProfilePhone[2]}</strong></> : selectedContact.phone || 'Sem telefone'}
                         </span>
                       </div>
                     </div>
@@ -3972,7 +3973,7 @@ export default function App() {
           />
         )}
 
-        {atlasConnections && <div className="atlas-pedido-titulo"><AtlasRiseTitle text={systemSubTab==='construtor'?'Automação':systemSubTab==='provedores'?'Integrações':'Configurações'}/>{acoesTopo}</div>}
+        {atlasConnections && <div className="atlas-pedido-titulo"><AtlasRiseTitle text={systemSubTab==='provedores'?'Integrações':'Configurações'}/>{acoesTopo}</div>}
         {tab === 'connections' && (
           <ConnectionsHub
             instagram={instagramScope||undefined}
