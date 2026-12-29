@@ -1,3 +1,4 @@
+import { AtlasOrderSegments } from './AtlasNavigation';
 import { NumerosWhatsApp } from './NumerosWhatsApp';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -789,32 +790,10 @@ export function ConnectionsHub({
     <div className={`miolo sys-hub ${nivelEmpresa ? 'sys-hub-empresa' : ''}`}>
       {!nivelEmpresa && (
       <div className="toolbar-linha sys-toolbar">
-        <div className="segmentado" role="tablist" aria-label="Módulos do sistema">
-          <button type="button" role="tab" aria-selected={subTab === 'provedores'} className={subTab === 'provedores' ? 'active' : ''} onClick={() => onSubTabChange('provedores')}>
-            Conexões
-          </button>
-          <button type="button" role="tab" aria-selected={subTab === 'unidade'} className={subTab === 'unidade' ? 'active' : ''} onClick={() => onSubTabChange('unidade')}>
-            Esta unidade
-          </button>
-          <button type="button" role="tab" aria-selected={subTab === 'chaves'} className={subTab === 'chaves' ? 'active' : ''} onClick={() => onSubTabChange('chaves')}>
-            API e chaves
-          </button>
-          <button type="button" role="tab" aria-selected={subTab === 'configuracoes'} className={subTab === 'configuracoes' ? 'active' : ''} onClick={() => onSubTabChange('configuracoes')}>
-            Conta e sistema
-          </button>
-          <button type="button" role="tab" aria-selected={subTab === 'regras'} className={subTab === 'regras' ? 'active' : ''} onClick={() => onSubTabChange('regras')}>
-            Regras de trabalho
-          </button>
-          <button type="button" role="tab" aria-selected={subTab === 'construtor'} className={subTab === 'construtor' ? 'active' : ''} onClick={() => onSubTabChange('construtor')}>
-            Construtor
-          </button>
-          <button type="button" role="tab" aria-selected={subTab === 'travas'} className={subTab === 'travas' ? 'active' : ''} onClick={() => onSubTabChange('travas')}>
-            Travas ({activeGuardCount})
-          </button>
-          <button type="button" role="tab" aria-selected={subTab === 'tema'} className={subTab === 'tema' ? 'active' : ''} onClick={() => onSubTabChange('tema')}>
-            Tema
-          </button>
-        </div>
+        <AtlasOrderSegments label="Módulos do sistema" tabs selected={subTab} onSelect={id=>onSubTabChange(id as SystemSubTab)} items={[
+          {id:'provedores',label:'Conexões'},{id:'unidade',label:'Esta unidade'},{id:'chaves',label:'API e chaves'},{id:'configuracoes',label:'Conta e sistema'},
+          {id:'regras',label:'Regras de trabalho'},{id:'construtor',label:'Construtor'},{id:'travas',label:'Travas',count:activeGuardCount},{id:'tema',label:'Tema'}
+        ]}/>
         <div className="sys-top-actions">
           <button type="button" className="btn" onClick={onOpenOnboarding}>
             <Rocket size={15} /> Primeiros passos
@@ -834,72 +813,14 @@ export function ConnectionsHub({
       {subTab === 'provedores' && activeGroup && activeProvider && (
         <div className="sys-section">
           {!nivelEmpresa && (
-          <div className="bento-grid-4">
-            <article className="bento-card sys-bento-click" onClick={() => { setSelectedGroupId('whatsapp'); setSelectedProviderId(resumo.whatsapp?.ativo || 'baileys'); }}>
-              <div className="bento-head">
-                <div>
-                  <div className="bento-title">WhatsApp</div>
-                  <div className="bento-sub">{resumo.whatsapp?.ativo ? `Ativo: ${resumo.whatsapp.ativo}` : 'Aguardando conexão'}</div>
-                </div>
-                <span className="bento-arrow"><ArrowUpRight size={15} /></span>
-              </div>
-              <div className="bento-big">{data.whatsapp.status === 'connected' ? 'Online' : 'Offline'}</div>
-              <div className="bento-meta-row">
-                <span className="bento-meta-k">Canal principal</span>
-                <div className={`bento-switch ${data.whatsapp.status === 'connected' || Boolean(resumo.whatsapp?.ativo) ? 'on' : ''}`}>
-                  <span className="bento-switch-knob" />
-                </div>
-              </div>
-            </article>
-
-            <article className="bento-card bento-dark-accent sys-bento-click" onClick={() => { setSelectedGroupId('voz'); setSelectedProviderId(resumo.voz?.ativo || 'builtin'); }}>
-              <div className="bento-head">
-                <div>
-                  <div className="bento-title">Voz & Áudio</div>
-                  <div className="bento-sub">{resumo.voz?.ativo === 'builtin' || !resumo.voz?.ativo ? 'Neural PT-BR grátis' : resumo.voz.ativo}</div>
-                </div>
-                <span className="selo selo-ok">Pronto</span>
-              </div>
-              <AudioWave color="var(--pastel-lilas)" />
-              <div className="bento-meta-row">
-                <span className="bento-meta-k">Transcrição</span>
-                <span className="bento-meta-v">{resumo.transcricao?.ativo || 'opcional'}</span>
-              </div>
-            </article>
-
-            <article className="bento-card sys-bento-click" onClick={() => { setSelectedGroupId('ia'); setSelectedProviderId(resumo.ia?.ativo || 'anthropic'); }}>
-              <div className="bento-head">
-                <div>
-                  <div className="bento-title">IA (BYOK)</div>
-                  <div className="bento-sub">{data.aiConfig.model || '7 provedores'}</div>
-                </div>
-                <span className="bento-arrow"><ArrowUpRight size={15} /></span>
-              </div>
-              <div className="bento-main-row">
-                <div className="bento-big">{(resumo.ia?.ativo || 'OFF').toUpperCase()}</div>
-                <RingGauge percent={resumo.ia?.ativo ? 100 : 0} label={resumo.ia?.ativo ? 'ON' : 'OFF'} color={resumo.ia?.ativo ? 'var(--ok)' : 'var(--alerta)'} />
-              </div>
-              <div className="bento-meta-row">
-                <span className="bento-meta-k">Cifra local</span>
-                <span className="bento-meta-v">AES-256</span>
-              </div>
-            </article>
-
-            <article className="bento-card bento-lime-accent sys-bento-click" onClick={onOpenOnboarding}>
-              <div className="bento-head">
-                <div>
-                  <div className="bento-title">Prontidão</div>
-                  <div className="bento-sub">Assistente guiado</div>
-                </div>
-                <span className="bento-arrow"><Rocket size={15} /></span>
-              </div>
-              <div className="bento-big">{connectedGroupsCount}/{groups.length || 8}</div>
-              <SegmentBlocks filled={Math.round((connectedGroupsCount / Math.max(1, groups.length)) * 5)} total={5} color="var(--tinta-1)" />
-            </article>
-          </div>
+          <section className="atlas-integrations-summary">
+            <div><span>Grupos com provedor selecionado</span><strong>{connectedGroupsCount}<small> / {groups.length}</small></strong><p>Configuração selecionada, não confirmação de conexão.</p></div>
+            <div className="atlas-integration-meter"><div className="atlas-integration-progress" role="progressbar" aria-label="Grupos com provedor selecionado" aria-valuemin={0} aria-valuemax={groups.length} aria-valuenow={connectedGroupsCount}><i style={{width:(groups.length?connectedGroupsCount/groups.length*100:0)+'%'}}/></div><div className="atlas-integration-icons">{groups.filter(g=>resumo[g.id]?.ativo).map(g=><span key={g.id} title={g.nome} aria-label={g.nome}>{GROUP_ICONS[g.id] || <Plug size={17}/>}</span>)}</div></div>
+            <div className="atlas-integration-wa"><span>WhatsApp</span><strong>{data.whatsapp.status==='connected'?'Online':'Não conectado'}</strong><small>Estado informado pelo canal</small></div>
+          </section>
           )}
 
-          <nav className="sys-group-grid" aria-label="Grupos de conexão">
+          <nav className={nivelEmpresa?"sys-group-grid":"sys-group-grid atlas-integration-grid"} aria-label="Grupos de conexão">
             {groups.map((g) => {
               const sel = g.id === activeGroup.id;
               const activeId = resumo[g.id]?.ativo;
@@ -919,11 +840,12 @@ export function ConnectionsHub({
                   <span className="sys-group-meta">
                     <strong>{g.nome}</strong>
                     <span className="sys-group-status">
-                      <span className={`sys-dot ${activeId ? 'on' : 'off'}`} />
+                      <span className={'sys-dot '+(nivelEmpresa?(activeId?'on':'off'):g.id==='whatsapp'?(data.whatsapp.status==='connected'?'on':'off'):(activeId?'selected':'off'))} />
                       {activeName && herdaDaEmpresa(g.id) && <span title="Padrão da empresa" aria-label="padrão da empresa" style={{ display: 'inline-flex' }}><Building2 size={11} /></span>}
-                      <span>{activeName || 'não ligado'}</span>
+                      <span>{nivelEmpresa?(activeName || 'não ligado'):g.id==='whatsapp'?(data.whatsapp.status==='connected'?'Conectado':'Não conectado'):(activeName?'Selecionado: '+activeName:'Sem provedor selecionado')}</span>
                     </span>
                   </span>
+                  {!nivelEmpresa && <><span className="atlas-integration-desc">{g.pergunta}</span><span className="atlas-integration-manage">{sel?'Configuração aberta':'Gerenciar'}<ChevronRight size={14}/></span></>}
                 </button>
               );
             })}

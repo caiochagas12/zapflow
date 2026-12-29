@@ -49,6 +49,9 @@ type SheetTab = 'resumo' | 'dados' | 'negocios' | 'interacoes' | 'historico';
 
 type Props = {
   contact: Contact;
+  veValores?: boolean;
+  podeEditar?: boolean;
+  podeExcluir?: boolean;
   orders: OrderItem[];
   revenue: number;
   ticket: number;
@@ -61,7 +64,7 @@ type Props = {
   reload: () => Promise<void> | void;
   toast: (m: string) => void;
   openChat: (id: string) => void;
-  newOrderFor: (name: string) => void;
+  newOrderFor: (name: string, contactId?: string) => void;
   openProposals?: () => void;
 };
 
@@ -104,6 +107,9 @@ const PROP_STATUS_LABEL: Record<string, string> = {
 
 export function CustomerSheet360({
   contact,
+  veValores = true,
+  podeEditar = true,
+  podeExcluir = true,
   orders: propOrders,
   revenue,
   ticket,
@@ -333,6 +339,8 @@ export function CustomerSheet360({
     return lista.some((x) => x.id === c.stage) || !c.stage ? lista : [...lista, { id: c.stage, label: c.stage }];
   })();
   const patchCustomer = async (body: Record<string, unknown>, msg: string) => {
+    if (!podeEditar) return false;
+    if (!veValores) { const { deal_value, budget, ...safe } = body; body = safe; }
     setSaving(true);
     try {
       const r = await fetch(`/api/customers/${c.id}`, {
@@ -366,13 +374,13 @@ export function CustomerSheet360({
     }
     items.push({ at: c.created_at, label: 'Entrou na base do CRM', sub: c.niche ? `Nicho: ${c.niche}` : '' });
     for (const o of liveOrders) {
-      items.push({ at: o.created_at, label: `Pedido · ${o.item_name}`, sub: `${o.quantity}× · ${brl(o.total_amount)}` });
+      items.push({ at: o.created_at, label: `Pedido · ${o.item_name}`, sub: `${o.quantity}× · ${veValores?brl(o.total_amount):'—'}` });
     }
     for (const p of proposals) {
       items.push({
         at: p.created_at,
         label: `${DOC_TYPE_LABEL[p.doc_type || 'proposta'] || 'Documento'} · ${p.title}`,
-        sub: `${PROP_STATUS_LABEL[p.status] || p.status}${p.amount ? ` · ${brl(p.amount)}` : ''}`,
+        sub: `${PROP_STATUS_LABEL[p.status] || p.status}${veValores && p.amount ? ` · ${brl(p.amount)}` : ''}`,
       });
     }
     for (const m of meetings) {
@@ -442,7 +450,7 @@ export function CustomerSheet360({
               className="cli360-pill-select"
               aria-label="Etapa no funil"
               value={c.stage || 'novo'}
-              disabled={saving}
+              disabled={saving || !podeEditar}
               onChange={(e) => patchCustomer({ stage: e.target.value }, 'Etapa atualizada.')}
             >
               {STAGE_OPTIONS.map((s) => (
@@ -453,7 +461,7 @@ export function CustomerSheet360({
               className="cli360-pill-select"
               aria-label="Status do cliente"
               value={d.temperature || 'morno'}
-              disabled={saving}
+              disabled={saving || !podeEditar}
               onChange={(e) => patchCustomer({ temperature: e.target.value }, 'Temperatura atualizada.')}
             >
               {TEMP_OPTIONS.map((t) => (
@@ -478,10 +486,10 @@ export function CustomerSheet360({
           </div>
 
           <div className="cli360-actions">
-            <button type="button" className="btn" onClick={() => { setTab('dados'); setEditing(true); }}>
+            <button hidden={!podeEditar} type="button" className="btn" onClick={() => { setTab('dados'); setEditing(true); }}>
               <Pencil size={14} /> Editar cliente
             </button>
-            <button ref={deleteTrigger} type="button" className="btn btn-perigo" disabled={deleting || saving || c.id !== contact.id} onClick={() => setDeleteTarget({ id: c.id, name: c.name })}>
+            <button hidden={!podeExcluir} ref={deleteTrigger} type="button" className="btn btn-perigo" disabled={deleting || saving || c.id !== contact.id} onClick={() => setDeleteTarget({ id: c.id, name: c.name })}>
               Excluir cliente
             </button>
             {deleteTarget && (
@@ -496,7 +504,7 @@ export function CustomerSheet360({
                 </div>
               </dialog>
             )}
-            <div className="cli360-print-wrap">
+            <div className="cli360-print-wrap" hidden={!veValores}>
               <button
                 type="button"
                 className="btn"
@@ -530,7 +538,7 @@ export function CustomerSheet360({
               )}
             </div>
 
-            <button type="button" className="btn" onClick={() => newOrderFor(c.name)}>
+            <button type="button" className="btn" onClick={() => newOrderFor(c.name,c.id)}>
               <ShoppingBag size={14} /> Novo pedido
             </button>
             {openProposals && (
@@ -617,7 +625,7 @@ export function CustomerSheet360({
                 </div>
                 <span className="trk-kpi-ico"><Wallet size={16} /></span>
               </div>
-              <div className="bento-big">{revenue > 0 ? brl(revenue) : 'R$ 0,00'}</div>
+              <div className="bento-big">{veValores?(revenue > 0 ? brl(revenue) : 'R$ 0,00'):'—'}</div>
               <div className="bento-meta-row">
                 <span className="bento-meta-k">Ticket médio</span>
                 <span className="bento-meta-v mono">{ticket > 0 ? brl(ticket) : '—'}</span>
@@ -632,7 +640,7 @@ export function CustomerSheet360({
                 </div>
                 <span className="trk-kpi-ico"><Flame size={16} /></span>
               </div>
-              <div className="bento-big">{brl(pipelineVal || Number(c.deal_value || 0))}</div>
+              <div className="bento-big">{veValores?brl(pipelineVal || Number(c.deal_value || 0)):'—'}</div>
               <div className="bento-meta-row">
                 <span className="bento-meta-k">Propostas / Contratos</span>
                 <span className="bento-meta-v mono">{proposals.length} docs</span>
@@ -693,7 +701,7 @@ export function CustomerSheet360({
                   </ul>
                 </button>
 
-                <button type="button" className="mm-node" onClick={() => { setTab('dados'); setEditing(true); }}>
+                <button type="button" className="mm-node" onClick={() => { setTab('dados'); setEditing(podeEditar); }}>
                   <div className="mm-node-head"><Sparkles size={15} /> <strong>Briefing</strong></div>
                   <ul>
                     <li><span>Dor:</span> <b>{cleanClientText(d.pain) || 'Mapear dor principal'}</b></li>
@@ -778,7 +786,7 @@ export function CustomerSheet360({
               <p>Todos os dados cadastrais, fiscais, endereço, redes, UTMs e dossiê comercial.</p>
             </div>
             {!editing ? (
-              <button type="button" className="btn btn-acao" onClick={() => setEditing(true)}>
+              <button hidden={!podeEditar} type="button" className="btn btn-acao" onClick={() => setEditing(true)}>
                 <Pencil size={14} /> Editar ficha completa
               </button>
             ) : (
@@ -841,7 +849,7 @@ export function CustomerSheet360({
                   <dt>Resumo Comercial</dt><dd>{cleanClientText(d.summary) || '—'}</dd>
                   <dt>Objeções</dt><dd>{cleanClientText(d.objections) || '—'}</dd>
                   <dt>Próximo Passo</dt><dd>{cleanClientText(d.nextStep) || '—'}</dd>
-                  <dt>Orçamento / Deal</dt><dd className="mono">{d.budget || brl(Number(c.deal_value || 0))}</dd>
+                  <dt>Orçamento / Deal</dt><dd className="mono">{veValores?(d.budget || brl(Number(c.deal_value || 0))):'—'}</dd>
                   <dt>Preferência Pagamento</dt><dd>{d.paymentPref || '—'}</dd>
                 </dl>
               </div>
@@ -898,8 +906,8 @@ export function CustomerSheet360({
               <label className="trk-field"><span>CNAE / Atividade</span><input className="input" value={form.cnae} onChange={(e) => setForm({ ...form, cnae: e.target.value })} /></label>
               <label className="trk-field"><span>Website</span><input className="input" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} placeholder="https://…" /></label>
               <label className="trk-field"><span>Instagram / Social</span><input className="input" value={form.instagram} onChange={(e) => setForm({ ...form, instagram: e.target.value })} placeholder="@empresa" /></label>
-              <label className="trk-field"><span>Valor do negócio (R$)</span><input className="input mono" type="number" min="0" step="0.01" value={form.deal_value} onChange={(e) => setForm({ ...form, deal_value: e.target.value })} /></label>
-              <label className="trk-field"><span>Orçamento estimado</span><input className="input" value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} placeholder="Ex.: R$ 3.000/mês" /></label>
+              <label hidden={!veValores} className="trk-field"><span>Valor do negócio (R$)</span><input className="input mono" type="number" min="0" step="0.01" value={form.deal_value} onChange={(e) => setForm({ ...form, deal_value: e.target.value })} /></label>
+              <label hidden={!veValores} className="trk-field"><span>Orçamento estimado</span><input className="input" value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} placeholder="Ex.: R$ 3.000/mês" /></label>
               <label className="trk-field"><span>Preferência de pagamento</span><input className="input" value={form.paymentPref} onChange={(e) => setForm({ ...form, paymentPref: e.target.value })} placeholder="Pix, Cartão, Boleto…" /></label>
               <label className="trk-field"><span>utm_source</span><input className="input mono" value={form.origin_source} onChange={(e) => setForm({ ...form, origin_source: e.target.value })} /></label>
               <label className="trk-field"><span>utm_medium</span><input className="input mono" value={form.origin_medium} onChange={(e) => setForm({ ...form, origin_medium: e.target.value })} /></label>
@@ -928,7 +936,7 @@ export function CustomerSheet360({
                 <h3>Pedidos ({liveOrders.length})</h3>
                 <p>Compras e serviços registrados para este cliente.</p>
               </div>
-              <button type="button" className="btn" onClick={() => newOrderFor(c.name)}>
+              <button type="button" className="btn" onClick={() => newOrderFor(c.name,c.id)}>
                 <Plus size={14} /> Novo pedido
               </button>
             </div>
@@ -943,7 +951,7 @@ export function CustomerSheet360({
                       <strong>{o.item_name}</strong>
                       <span>{o.quantity}× · {new Date(o.created_at).toLocaleDateString('pt-BR')} · {o.op_stage || 'registrado'}</span>
                     </div>
-                    <b className="mono">{brl(o.total_amount)}</b>
+                    <b className="mono">{veValores?brl(o.total_amount):'—'}</b>
                   </li>
                 ))}
               </ul>
@@ -975,7 +983,7 @@ export function CustomerSheet360({
                         {DOC_TYPE_LABEL[p.doc_type || 'proposta'] || 'Documento'} · {PROP_STATUS_LABEL[p.status] || p.status} · {new Date(p.created_at).toLocaleDateString('pt-BR')}
                       </span>
                     </div>
-                    <b className="mono">{p.doc_type === 'aviso' && !p.amount ? 'Comunicado' : brl(p.amount)}</b>
+                    <b className="mono">{p.doc_type === 'aviso' && !p.amount ? 'Comunicado' : veValores?brl(p.amount):'—'}</b>
                   </li>
                 ))}
               </ul>

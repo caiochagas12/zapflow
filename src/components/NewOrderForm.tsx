@@ -4,21 +4,27 @@ import { BuscaCliente } from './ui/BuscaCliente';
 import { BuscaProduto } from './ui/BuscaProduto';
 import { Button } from './ui/button';
 import { BorderBeam } from './ui/border-beam';
-import type { BootstrapData } from '../types';
+import type { BootstrapData, OrderItem } from '../types';
 
 type Line = { id: string; productId: string; name: string; quantity: string; price: string; specification: string; personalization: boolean; artwork: boolean };
 const blankLine = (): Line => ({ id: crypto.randomUUID(), productId: '', name: '', quantity: '1', price: '', specification: '', personalization: false, artwork: false });
 const cents = (value: string) => Math.round(Number(value || 0) * 100);
 const money = (value: number) => (value / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
-export function NewOrderForm({ data, initialContactId = '', initialCustomerName = '', initialProductId = '', initialQuantity = '1', initialNotes = '', onSaved, onCancel }: { data: BootstrapData; initialContactId?: string; initialCustomerName?: string; initialProductId?: string; initialQuantity?: string; initialNotes?: string; onSaved: (id: string) => Promise<void>; onCancel: () => void }) {
+export function NewOrderForm({ data, initialContactId = '', initialCustomerName = '', initialProductId = '', initialQuantity = '1', initialNotes = '', duplicateDraft, onSaved, onCancel }: { data: BootstrapData; initialContactId?: string; initialCustomerName?: string; initialProductId?: string; initialQuantity?: string; initialNotes?: string; duplicateDraft?: OrderItem|null; onSaved: (id: string) => Promise<void>; onCancel: () => void }) {
   const [contactId, setContactId] = useState(initialContactId);
   const [createCustomer, setCreateCustomer] = useState(false);
   const [customerName, setCustomerName] = useState(initialCustomerName);
   const [phone, setPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
   const [origin, setOrigin] = useState('');
-  const [lines, setLines] = useState<Line[]>(() => [{ ...blankLine(), productId: initialProductId, name: data.products.find((item) => item.id === initialProductId)?.name || '', price: String(data.products.find((item) => item.id === initialProductId)?.price ?? ''), quantity: initialQuantity }]);
+  const [lines, setLines] = useState<Line[]>(() => {
+    if (duplicateDraft?.items?.length) return duplicateDraft.items.map(item=>{
+      const product = !item.variant_id ? data.products.find(p=>p.id === item.product_id) : undefined;
+      return {...blankLine(), productId:product?.id || '', name:product?.name || item.item_name, quantity:String(item.ordered_qty), price:product ? String(product.price) : ''};
+    });
+    return [{...blankLine(),productId:initialProductId,name:data.products.find(item=>item.id===initialProductId)?.name||'',price:String(data.products.find(item=>item.id===initialProductId)?.price??''),quantity:initialQuantity}];
+  });
   const [discount, setDiscount] = useState('0');
   const [freight, setFreight] = useState('0');
   const [terms, setTerms] = useState('upfront_50');
@@ -30,7 +36,7 @@ export function NewOrderForm({ data, initialContactId = '', initialCustomerName 
   const [priority, setPriority] = useState('normal');
   const [responsibleId, setResponsibleId] = useState('');
   const [operators, setOperators] = useState<{ id: string; nome: string }[]>([]);
-  const [notes] = useState(initialNotes);
+  const [notes] = useState(duplicateDraft ? '' : initialNotes);
   const [delivery, setDelivery] = useState('retirada');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryDate, setDeliveryDate] = useState('');
@@ -62,6 +68,8 @@ export function NewOrderForm({ data, initialContactId = '', initialCustomerName 
     event.preventDefault();
     if (busy || saveSucceeded) return;
     setError('');
+    if (duplicateDraft && !contactId && !createCustomer) return setError('Selecione o cliente deste novo pedido.');
+    if (duplicateDraft && lines.some(line=>!line.price.trim())) return setError('Revise o preço de cada item antes de cadastrar.');
     if (!lines.length || lines.some((line) => !(Number(line.quantity) > 0) || !line.name.trim() || !Number.isFinite(Number(line.price)) || Number(line.price) < 0)) return setError('Confira produto, quantidade e preço de cada item.');
     if (!Number.isFinite(total) || total < 0 || cents(discount) < 0 || cents(discount) > subtotal || cents(freight) < 0) return setError('Confira o desconto, o frete e o total.');
     if (required < 0 || required > total || cents(received) < 0 || cents(received) > total) return setError('Confira a entrada e o valor recebido.');
@@ -90,7 +98,7 @@ export function NewOrderForm({ data, initialContactId = '', initialCustomerName 
   }
 
   return createPortal(<div className={`new-order-overlay ${closingAfterSave ? 'is-closing-success' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget && !saveSucceeded) setConfirmDiscard(true); }}><form ref={formRef} role="dialog" aria-modal="true" aria-labelledby="new-order-title" className="folha kb-new-order" onSubmit={save} onChange={() => { if (error) setError(''); }}>
-    <header className="new-order-heading"><small>D’ARTES / PEDIDOS</small><button type="button" className="btn new-order-close" aria-label="Fechar pedido" onClick={() => setConfirmDiscard(true)}>×</button><h2 id="new-order-title">Novo pedido</h2></header>
+    <header className="new-order-heading"><small>D’ARTES / PEDIDOS</small><button type="button" className="btn new-order-close" aria-label="Fechar pedido" onClick={() => setConfirmDiscard(true)}>×</button><h2 id="new-order-title">Novo pedido</h2>{duplicateDraft && <p className="new-order-duplicate-note">Revise os itens e preços atuais antes de cadastrar. Pagamento, prazos e anexos do pedido anterior não serão copiados.</p>}</header>
     <div className="new-order-columns"><div className="new-order-fields">
       <section className="new-order-section"><h3>Cliente</h3><div className="new-order-client-fields"><label>Cliente cadastrado<BuscaCliente clientes={data.contacts} valor={contactId} rotuloVazio="Buscar cliente por nome ou WhatsApp" buscarSomenteAoDigitar onChange={(id, contact) => { setContactId(id); if (contact) { setCustomerName(contact.name); setCreateCustomer(false); } }} /></label><span>ou</span><label className="new-order-register"><input type="checkbox" checked={createCustomer} onChange={(event) => { setCreateCustomer(event.target.checked); setContactId(''); }} />＋ Cadastrar novo cliente</label>{createCustomer && <><label>Nome do cliente<input className="input" value={customerName} onChange={(event) => setCustomerName(event.target.value)} required /></label><label>WhatsApp<input className="input" type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} required /></label><label>Endereço<input className="input" value={customerAddress} onChange={(event) => setCustomerAddress(event.target.value)} /></label></>}{selected && <div className="r08-history"><strong>{history.length} pedidos anteriores · {selected.name}</strong>{history.length > 0 && <ul>{[...history].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 3).map((order) => <li key={order.id}>{new Date(order.created_at).toLocaleDateString('pt-BR')} · {money(Math.round(Number(order.total_amount) * 100))}</li>)}</ul>}</div>}</div></section>
       <section className="new-order-section"><h3>Produto</h3>{lines.map((line, index) => <div className="new-order-item" key={line.id}><div className="new-order-item-head"><span>ITEM {String(index + 1).padStart(2, '0')}</span>{lines.length > 1 && <button type="button" className="btn btn-quieto" aria-label={`Remover item ${index + 1}`} onClick={() => setLines((current) => current.filter((item) => item.id !== line.id))}>Remover</button>}</div><div className="new-order-item-grid"><label>Produto<BuscaProduto produtos={data.products} value={line.productId} ariaLabel={`Produto do item ${index + 1}`} onChange={(product) => changeLine(line.id, { productId: product?.id || '', name: product?.name || '', price: product ? String(product.price) : '' })} /></label><label>Quantidade<input className="input" aria-label={`Quantidade do item ${index + 1}`} type="number" min="0.001" step="any" value={line.quantity} onChange={(event) => changeLine(line.id, { quantity: event.target.value })} required /></label><label>Preço negociado<input className="input" aria-label={`Preço do item ${index + 1}`} type="number" min="0" step="0.01" value={line.price} onChange={(event) => changeLine(line.id, { price: event.target.value })} required /></label></div>{!line.productId && <label className="new-order-custom-name">Descrição do serviço<input className="input" value={line.name} onChange={(event) => changeLine(line.id, { name: event.target.value })} required /></label>}<label className="new-order-spec">Especificação<input className="input" aria-label={`Especificação do item ${index + 1}`} value={line.specification} onChange={(event) => changeLine(line.id, { specification: event.target.value })} /></label><div className="new-order-item-total"><span>Total do item</span><strong>{money(Math.round(cents(line.price) * Number(line.quantity || 0)))}</strong></div></div>)}<button type="button" className="btn" onClick={() => setLines((current) => [...current, blankLine()])}>＋ Adicionar item</button></section>

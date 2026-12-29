@@ -247,7 +247,7 @@ export interface OrderItem {
   aggregate_version?: number;
   updated_at?: string;
   created_at: string;
-  items?: Array<{ id: string; item_name: string; ordered_qty: number; quantity?: number; completed_qty?: number; cancelled_qty?: number; remaining_qty?: number; production_stage?: string | null }>;
+  items?: Array<{ id: string; product_id?: string | null; variant_id?: string | null; item_name: string; ordered_qty: number; quantity?: number; completed_qty?: number; cancelled_qty?: number; remaining_qty?: number; production_stage?: string | null }>;
   production?: { mode?: 'order' | 'item'; order_stage?: string; aggregate_version?: number; lines?: Array<{ id: string; item_name: string; ordered_qty: number; quantity?: number; completed_qty?: number; cancelled_qty?: number; remaining_qty?: number; production_stage: string; checklist?: Array<{ id: string; template_name: string; items: Array<{ text: string; done: boolean }> }> }>; total_qty: number; finished_qty: number; remaining_qty: number; complete: boolean; blockers: Array<{ id: string; reason: string }> };
   financial?: { terms?: { kind: string; depositRequiredCents: number }; receivedCents: number; outstandingCents: number; depositOutstandingCents: number; cardCaptured?: boolean; cardReview?: boolean; grossProfitCents?: number | null; grossMarginPct?: number | null; costsComplete?: boolean };
 }
@@ -496,7 +496,9 @@ export interface WhatsAppStatus {
   lastError: string | null;
 }
 
+export interface CustomerPurchase { firstPurchaseDate?: string; lastPurchaseDate: string; status: 'ativo' | 'inativo'; daysSincePurchase: number; orderCount: number; }
 export interface BootstrapData {
+  customerPurchases?: { available: boolean; asOfDate?: string; inactiveDays: number; byContact: Record<string, CustomerPurchase> };
   contacts: Contact[];
   agents: AgentItem[];
   agentRouting: {

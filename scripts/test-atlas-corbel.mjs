@@ -26,7 +26,8 @@ try {
   browser = await chromium.launch(process.platform==='win32'?{channel:'chrome',headless:true}:{headless:true});
   const artifactDir = process.env.ZAPFLOW_EVAL_ARTIFACT_DIR;
   const failures = [];
-  const open = async (api, width, theme) => {
+  const metricsByPeriod=new Map();
+  const open = async (api, width, theme, podeRepetir=true) => {
     const context = await browser.newContext({baseURL:t.base,viewport:{width,height:960},reducedMotion:'reduce'});
     await context.route('**/*',r=>new URL(r.request().url()).origin===t.base?r.continue():r.abort());
     await context.addCookies(api.cookies().split('; ').filter(Boolean).map(pair=>{const i=pair.indexOf('=');return {name:pair.slice(0,i),value:pair.slice(i+1),url:t.base};}));
@@ -34,7 +35,20 @@ try {
     const errors = [];
     page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(theme=>{localStorage.setItem('zapflow-theme',theme);sessionStorage.setItem('zf-entrada','empresa');},theme);
+    const initial=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/bootstrap'&&r.request().method()==='GET');
     await page.goto('/?tab=dashboard');
+    const first=await initial;
+    if(first.status()===429){
+      const {retryAfterSeconds}=await first.json();
+      assert.ok(podeRepetir&&Number.isInteger(retryAfterSeconds)&&retryAfterSeconds>0&&retryAfterSeconds<=60,'limite real de bootstrap; uma repetição limitada');
+      await expect(page.getByRole('button',{name:'Tentar de novo',exact:true})).toBeVisible();
+      await context.close();
+      // A janela real de 60s é compartilhada por IP; fechar a sessão de teste
+      // evita polling durante a espera, sem desativar ou contornar o limite.
+      await new Promise(resolve=>setTimeout(resolve,61000));
+      return open(api,width,theme,false);
+    }
+    assert.equal(first.status(),200);
     await dismissOnboarding(page);
     const painel=page.getByRole('region',{name:'Painel da unidade'});
     await expect(painel).toBeVisible();
@@ -45,12 +59,13 @@ try {
     const {context,page,painel,errors}=await open(t.api,width,theme);
     const filtros=painel.getByRole('group',{name:'Período'});
     await expect(filtros.getByRole('button',{name:'30 dias'})).toHaveAttribute('aria-pressed','true');
-    const saldo=painel.locator('article').filter({has:page.getByRole('heading',{name:'Saldo disponível',exact:true})});
+    const receita=painel.locator('article').filter({has:page.getByRole('heading',{name:'Receita',exact:true})});
     const recebido=painel.locator('article').filter({has:page.getByRole('heading',{name:/Recebido em [0-9]+ dias/})});
-    const funil=painel.locator('article').filter({has:page.getByRole('heading',{name:'Funil',exact:true})});
+    const consumoIA=painel.locator('article').filter({has:page.getByRole('heading',{name:'Consumo de IA',exact:true})});
     const atendimento=painel.locator('article').filter({has:page.getByRole('heading',{name:'Atendimento',exact:true})});
     for (const dias of [30,7,90,30]) {
-      const metrics=(await ok('/api/bootstrap?days='+dias)).unifiedMetrics;
+      if(!metricsByPeriod.has(dias)) metricsByPeriod.set(dias,(await ok('/api/bootstrap?days='+dias)).unifiedMetrics);
+      const metrics=metricsByPeriod.get(dias);
       assert.equal(metrics.finance.receivedBrl,120,'fixture registra entrada real em dados sintéticos');
       if(dias!==30 || await filtros.getByRole('button',{name:'30 dias'}).getAttribute('aria-pressed')!=='true') {
         const response=page.waitForResponse(r=>r.url().includes('/api/bootstrap?days='+dias));
@@ -63,8 +78,10 @@ try {
       await expect(filtros.getByRole('button',{name:dias+' dias'})).toHaveAttribute('aria-pressed','true');
       await expect(recebido.getByRole('heading')).toHaveText('Recebido em '+dias+' dias');
       await expect(recebido.locator('.ci-numero strong, .atlas-metric')).toHaveText(curto(metrics.finance.receivedBrl));
-      await expect(saldo.locator('.ci-numero strong, .atlas-metric')).toHaveText(curto(metrics.finance.accountsBalanceBrl));
-      await expect(funil.locator('.ci-numero strong, .atlas-metric')).toHaveText(String(metrics.commercial.negotiationCount));
+      await expect(receita.locator('.ci-numero strong, .atlas-metric')).toHaveText(curto(metrics.finance.billedBrl));
+      await expect(receita).toContainText('Faturado em '+dias+' dias');
+      await expect(painel.locator('.atlas-gauge')).toContainText('Saldo disponível de '+curto(metrics.finance.accountsBalanceBrl));
+      await expect(consumoIA.locator('.ci-numero strong, .atlas-metric')).toHaveText(metrics.finance.aiCostBrl != null ? metrics.finance.aiCostBrl.toLocaleString('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:2,maximumFractionDigits:4}) : 'Indisponível');
       await expect(atendimento.locator('.ci-numero strong, .atlas-metric')).toHaveText(String(metrics.conversations.awaitingReplyCount));
       const series = await painel.locator('.atlas-chart').count() ? painel.locator('.atlas-bar') : recebido.locator('.ci-barra');
       await expect(series).toHaveCount(metrics.finance.activitySeries7d.length);
@@ -81,9 +98,10 @@ try {
       await expect(painel.getByRole('heading',{name:'Margem operacional'})).toBeVisible();
       await expect(painel.getByRole('heading',{name:'Recebimentos'})).toBeVisible();
       await expect(painel.getByText('Últimos 7 dias',{exact:true})).toBeVisible();
-      await expect(painel.getByRole('heading',{name:'Conversão'})).toBeVisible();
-      const labels=painel.locator('.atlas-etapa > span:last-child');
-      await expect(labels).toHaveText(['Novo','Em análise','Proposta','Reunião','Fechado']);
+      await expect(painel.getByRole('heading',{name:'Conversão'})).toHaveCount(0);
+      await expect(painel.getByRole('heading',{name:'Funil por etapa'})).toHaveCount(0);
+      const labels=painel.locator('.atlas-tile h3');
+      await expect(labels).toHaveText(['Receita','Recebido em 30 dias','Consumo de IA','Atendimento']);
       const labelGeometry=await labels.evaluateAll(els=>els.map(el=>({text:el.textContent,scroll:el.scrollWidth,client:el.clientWidth})));
       assert.ok(labelGeometry.every(l=>l.scroll<=l.client+1),JSON.stringify(labelGeometry));
       const tiles=painel.locator('.atlas-tile');
@@ -119,22 +137,23 @@ try {
       await mais.press('Enter');
       await expect(mais).toHaveAttribute('aria-expanded','true');
       const menu=page.getByRole('navigation',{name:'Menu principal'});
-      await expect(menu.getByRole('button',{name:'Clientes'})).toBeVisible();
+      for(const label of ['Clientes','Pedidos','Catálogo','Financeiro','Conversas','Produção']) await expect(menu.getByRole('button',{name:label,exact:true})).toHaveCount(0);
+      await expect(menu.getByRole('button',{name:'Orçamentos',exact:true})).toBeVisible();
       await expect(page.locator('main')).toHaveAttribute('inert','');
       await page.keyboard.press('Escape');
       await expect(mais).toHaveAttribute('aria-expanded','false');
       await expect(page.locator('main')).not.toHaveAttribute('inert','');
       await expect(mais).toBeFocused();
       if(width===1440 && theme==='light') {
-        for (const [nome,titulo] of [['Pedidos','Pedidos'],['Produtos','Catálogo'],['Clientes','Clientes'],['Financeiro','Financeiro']]) {
+        for (const [nome,titulo] of [['Pedidos','Pedidos'],['Catálogo','Catálogo'],['Clientes','Clientes'],['Financeiro','Financeiro'],['Conversas','Conversas'],['Produção','Produção']]) {
           await nav.getByRole('button',{name: new RegExp('^'+nome+'(?: [0-9]+)?$')}).click();
-          await expect(page.locator('main .titulo-tela')).toHaveText(titulo);
+          await expect(page.getByRole('heading',{name:titulo,exact:true,level:1})).toBeVisible();
           await page.goto('/?tab=dashboard');
           await expect(nav).toBeVisible();
         }
-        for (const [nome,titulo] of [['Início operacional','Início'],['Configurações','Configurações'],['Consulta','Consulta']]) {
+        for (const [nome,titulo] of [['Início operacional','Início'],['Configurações','Integrações'],['Consulta','Consulta']]) {
           await dock.getByRole('button',{name:nome,exact:true}).click();
-          await expect(page.locator('main .titulo-tela')).toHaveText(titulo);
+          await expect(page.getByRole('heading',{name:titulo,exact:true,level:1})).toBeVisible();
           await page.goto('/?tab=dashboard');
           await expect(nav).toBeVisible();
         }
@@ -159,17 +178,20 @@ try {
         await expect(page.locator('form.kb-new-order')).toBeVisible();
         await page.goto('/?tab=dashboard');
         await expect(nav).toBeVisible();
-        for (const [nome,titulo] of [['Produção','Produção'],['Conversas','Conversas'],['Clientes','Clientes']]) {
+        for (const [nome,destino] of [['Orçamentos','proposals'],['Automação','connections'],['Integrações','connections']]) {
           await mais.click();
-          await menu.getByRole('button',{name:nome}).click();
-          await expect(page.locator('main .titulo-tela')).toHaveText(titulo);
-          await page.goto('/?tab=dashboard');
+          await menu.getByRole('button',{name:nome,exact:true}).click();
+          await expect(page).toHaveURL(new RegExp('tab='+destino));
+          if(nome !== 'Orçamentos') await expect(page.getByRole('heading',{name:nome,exact:true,level:1})).toBeVisible();
+          if(await nav.isVisible()) await nav.getByRole('button',{name:'Dashboard',exact:true}).click();
+          else await page.goto('/?tab=dashboard');
           await expect(nav).toBeVisible();
+          await expect(page.getByRole('region',{name:'Painel da unidade'})).toBeVisible();
         }
       }
     }
     await expect(recebido.getByRole('button',{name:/Abrir Recebido em/})).toBeVisible();
-    await expect(funil.getByRole('button',{name:'Abrir Funil'})).toBeVisible();
+    await expect(consumoIA.getByRole('button',{name:'Abrir Consumo de IA'})).toBeVisible();
     await expect(atendimento.getByRole('button',{name:'Abrir Atendimento'})).toBeVisible();
     if(width===1440 && theme==='light') {
       await atendimento.getByRole('button',{name:'Abrir Atendimento'}).click();
@@ -179,8 +201,9 @@ try {
     await context.close();
   }
   const {context,page,painel,errors}=await open(restricted,390,'light');
-  await expect(painel.getByRole('heading',{name:'Saldo disponível'})).toHaveCount(0);
+  await expect(painel.getByRole('heading',{name:'Receita'})).toHaveCount(0);
   await expect(painel.getByRole('heading',{name:/Recebido em/})).toHaveCount(0);
+  await expect(painel.getByRole('heading',{name:'Consumo de IA'})).toHaveCount(0);
   await expect(painel.getByRole('heading',{name:'Saúde do sistema'})).toHaveCount(0);
   assert.ok(!(await painel.innerText()).includes('R$'),'cargo sem acesso financeiro não vê valores');
   if(await page.locator('.atlas-dock').count()) {
