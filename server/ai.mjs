@@ -11,6 +11,7 @@ import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import { pauseForSecurityReview } from './scope-review.mjs';
 import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, catalogProductsMentioned, unresolvedCatalogRequest, knownCardAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours, pickupAddressInquiry } from './ai-order-checklist.mjs';
+import { claraPilotMode } from './clara-pilot.mjs';
 import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraReview, readClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
 import {
   approvalPromptContext,
@@ -1210,6 +1211,8 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     .filter((message) => message.sender === 'client' || message.sender === 'human')
     .filter((message) => !(message.sender === 'client' && currentInputParts.has(String(message.body || '').trim())));
   const fullHistory = history.filter((message) => message.sender === 'client' || message.sender === 'human' || message.sender === 'ai');
+  const orderHistory = fullHistory.slice(fullHistory.findLastIndex(m => {const meta=JSON.parse(m.meta_json || '{}');return meta.orderId || meta.orderReviewBoundary;}) + 1);
+  const currentOrderHistory = fullHistory.some(m=>JSON.parse(m.meta_json || '{}').orderReviewBoundary) ? orderHistory : fullHistory;
   const lastAiReplyIndex = history.reduce((lastIndex, message, index) => message.sender === 'ai' ? index : lastIndex, -1);
   const previousAiBody = lastAiReplyIndex >= 0 ? String(history[lastAiReplyIndex].body || '') : '';
   const questionEnd = previousAiBody.lastIndexOf('?');
@@ -1270,24 +1273,23 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const pickupAddress = typeof companyProfile?.pickupAddress === 'string' ? companyProfile.pickupAddress.trim() : '';
   if (pickupInquiry && !pickupAddress && !routingError && !approvalId && !approvalContext.pending.length) return pauseClaraReview(contactId,'Endereço público de retirada não cadastrado. Atendimento pausado.',{pickupAddressReview:true});
   const pickupReply = pickupInquiry && pickupAddress ? 'Nosso endereço para retirada é '+pickupAddress.replace(/[.!]$/,'')+'.' : '';
-  const deadlineReply = knownDeliveryDeadlineReply(factText, fullHistory, companyProfile, products);
+  const deadlineReply = knownDeliveryDeadlineReply(factText, currentOrderHistory, companyProfile, products);
   const deliveryCoverageReply = knownDeliveryCoverageReply(factText, companyProfile);
   if (deadlineReply === null && !orderSupport.reply && !deliveryCoverageReply && !approvalId && !approvalContext.pending.length) {
     return pauseClaraReview(contactId,'Prazo solicitado sem regra confirmada para o produto e quantidade. Atendimento pausado.');
   }
   const imageTurnIsSubmission = Boolean(currentImageDataUrl) && !String(text || '').includes('?');
-  const priorCustomerTexts = history
+  const priorCustomerTexts = currentOrderHistory
     .filter((message) => message.sender === 'client')
     .filter((message) => groupedFactQuery ? message.id !== latestCustomer.id : !currentInputParts.has(String(message.body || '').trim()))
     .slice(-12)
     .map((message) => message.body);
   const hasKnownOrderContext = hasProductAndQuantity([...priorCustomerTexts, text], products);
-  const imageAlreadyReceived = history.some((message) => {
+  const imageAlreadyReceived = currentOrderHistory.some((message) => {
     if (message.sender !== 'client') return false;
     try { return Boolean(JSON.parse(message.meta_json || '{}').imageUrl); } catch { return false; }
   });
   const imageConfirmationTurn = imageAlreadyReceived && hasKnownOrderContext && /\b(?:essa mesma|e essa|isso mesmo|e isso|sim,? s[ãa]o)\b/i.test(text);
-  const orderHistory = fullHistory.slice(fullHistory.findLastIndex(m => JSON.parse(m.meta_json || '{}').orderId) + 1);
   const checklistCustomers = orderHistory.flatMap((message, index) => {
     if (message.sender !== 'client') return [];
     let meta = {};
@@ -1306,7 +1308,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     || (mugProducts.length === 1 && checklistCustomers.some((message) => /\bcanecas?\b/i.test(message.body)) ? mugProducts[0] : null);
   let runtimeOrder = null;
   if (currentOrderProduct) {
-    const priorAi = fullHistory.filter((message) => message.sender === 'ai').at(-1)?.body || '';
+    const priorAi = orderHistory.filter((message) => message.sender === 'ai').at(-1)?.body || '';
     runtimeOrder = updateClaraOrderRuntime(contactId, {
       product: currentOrderProduct, customerMessages: checklistCustomers, currentText: text,
       currentMessageId: fullHistory.filter((message) => message.sender === 'client').at(-1)?.id || null,
@@ -1539,9 +1541,15 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
 
   const handoffToHuman = replyText === (autonomousOrder ? closing : manualClosing) && checklistReply === closing;
   if (claraQuote && replyText !== directReply) claraQuote = null;
-  if (claraQuote) claraQuote.text = replyText;
+  if (claraQuote) {
+    claraQuote.text=replyText;
+    if (operational && !homologation && confirmationMeta.numeroId && claraPilotMode(confirmationMeta.numeroId)==='order_review') claraQuote.pilotNumeroId=confirmationMeta.numeroId;
+  }
   let orderId;
   const committing = autonomousOrder && handoffToHuman;
+  const reviewNumeroId=confirmationMeta.numeroId;
+  const reviewCandidate = !committing && operational && handoffToHuman && boundQuote && confirmationEligible && reviewNumeroId && pendingQuote?.pilotNumeroId===reviewNumeroId && claraPilotMode(reviewNumeroId)==='order_review'
+    ? {summaryId:previousMessage.id,confirmationId:fullHistory.at(-1).id,numeroId:reviewNumeroId} : null;
   const msgId = uid('msg');
   const onRollback = [];
   if (committing) db.exec('BEGIN IMMEDIATE');
@@ -1559,7 +1567,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
       const pausedUntil = '9999-12-31T23:59:59.999Z';
       db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE id = ?').run(pausedUntil, contactId);
       db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, \'note\', \'Sistema\', ?, ?, ?)')
-        .run(uid('msg'), contactId, orderId ? 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.' : 'Cliente aceitou o resumo; pedido ainda não registrado. Atendimento pausado para a equipe continuar.', JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId }), now);
+        .run(uid('msg'), contactId, orderId ? 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.' : 'Cliente aceitou o resumo; pedido ainda não registrado. Atendimento pausado para a equipe continuar.' + (reviewCandidate ? '\n\nResumo para revisão:\n'+pendingQuote.text : ''), JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId, ...(reviewCandidate ? {claraOrderReview:reviewCandidate} : {}) }), now);
     }
     if (committing) {
       db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);

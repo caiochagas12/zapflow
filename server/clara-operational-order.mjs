@@ -1,12 +1,13 @@
 import { db, getSetting, uid, unidadeAtualId } from './db.mjs';
-import { orderConfirmationData, orderPixDiscountCents, mugDeadlineHours, knownCardAcceptanceReply, configuredPixDiscount, paymentChoiceFromText, pickupAddressInquiry } from './ai-order-checklist.mjs';
+import { claraPilotMode, numberAutomationAllowed } from './clara-pilot.mjs';
+import { isConfirmationReply, orderConfirmationData, orderPixDiscountCents, mugDeadlineHours, knownCardAcceptanceReply, configuredPixDiscount, paymentChoiceFromText, pickupAddressInquiry } from './ai-order-checklist.mjs';
 import { getProductDetailed, computeProductionCapacity } from './catalog-v3.mjs';
 import { listOrderLines, normalizeOrderItems } from './order-lines.mjs';
 import { persistOrder } from './persist-order.mjs';
 import { attachOrderFile } from './order-assets.mjs';
 import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import './operations-workspace.mjs';
-import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed } from './clara-order-runtime.mjs';
+import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected } from './clara-order-runtime.mjs';
 import { createClaraPixIntent } from './clara-pix-homologation.mjs';
 export { claraPixRequestText } from './clara-pix-homologation.mjs';
 
@@ -88,6 +89,10 @@ export function mugQuote(contactId, products, customers, profile, summary, exclu
 
 export function saveMugOrder(contact, message, quote, now, onRollback, homologation = false) {
   if (homologation ? !claraHomologationAllowed() || quote?.homologation !== true || JSON.parse(message.meta_json || '{}').claraHomologationReply !== true : !claraAutonomousOrderAllowedInLab() || quote?.homologation) throw new Error('Clara autonomous order persistence is disabled');
+  return persistConfirmedMugOrder(contact,message,quote,now,onRollback,homologation,'Clara');
+}
+
+function persistConfirmedMugOrder(contact,message,quote,now,onRollback,homologation,actor) {
   const requestId = 'clara_' + message.id;
   const existing = db.prepare('SELECT id FROM orders WHERE client_request_id=?').get(requestId);
   if (existing) return existing.id;
@@ -101,13 +106,59 @@ export function saveMugOrder(contact, message, quote, now, onRollback, homologat
   const id = uid('ord');
   const body = { discount_cents: quote.discountCents, logistics_state: 'retirada', customer_origin: homologation ? 'Homologação Clara' : 'WhatsApp',
     notes: (homologation ? 'PEDIDO DE TESTE — Homologação Clara.\n\n' : '') + (message.body.includes(quote.briefing) ? message.body : message.body + '\n\nInstruções originais do cliente:\n' + quote.briefing) };
-  persistOrder({ id, now, resolvedContactId: contact.id, finalCustomer: contact.name, normalized, body, requestId, actor: 'Clara' });
+  persistOrder({ id, now, resolvedContactId: contact.id, finalCustomer: contact.name, normalized, body, requestId, actor });
   const line = listOrderLines(id)[0];
-  for (const dataUrl of files) attachOrderFile(id, { dataUrl, orderLineId: line.id }, 'Clara', onRollback);
+  for (const dataUrl of files) attachOrderFile(id, { dataUrl, orderLineId: line.id }, actor, onRollback);
   if (homologation && quote.payment === 'PIX') createClaraPixIntent(id, quote.deadlineHours, now);
   if (homologation && quote.payment === 'cartão' && /^Sim\b/i.test(knownCardAcceptanceReply('Aceita crédito?', getSetting('company_profile', null)))) {
     const choice = quote.briefing.split('\n').reverse().find(text => paymentChoiceFromText(text));
     if (/^(?:(?:vou|quero|prefiro) pagar (?:no |com |por )?)?(?:cartao de )?credito[.!]?$/.test(normalize(choice))) createClaraPixIntent(id, quote.deadlineHours, now, 'CREDIT_CARD');
   }
   return id;
+}
+
+const invalidReview = (message,statusCode=409)=>Object.assign(new Error(message),{statusCode});
+export function decideClaraOrderReview(contactId,noteId,action,actor) {
+  if (!actor || !['approve','reject'].includes(action)) throw invalidReview('Decisao invalida.',400);
+  const cleanup = [];
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const contact=db.prepare('SELECT * FROM contacts WHERE id=?').get(contactId);
+    const note=db.prepare("SELECT rowid,* FROM messages WHERE id=? AND contact_id=? AND sender='note'").get(noteId,contactId);
+    const meta=JSON.parse(note?.meta_json||'{}');
+    const review=meta.claraOrderReview;
+    if (!contact || !review) throw invalidReview('Revisao nao encontrada.',404);
+    if (meta.claraOrderDecision) {
+      if (meta.claraOrderDecision.action!==action) throw invalidReview('Revisao ja decidida.');
+      const orderId=meta.claraOrderDecision.orderId||null;
+      if (orderId && !db.prepare('SELECT 1 FROM orders WHERE id=? AND contact_id=? AND client_request_id=?').get(orderId,contactId,'clara_'+review.summaryId)) throw invalidReview('Pedido anterior nao encontrado.');
+      db.exec('COMMIT');return {orderId,deduplicated:true};
+    }
+    let orderId=null;
+    const now=new Date().toISOString();
+    if (action==='approve') {
+      if (claraHomologationUnitSelected() || claraPilotMode(review.numeroId)!=='order_review' || contact.wa_numero_id!==review.numeroId || !numberAutomationAllowed(contactId,review.numeroId)) throw invalidReview('Modo de pedido sob revisao indisponivel.');
+      const read=id=>db.prepare('SELECT rowid,* FROM messages WHERE id=? AND contact_id=?').get(id,contactId);
+      const summary=read(review.summaryId),confirmation=read(review.confirmationId),handoff=read(meta.relatedMessageId);
+      const sm=JSON.parse(summary?.meta_json||'{}'), cm=JSON.parse(confirmation?.meta_json||'{}'), hm=JSON.parse(handoff?.meta_json||'{}');
+      const quote=sm.claraQuote;
+      if (!summary || !confirmation || !handoff || summary.sender!=='ai' || confirmation.sender!=='client' || handoff.sender!=='ai' || !(summary.rowid<confirmation.rowid && confirmation.rowid<handoff.rowid && handoff.rowid<note.rowid) || !quote || quote.homologation || quote.pilotNumeroId!==review.numeroId || summary.body!==quote.text || sm.sent!==true || sm.ambiguous || sm.simulated || hm.sent!==true || hm.ambiguous || hm.simulated || cm.simulated || !isConfirmationReply(confirmation.body) || cm.numeroId!==review.numeroId) throw invalidReview('Resumo, aceite ou entrega sem confirmacao verificavel.');
+      if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender IN ('ai','human','client') AND id NOT IN (?,?) LIMIT 1").get(contactId,summary.rowid,confirmation.id,handoff.id)) throw invalidReview('A conversa mudou; confira novo aceite.');
+      if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender='note' AND (json_extract(meta_json,'$.claraCancellationReview')=1 OR json_extract(meta_json,'$.claraReview')=1 OR json_extract(meta_json,'$.scopeReview')=1) LIMIT 1").get(contactId,summary.rowid)) throw invalidReview('Revisao posterior impede registro.');
+      if (db.prepare('SELECT 1 FROM orders WHERE client_request_id=?').get('clara_'+summary.id)) throw invalidReview('Resumo ja vinculado a pedido.');
+      if (db.prepare('SELECT 1 FROM orders WHERE contact_id=? AND created_at>=?').get(contactId,summary.created_at)) throw invalidReview('Existe pedido posterior para este contato; confira antes de registrar.');
+      orderId=persistConfirmedMugOrder(contact,summary,quote,now,cleanup,false,actor);
+    }
+    db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);
+    meta.claraOrderDecision={action,actor,at:now,orderId};
+    if(orderId) meta.orderId=orderId;
+    db.prepare("UPDATE messages SET meta_json=json_patch(meta_json,?) WHERE id=? AND contact_id=? AND sender='ai'")
+      .run(JSON.stringify({orderReviewBoundary:true,...(orderId?{orderId}:{})}),meta.relatedMessageId,contactId);
+    db.prepare('UPDATE messages SET body=?,meta_json=? WHERE id=? AND contact_id=?').run(action==='approve'?'Pedido registrado por operador; sinal pendente.':'Registro recusado pelo operador; atendimento continua humano.',JSON.stringify(meta),note.id,contactId);
+    db.exec('COMMIT');return {orderId,deduplicated:false};
+  } catch(error) {
+    db.exec('ROLLBACK');
+    for(const undo of cleanup) try{undo();}catch(err){console.error('[Clara] Falha na limpeza de anexo apos rollback:',err.message); }
+    throw error;
+  }
 }

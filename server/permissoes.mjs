@@ -508,7 +508,7 @@ const REGRAS = [
   [/^\/api\/(media|audio)\//, 'conversas'],
   [/^\/api\/instagram\/(status|conversations(?:\/[^/]+\/(messages|send))?)$/, 'conversas'],
   [/^\/api\/instagram\/(connect\/[^/]+(?:\/(exchange|select))?|disconnect)$/, 'configuracoes'],
-  [/^\/api\/contacts\/[^/]+\/(messages|send|send-audio|audio-upload|image-upload|pix|followup|automation|notas|ai-retry|approvals)/, 'conversas'],
+  [/^\/api\/contacts\/[^/]+\/(messages|send|send-audio|audio-upload|image-upload|pix|followup|automation|notas|ai-retry|approvals|clara-order-review)/, 'conversas'],
   [/^\/api\/contacts\/[^/]+\/transferir(\/|$)/, 'clientes', 'transferir_clientes'],
   [/^\/api\/contacts\/[^/]+\/avaliacoes$/, 'clientes'],
   [/^\/api\/(contacts|customers)(\/|$)/, 'clientes'],

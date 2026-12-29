@@ -372,7 +372,7 @@ function enviadaMaisRecente(clienteId) {
   return db.prepare("SELECT * FROM negociacoes WHERE cliente_id = ? AND status = 'enviada' ORDER BY enviada_em DESC LIMIT 1").get(clienteId);
 }
 
-aoResponderAoSistema(({ contactId, texto }) => {
+aoResponderAoSistema(({ contactId, texto, reviewOnly }) => {
   const t = normalizar(texto);
   // Só palavra clara no começo e mensagem curta: "não entendi" ou "fechado amanhã?" não decidem nada.
   const curta = t.split(/\s+/).length <= 12;
@@ -381,6 +381,7 @@ aoResponderAoSistema(({ contactId, texto }) => {
   if (!aceita && !recusa) return null;
   const r = enviadaMaisRecente(contactId);
   if (!r) return null;
+  if (reviewOnly) return {tipo:'negociacao.review'};
   try {
     const motivo = recusa ? String(texto).replace(/^\s*(recuso|recusamos|n[ãa]o aceito)[\s,.:;!-]*/i, '').trim().slice(0, 300) : '';
     const n = decidirNegociacao(r.id, { decisao: aceita ? 'aceita' : 'recusada', canal: 'whatsapp', quem: 'cliente', motivo }, { autorNome: 'Cliente (WhatsApp)', origem: 'cliente' });
@@ -391,7 +392,7 @@ aoResponderAoSistema(({ contactId, texto }) => {
   } catch (e) {
     return { tipo: 'negociacao.erro', resposta: `Recebemos sua resposta sobre ${r.numero}, mas não deu para registrar sozinho (${e.message}). A equipe vai confirmar com você.` };
   }
-});
+},{pilotReview:true});
 
 export function registerNegociacoesRoutes(app) {
   const responder = async (res, fn, status = 200) => {

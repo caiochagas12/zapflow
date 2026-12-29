@@ -105,6 +105,7 @@ import { assertProductionAuthorized, initializeOrderPaymentTerms, refreshOrderPa
 import { recheckClaraProductionNotices } from './clara-production-notice.mjs';
 import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { persistOrder } from './persist-order.mjs';
+import { decideClaraOrderReview } from './clara-operational-order.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
 import { fetchGitHubSkill } from './agent-skills.mjs';
 import { createAgentUpdateHandler } from './agent-update.mjs';
@@ -583,16 +584,16 @@ registerWhatsAppWebhookRoutes(app, {
       waId,
       numeroId: numero?.id || null,
       respostaAutomatica: numero ? Boolean(numero.resposta_automatica) : true,
-      send: (reply) => sendWhatsAppText(phone, reply, { numeroId: numero?.id || null }),
+      send: (reply) => sendWhatsAppText(phone, reply, { numeroId: numero?.id || null, typing:false }),
     }),
 });
 registerNumerosRoutes(app);
 registerAtendimentoRoutes(app);
 registerHumanApprovalRoutes(app, {
-  continueApproval: (approval) => continueAfterHumanApproval(approval.id, (text) => {
-    const contact = db.prepare('SELECT phone FROM contacts WHERE id = ?').get(approval.contactId);
+  continueApproval: (approval) => continueAfterHumanApproval(approval.id, (text, numeroId, sourceContactId) => {
+    const contact = db.prepare('SELECT phone, wa_numero_id FROM contacts WHERE id = ?').get(sourceContactId || approval.contactId);
     if (!contact) return { sent: false, reason: 'Contato não encontrado.' };
-    return sendWhatsAppText(contact.phone, text, { typing: false });
+    return sendWhatsAppText(contact.phone, text, { typing: false, numeroId:numeroId || contact.wa_numero_id });
   }),
 });
 registerSetoresRoutes(app);
@@ -1483,7 +1484,7 @@ app.post('/api/contacts/:id/send', async (req, res) => {
 
 // Pausar ou devolver a conversa para a automação (botão na conversa).
 app.post('/api/contacts/:id/automation', async (req, res) => {
-  const contact = db.prepare('SELECT id, ai_paused_until FROM contacts WHERE id = ?').get(req.params.id);
+  const contact = db.prepare('SELECT id, phone, wa_numero_id, ai_paused_until FROM contacts WHERE id = ?').get(req.params.id);
   if (!contact) return res.status(404).json({ ok: false, error: 'Contato não encontrado' });
   if (req.body?.paused) {
     const until = pauseAutomation(contact.id, req.body?.hours ?? (getAutoReplyConfig().humanPauseHours || 12));
@@ -1496,8 +1497,8 @@ app.post('/api/contacts/:id/automation', async (req, res) => {
   }
   let continuation = null;
   if (resumed.pendingText) {
-    continuation = await resumePendingAutomation(contact.id, resumed, async (text) => {
-      const result = await sendWhatsAppText(contact.phone, text, { typing: false });
+    continuation = await resumePendingAutomation(contact.id, resumed, async (text, numeroId) => {
+      const result = await sendWhatsAppText(contact.phone, text, { typing: false, numeroId:numeroId || contact.wa_numero_id });
       return { ...result, sent: Boolean(result.sent ?? result.sentViaWhatsApp) };
     });
   }
@@ -1508,6 +1509,14 @@ app.post('/api/contacts/:id/automation', async (req, res) => {
     catch { productionNoticeError = 'Não foi possível registrar o aviso interno de produção; a equipe deve conferir o pedido.'; }
   }
   res.json({ ok: true, aiPausedUntil: pausedUntil, resumedTurn: Boolean(continuation?.resumed), simulated: Boolean(continuation?.simulated), aiFailed: continuation?.aiFailed || null, ...(productionNoticeError ? { productionNoticeError } : {}) });
+});
+
+app.post('/api/contacts/:id/clara-order-review', (req,res)=>{
+  const contact=db.prepare('SELECT * FROM contacts WHERE id=?').get(req.params.id);
+  if(!contact)return res.status(404).json({ok:false,error:'Contato nao encontrado.'});
+  if(req.authType!=='session' || !req.authUser?.id || (!ehDono(req.authUser) && (!pode(req.permissoes,'conversas','editar') || !pode(req.permissoes,'funil','criar') || req.permissoes?.verValores===false)) || !clienteNoAlcanceDoModulo(req,'conversas',contact) || !clienteNoAlcanceDoModulo(req,'funil',contact))return res.status(403).json({ok:false,error:'Operador sem permissao para registrar este pedido.'});
+  try {res.json({ok:true,...decideClaraOrderReview(contact.id,String(req.body?.noteId||''),req.body?.action,req.authUser.id)});}
+  catch(error){res.status(error.statusCode||409).json({ok:false,error:error.statusCode?error.message:'Nao foi possivel registrar; revise as condicoes do pedido.'});}
 });
 
 app.post('/api/contacts/:id/ai-retry', async (req, res) => {
@@ -2303,10 +2312,10 @@ const mainServer = app.listen(PORT, HOST, () => {
         retomarNumerosDaUnidade(unidadeId);
         runBackground(() => naUnidade(unidadeId, async () => {
           for (const approval of recoverInterruptedApprovals()) {
-            await continueAfterHumanApproval(approval.id, (text) => {
-              const contact = db.prepare('SELECT phone FROM contacts WHERE id = ?').get(approval.contactId);
+            await continueAfterHumanApproval(approval.id, (text, numeroId, sourceContactId) => {
+              const contact = db.prepare('SELECT phone, wa_numero_id FROM contacts WHERE id = ?').get(sourceContactId || approval.contactId);
               if (!contact) return { sent: false, reason: 'Contato não encontrado.' };
-              return sendWhatsAppText(contact.phone, text, { typing: false });
+              return sendWhatsAppText(contact.phone, text, { typing: false, numeroId:numeroId || contact.wa_numero_id });
             });
           }
         }));
