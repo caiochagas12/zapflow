@@ -16,7 +16,7 @@ try{
  });
  const evidence=atlasEvidenceDir(), failures=[];
  browser=await chromium.launch(process.platform==='win32'?{channel:'chrome',headless:true}:{headless:true});
- const cases=[['Conexões','.atlas-integrations-summary'],['Esta unidade','.au-card'],['API e chaves','.sys-keys-grid .sys-col'],['Conta e sistema','.sys-profile-card'],['Regras de trabalho','.rdt .cab-bloco'],['Travas','.sys-guards .sys-guard-card'],['Tema','.theme-section-card']];
+ const cases=[['Conexões','.atlas-integrations-summary'],['Esta unidade','.au-card'],['API e chaves','.sys-keys-grid .sys-col'],['Conta e sistema','.sys-profile-card'],['Regras de trabalho','.rdt .cab-bloco'],['Travas','.sys-guards .sys-guard-card']];
  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
    const context=await browser.newContext({baseURL:t.base,viewport:{width,height:900},reducedMotion:'reduce'});
    await context.route('**/*',r=>new URL(r.request().url()).origin===t.base?r.continue():r.abort());
@@ -40,6 +40,7 @@ try{
    await expect(page.getByRole('heading',{name:'Automação',exact:true})).toBeVisible();
    await dock.getByRole('button',{name:'Configurações',exact:true}).click();
    const tabs=page.getByRole('tablist',{name:'Módulos do sistema'});
+   if(await tabs.getByRole('tab',{name:'Tema',exact:true}).count()!==0)failures.push(width+': obsolete theme tab');
    if(await tabs.getByRole('tab',{name:'Conta e sistema'}).getAttribute('aria-selected')!=='true')failures.push(width+': gear keeps Automation');
    for(const [label,selector] of cases){
      await tabs.getByRole('tab',{name:label,exact:label!=='Travas'}).click();
@@ -59,7 +60,6 @@ try{
      }
      if(label==='Esta unidade')await expect(page.getByLabel('Nome da unidade')).toBeVisible();
      if(label==='Travas')await expect(page.getByText('Pausar os robôs',{exact:true})).toBeVisible();
-     if(label==='Tema')await expect(page.getByRole('button',{name:'Restaurar padrão'})).toBeVisible();
      if(label==='API e chaves')await expect(page.getByRole('button',{name:'Nova chave'})).toBeVisible();
      const over=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
      if(over)failures.push(width+': '+label+' horizontal overflow');
@@ -70,5 +70,5 @@ try{
    await context.close();
  }
  assert.deepEqual(failures,[],'SETTINGS_CORBEL_REGRESSION');
- console.log('PASS: gear/settings navigation, 7 Corbel tabs desktop/dark mobile, no overflow and real fixture notifications.');
+ console.log('PASS: gear/settings navigation, 6 Corbel tabs desktop/dark mobile, no overflow and real fixture notifications.');
 }finally{await browser?.close();t.stop();}

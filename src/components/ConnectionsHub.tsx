@@ -42,14 +42,13 @@ import { RegrasDeTrabalho } from './RegrasDeTrabalho';
 import { AjustesDaUnidade } from './AjustesDaUnidade';
 import { Construtor } from './Construtor';
 import type { BootstrapData } from '../types';
-import { AudioWave, EnergyBar, RingGauge, SegmentBlocks } from './BentoWidgets';
-import { ThemeSettingsTab } from './ThemeSettingsTab';
+import { AudioWave, EnergyBar, RingGauge } from './BentoWidgets';
 import { GoogleCalendarConnectionPanel } from './GoogleCalendarConnectionPanel';
 import { emitZapFlowSync } from '../lib/liveSync';
 import { InstagramConnectionCard } from './InstagramManual';
 import { copyToClipboard } from '../lib/clipboard';
 
-export type SystemSubTab = 'provedores' | 'unidade' | 'chaves' | 'configuracoes' | 'regras' | 'construtor' | 'travas' | 'tema';
+export type SystemSubTab = 'provedores' | 'unidade' | 'chaves' | 'configuracoes' | 'regras' | 'construtor' | 'travas';
 
 type FieldDef = {
   id: string;
@@ -790,12 +789,12 @@ export function ConnectionsHub({
   const isCurrentActive = Boolean(activeGroup && activeProvider && groupSummary.ativo === activeProvider.id);
 
   return (
-    <div className={`miolo sys-hub ${nivelEmpresa ? 'sys-hub-empresa' : subTab === 'construtor' ? '' : 'atlas-settings'}`}>
+    <div className={`miolo sys-hub ${nivelEmpresa ? 'sys-hub-empresa' : subTab === 'construtor' ? '' : 'atlas-settings'} ${!nivelEmpresa && subTab !== 'provedores' && subTab !== 'construtor' ? 'atlas-settings-polish' : ''}`}>
       {!nivelEmpresa && (
       <div className="toolbar-linha sys-toolbar">
         <AtlasOrderSegments label="Módulos do sistema" tabs selected={subTab} onSelect={id=>onSubTabChange(id as SystemSubTab)} items={[
           {id:'provedores',label:'Conexões'},{id:'unidade',label:'Esta unidade'},{id:'chaves',label:'API e chaves'},{id:'configuracoes',label:'Conta e sistema'},
-          {id:'regras',label:'Regras de trabalho'},{id:'construtor',label:'Construtor'},{id:'travas',label:'Travas',count:activeGuardCount},{id:'tema',label:'Tema'}
+          {id:'regras',label:'Regras de trabalho'},{id:'construtor',label:'Construtor'},{id:'travas',label:'Travas',count:activeGuardCount}
         ]}/>
         <div className="sys-top-actions">
           <button type="button" className="btn" onClick={onOpenOnboarding}>
@@ -1242,7 +1241,7 @@ export function ConnectionsHub({
                 <span className="selo selo-ok">Online</span>
               </div>
               <div className="bento-big">{apiRoutes.length}</div>
-              <SegmentBlocks filled={5} total={5} color="var(--azul-eletrico)" />
+              <div className="bento-meta-row"><span className="bento-meta-k">Módulos documentados</span><span className="bento-meta-v">{apiAreas.length}</span></div>
             </article>
 
             <article className="bento-card bento-dark-accent">
@@ -1829,9 +1828,6 @@ export function ConnectionsHub({
           </div>
         </div>
       )}
-
-      {/* === SUB-ABA 5: TEMA (Cores + Tipografia do PageCraft) === */}
-      {subTab === 'tema' && <ThemeSettingsTab onToast={onToast} />}
 
       {/* Drawer: Nova chave de API */}
       {newKeyDrawer && (

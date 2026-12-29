@@ -755,15 +755,15 @@ html.atlas-theme-transition::view-transition-old(root),html.atlas-theme-transiti
 .atlas-settings .sys-toolbar .atlas-order-status{background:var(--atlas-well);box-shadow:none;}
 .atlas-settings .sys-toolbar .atlas-order-overlay{background:var(--atlas-float);color:var(--atlas-text);}
 .atlas-settings .sys-toolbar .atlas-order-status button[aria-selected=true]{color:var(--atlas-text);}
-.atlas-settings :is(.sys-profile-card,.sys-expand,.sys-info-row,.sys-team-list,.sys-detail-card,.sys-col,.au-card,.au-atalhos,.rdt .cab-bloco,.sys-guard-card,.bento-card,.theme-section-card,.rede-painel,.wa-numero,.wa-vazio){min-width:0;border:1px solid var(--atlas-rim);border-radius:22px;background:var(--atlas-glass);color:var(--atlas-text);box-shadow:var(--atlas-shadow);}
-.atlas-settings :is(.sys-col,.sys-profile-card,.au-card,.au-atalhos,.rdt .cab-bloco,.theme-section-card){padding:22px;}
+.atlas-settings :is(.sys-profile-card,.sys-expand,.sys-info-row,.sys-team-list,.sys-detail-card,.sys-col,.au-card,.au-atalhos,.rdt .cab-bloco,.sys-guard-card,.bento-card,.rede-painel,.wa-numero,.wa-vazio){min-width:0;border:1px solid var(--atlas-rim);border-radius:22px;background:var(--atlas-glass);color:var(--atlas-text);box-shadow:var(--atlas-shadow);}
+.atlas-settings :is(.sys-col,.sys-profile-card,.au-card,.au-atalhos,.rdt .cab-bloco){padding:22px;}
 .atlas-settings .rdt .cab-bloco{background:var(--atlas-glass)!important;border-color:var(--atlas-rim)!important;}
 .atlas-settings .sys-account-wrap{width:100%;max-width:none;gap:14px;}
 .atlas-settings .sys-profile-card{min-height:120px;justify-content:space-between;flex-wrap:wrap;}
 .atlas-settings .sys-profile-card .sys-profile-left{min-width:0;overflow-wrap:anywhere;}
 .atlas-settings .sys-profile-card .sys-avatar,.atlas-settings .sys-profile-card .sys-avatar-img{width:68px;height:68px;border-radius:50%;background:var(--atlas-well);color:var(--atlas-text);font:650 22px Urbanist,sans-serif;}
 .atlas-settings :is(.sys-profile-card h3,.au-cab h2){font:650 23px/1.25 Urbanist,sans-serif;letter-spacing:-.03em;}
-.atlas-settings :is(.sys-col-title,.theme-section-head h3,.rdt .cab-bloco>h3){font:650 18px/1.35 Urbanist,sans-serif;letter-spacing:-.02em;}
+.atlas-settings :is(.sys-col-title,.rdt .cab-bloco>h3){font:650 18px/1.35 Urbanist,sans-serif;letter-spacing:-.02em;}
 .atlas-settings .sys-label-caps{font:650 13px/1.45 Urbanist,sans-serif;text-transform:none;letter-spacing:0;color:var(--atlas-muted);}
 .atlas-settings .sys-team-head{gap:10px;flex-wrap:wrap;}
 .atlas-settings :is(.sys-expand-head,.sys-expand-left,.sys-info-row,.sys-team-info,.sys-detail-info){min-width:0;overflow-wrap:anywhere;}
@@ -780,8 +780,8 @@ html.atlas-theme-transition::view-transition-old(root),html.atlas-theme-transiti
 .atlas-settings .pg-btn{border-radius:999px;border:1px solid var(--atlas-line);background:var(--atlas-glass-2);color:var(--atlas-text);font:650 13px Urbanist,sans-serif;}
 .atlas-settings .pg-btn.is-primario{background:var(--atlas-pill);color:var(--atlas-on-pill);border-color:transparent;}
 .atlas-settings .sys-keys-grid{gap:16px;min-width:0;align-items:start;}
-.atlas-settings :is(.sys-key-item,.sys-empty-card,.sys-area-chip,.theme-pal-card,.theme-font-card,.wa-provedor){border:1px solid var(--atlas-line);border-radius:15px;background:var(--atlas-glass-2);color:var(--atlas-text);box-shadow:none;min-width:0;}
-.atlas-settings :is(.sys-area-chip.active,.theme-pal-card.active,.theme-font-card.active,.wa-provedor.on){border-color:var(--atlas-line-2);background:var(--atlas-float);box-shadow:0 0 0 1px var(--atlas-line-2);}
+.atlas-settings :is(.sys-key-item,.sys-empty-card,.sys-area-chip,.wa-provedor){border:1px solid var(--atlas-line);border-radius:15px;background:var(--atlas-glass-2);color:var(--atlas-text);box-shadow:none;min-width:0;}
+.atlas-settings :is(.sys-area-chip.active,.wa-provedor.on){border-color:var(--atlas-line-2);background:var(--atlas-float);box-shadow:0 0 0 1px var(--atlas-line-2);}
 .atlas-settings :is(.sys-terminal,.sys-code-block,.sys-native-box,.sys-saved-grid,.sys-webhook-bar){border-radius:15px;border:1px solid var(--atlas-line);background:var(--atlas-well);color:var(--atlas-text);min-width:0;}
 .atlas-settings :is(.sys-terminal-head,.sys-terminal-copy){border-color:var(--atlas-line);color:var(--atlas-muted);}
 .atlas-settings :is(.sys-terminal pre,.sys-code-block,.sys-webhook-bar code,.sys-info-row code,.sys-route-list code){overflow-wrap:anywhere;white-space:pre-wrap;min-width:0;}
@@ -789,7 +789,7 @@ html.atlas-theme-transition::view-transition-old(root),html.atlas-theme-transiti
 .atlas-settings .bento-card.bento-dark-accent :is(.bento-sub,.bento-meta-k){color:var(--atlas-muted);}
 .atlas-settings .bento-card.bento-dark-accent .bento-meta-row{border-color:var(--atlas-line);}
 .atlas-settings .bento-card:hover{transform:none;}
-.atlas-settings :is(.bento-big,.theme-live-sample strong){font-family:Urbanist,sans-serif;font-weight:650;letter-spacing:-.035em;}
+.atlas-settings :is(.bento-big){font-family:Urbanist,sans-serif;font-weight:650;letter-spacing:-.035em;}
 .atlas-settings .bento-meta-row{border-color:var(--atlas-line);min-width:0;}
 .atlas-settings .sys-guard-grid,.atlas-settings .bento-grid-3{gap:14px;min-width:0;}
 .atlas-settings .sys-guard-status-row{background:var(--atlas-well);border-radius:12px;flex-wrap:wrap;}
@@ -800,8 +800,6 @@ html.atlas-theme-transition::view-transition-old(root),html.atlas-theme-transiti
 .atlas-settings .rdt-central{background:var(--atlas-well);color:var(--atlas-text);}
 .atlas-settings .segmentado{background:var(--atlas-well);border:0;border-radius:999px;padding:4px;box-shadow:none;}
 .atlas-settings .segmentado button.active{background:var(--atlas-float);color:var(--atlas-text);border-radius:999px;box-shadow:none;}
-.atlas-settings .theme-font-aa{border-color:var(--atlas-line);background:var(--atlas-well);color:var(--atlas-text);}
-.atlas-settings .theme-pal-grid,.atlas-settings .theme-font-grid{min-width:0;}
 .atlas-dock .sino-caixa{border:1px solid var(--atlas-line-2);border-radius:22px;background:var(--atlas-float);color:var(--atlas-text);box-shadow:var(--atlas-shadow);font-family:Urbanist,sans-serif;}
 .atlas-dock .sino-topo{background:var(--atlas-float);border-color:var(--atlas-line);padding:14px;flex-wrap:wrap;z-index:1;}
 .atlas-dock .sino-topo strong{flex:1 1 100%;font:650 18px/1.3 Urbanist,sans-serif;letter-spacing:-.02em;}
@@ -816,4 +814,34 @@ html.atlas-theme-transition::view-transition-old(root),html.atlas-theme-transiti
 .atlas-dock .sino-quando{color:var(--atlas-faint);}
 .atlas-dock .sino-num{width:auto;min-width:16px;height:16px;padding:0 4px;font:650 9px/16px Urbanist,sans-serif;text-align:center;color:#fff;border-radius:999px;}
 @media(max-width:1000px){.atlas-settings .sys-guard-grid,.atlas-settings .bento-grid-3{grid-template-columns:repeat(2,minmax(0,1fr));}.atlas-settings .sys-keys-grid{grid-template-columns:minmax(0,1fr);}}
-@media(max-width:650px){.atlas-settings :is(.sys-col,.sys-profile-card,.au-card,.au-atalhos,.rdt .cab-bloco,.theme-section-card){padding:15px;}.atlas-settings :is(.sys-guard-grid,.bento-grid-3,.sys-form-grid,.au-grade,.rede-form-grade){grid-template-columns:minmax(0,1fr);}.atlas-settings :is(.sys-field.span-2,.au-largo,.rede-campo-2){grid-column:auto;}.atlas-settings .sys-areas-grid,.atlas-settings .theme-pal-grid,.atlas-settings .theme-font-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.atlas-settings .sys-expand-head,.atlas-settings .sys-expand-body{padding:14px;}.atlas-settings .sys-team-list li{flex-wrap:wrap;}.atlas-settings .sys-team-info{overflow-wrap:anywhere;}.atlas-settings .rdt-texto{flex-basis:100%;}.atlas-dock .sino-whats-linha{flex-wrap:wrap;}}
+@media(max-width:650px){.atlas-settings :is(.sys-col,.sys-profile-card,.au-card,.au-atalhos,.rdt .cab-bloco){padding:15px;}.atlas-settings :is(.sys-guard-grid,.bento-grid-3,.sys-form-grid,.au-grade,.rede-form-grade){grid-template-columns:minmax(0,1fr);}.atlas-settings :is(.sys-field.span-2,.au-largo,.rede-campo-2){grid-column:auto;}.atlas-settings .sys-areas-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.atlas-settings .sys-expand-head,.atlas-settings .sys-expand-body{padding:14px;}.atlas-settings .sys-team-list li{flex-wrap:wrap;}.atlas-settings .sys-team-info{overflow-wrap:anywhere;}.atlas-settings .rdt-texto{flex-basis:100%;}.atlas-dock .sino-whats-linha{flex-wrap:wrap;}}
+
+.atlas-settings-polish {--tinta-1:var(--atlas-text);--tinta-2:var(--atlas-muted);--tinta-3:var(--atlas-faint);--linha:var(--atlas-line);--linha-forte:var(--atlas-line-2);--acao:var(--atlas-pill);--acao-texto:var(--atlas-on-pill);}
+.atlas-settings-polish :is(button,input,select,textarea){font-family:Urbanist,sans-serif;}
+.atlas-settings-polish :is(.au-card,.au-atalhos,.sys-col,.sys-profile-card,.rdt .cab-bloco,.sys-guard-card,.bento-card){padding:24px;}
+.atlas-settings-polish :is(.au-atalhos button,.sys-area-chip,.sys-expand-head,.rdt-num,.sys-switch,.btn,.sys-inline-btn,.sys-terminal-copy){transition:background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease;}
+.atlas-settings-polish :is(.au-atalhos button,.sys-area-chip,.sys-expand-head,.sys-inline-btn,.sys-terminal-copy):not(:disabled):hover{background:var(--atlas-well);border-color:var(--atlas-line-2);}
+.atlas-settings-polish :is(.au-kicker,.sys-label-caps,.bento-title){font-family:Urbanist,sans-serif;font-weight:650;color:var(--atlas-text);letter-spacing:-.01em;text-transform:none;}
+.atlas-settings-polish :is(.au-atalhos button strong,.sys-expand-left strong,.rdt-texto strong,.sys-guard-title strong){font:650 15px/1.4 Urbanist,sans-serif;color:var(--atlas-text);}
+.atlas-settings-polish :is(.au-atalhos button small,.sys-expand-left small,.rdt-texto small,.sys-guard-title p,.bento-sub,.bento-meta-k){color:var(--atlas-muted);font:500 12.5px/1.45 Urbanist,sans-serif;}
+.atlas-settings-polish .sys-expand-head{border-radius:20px;}
+.atlas-settings-polish .sys-expand.open .sys-expand-head{border-radius:20px 20px 0 0;}
+.atlas-settings-polish .sys-expand-body{border-top:1px solid var(--atlas-line);}
+.atlas-settings-polish .sys-terminal{background:var(--atlas-glass-2);}
+.atlas-settings-polish .sys-terminal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;font:650 13px/1.4 Urbanist,sans-serif;}
+.atlas-settings-polish .sys-terminal-dots{display:none;}
+.atlas-settings-polish .sys-terminal pre{padding:16px;font:500 12px/1.6 ui-monospace,Consolas,monospace;color:var(--atlas-text);}
+.atlas-settings-polish .sys-terminal-copy,.atlas-settings-polish .sys-inline-btn{border:1px solid var(--atlas-line-2);border-radius:999px;padding:6px 10px;background:var(--atlas-glass-2);color:var(--atlas-text);}
+.atlas-settings-polish .rdt-lista li{padding:14px 0;border-color:var(--atlas-line);}
+.atlas-settings-polish .rdt-num{border-radius:12px;border-color:var(--atlas-line-2);background:var(--atlas-glass-2);}
+.atlas-settings-polish .sys-switch{width:44px;height:26px;border-color:var(--atlas-line-2);}
+.atlas-settings-polish .sys-switch span{width:20px;height:20px;background:var(--atlas-float);}
+.atlas-settings-polish .sys-switch.on span{background:var(--atlas-on-pill);}
+.atlas-settings-polish .bento-energy-track{height:8px;padding:0;border-radius:999px;background:var(--atlas-well);}
+.atlas-settings-polish .bento-energy-fill{padding:0;border-radius:999px;background:var(--atlas-pill)!important;}
+.atlas-settings-polish .bento-energy-scale{color:var(--atlas-muted);opacity:1;}
+.atlas-settings-polish .bento-big{font:650 30px/1.15 Urbanist,sans-serif;letter-spacing:-.035em;}
+.atlas-settings-polish .sys-guard-status-row{padding:10px 12px;}
+.atlas-settings-polish .sys-guard-edit{border-top:1px solid var(--atlas-line);padding-top:12px;}
+@media(max-width:650px){.atlas-settings-polish :is(.au-card,.au-atalhos,.sys-col,.sys-profile-card,.rdt .cab-bloco,.sys-guard-card,.bento-card){padding:16px;}.atlas-settings-polish .sys-terminal pre{padding:12px;}.atlas-settings-polish .rdt-controle{width:100%;}.atlas-settings-polish .sys-expand-head{border-radius:18px;}}
+@media(prefers-reduced-motion:reduce){.atlas-settings-polish :is(button,input,select,textarea){transition-duration:0s!important;}}
