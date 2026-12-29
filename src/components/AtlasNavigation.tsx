@@ -37,14 +37,14 @@ function useAtlasPill(active: string | null, layoutKey: string) {
   return {nav,overlay};
 }
 
-export function AtlasNavigation<T extends string>({ items, current, expanded, onNavigate, onMore }: {
-  items: Item<T>[]; current: T; expanded: boolean; onNavigate: (id: T) => void; onMore: () => void;
+export function AtlasNavigation<T extends string>({ items, current, highlightMore = true, expanded, onNavigate, onMore }: {
+  items: Item<T>[]; current: T; highlightMore?: boolean; expanded: boolean; onNavigate: (id: T) => void; onMore: () => void;
 }) {
   const sequence = useRef(0);
   const animations = useRef<Animation[]>([]);
   const [target, setTarget] = useState<T | null>(null);
   const active = target ?? current;
-  const {nav,overlay}=useAtlasPill(items.some(i=>i.id===active)?active:'more',items.map(i=>`${i.id}:${i.count??''}`).join('|'));
+  const {nav,overlay}=useAtlasPill(items.some(i=>i.id===active)?active:highlightMore?'more':null,items.map(i=>`${i.id}:${i.count??''}`).join('|'));
   useEffect(() => {
     setTarget(null);
     return () => { sequence.current++; animations.current.forEach(a => a.cancel()); animations.current = []; };
@@ -67,7 +67,7 @@ export function AtlasNavigation<T extends string>({ items, current, expanded, on
   const contents = (item: Item<T>) => <>{item.label}{item.count != null && <small>{item.count}</small>}</>;
   return <nav ref={nav} className="atlas-tabs" aria-label="Navegação do painel">
     {items.map(item => <button key={item.id} type="button" data-atlas-tab={item.id} aria-current={item.id===current?'page':undefined} onClick={()=>void navigate(item.id)}>{contents(item)}</button>)}
-    <button id="atlas-mais" data-atlas-tab="more" type="button" aria-expanded={expanded} aria-controls="atlas-menu" onClick={onMore}>Mais <ChevronDown size={14} aria-hidden/></button>
+    <button id="atlas-mais" data-atlas-tab="more" type="button" aria-expanded={expanded} aria-current={highlightMore&&!items.some(i=>i.id===current)?'true':undefined} aria-controls="atlas-menu" onClick={onMore}>Mais <ChevronDown size={14} aria-hidden/></button>
     <span ref={overlay} className="atlas-tab-overlay" aria-hidden="true">{items.map(item=><span key={item.id} className="atlas-tab-copy">{contents(item)}</span>)}<span className="atlas-tab-copy">Mais <ChevronDown size={14} aria-hidden/></span></span>
   </nav>;
 }

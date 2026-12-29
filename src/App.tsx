@@ -309,6 +309,8 @@ export default function App() {
   });
   const [dashDays, setDashDays] = useState<number>(30);
   const [systemSubTab, setSystemSubTab] = useState<SystemSubTab>('provedores');
+  const [atlasSettingsFromDock, setAtlasSettingsFromDock] = useState(false);
+  useEffect(()=>{if(tab!=='connections')setAtlasSettingsFromDock(false);},[tab]);
   const [systemGroup, setSystemGroup] = useState<string>(() => {
     return new URLSearchParams(window.location.search).get('group') || 'whatsapp';
   });
@@ -1983,8 +1985,8 @@ export default function App() {
             ))}
             {!sidebarMini && <p className="sb-secao">Mais</p>}
             {podeAba('connections') && <>
-              <button type="button" className="nav-item" title="Automação" aria-label="Automação" onClick={()=>{setSystemSubTab('construtor');setTab('connections');}}><span className="nav-item-left"><GitBranch size={17}/>{!sidebarMini && 'Automação'}</span></button>
-              <button type="button" className="nav-item" title="Integrações" aria-label="Integrações" onClick={()=>{setSystemSubTab('provedores');setTab('connections');}}><span className="nav-item-left"><Wrench size={17}/>{!sidebarMini && 'Integrações'}</span></button>
+              <button type="button" className="nav-item" title="Automação" aria-label="Automação" onClick={()=>{setAtlasSettingsFromDock(false);setSystemSubTab('construtor');setTab('connections');}}><span className="nav-item-left"><GitBranch size={17}/>{!sidebarMini && 'Automação'}</span></button>
+              <button type="button" className="nav-item" title="Integrações" aria-label="Integrações" onClick={()=>{setAtlasSettingsFromDock(false);setSystemSubTab('provedores');setTab('connections');}}><span className="nav-item-left"><Wrench size={17}/>{!sidebarMini && 'Integrações'}</span></button>
             </>}
 
             {([
@@ -2355,7 +2357,7 @@ export default function App() {
           <div className="atlas-brand"><span className="atlas-mark" aria-hidden>Z</span><span><strong>ZapFlow</strong><small>{data.companyProfile?.companyName || 'Operação local'}</small></span></div>
           <AtlasNavigation<NavTab> items={([
             ['dashboard','Dashboard'],['pedidos','Pedidos'],['catalog','Catálogo'],['customers','Clientes'],['cash','Financeiro'],['inbox','Conversas'],['kanban','Produção'],
-          ] as const).filter(([id])=>podeAba(id)).map(([id,label])=>({id,label,count:id==='pedidos'?data.orders.filter(o=>o.op_stage!=='cancelado').length:id==='inbox'?(data.unifiedMetrics?.sidebar.inboxAwaiting || data.unifiedMetrics?.sidebar.inboxTotal || data.contacts.length):undefined}))} current={tab} expanded={menuAberto} onNavigate={id=>{setMenuAberto(false);setTab(id);window.scrollTo({top:0,behavior:'instant'});}} onMore={()=>{
+          ] as const).filter(([id])=>podeAba(id)).map(([id,label])=>({id,label,count:id==='pedidos'?data.orders.filter(o=>o.op_stage!=='cancelado').length:id==='inbox'?(data.unifiedMetrics?.sidebar.inboxAwaiting || data.unifiedMetrics?.sidebar.inboxTotal || data.contacts.length):undefined}))} current={tab} highlightMore={!(tab==='connections'&&atlasSettingsFromDock)} expanded={menuAberto} onNavigate={id=>{setMenuAberto(false);setTab(id);window.scrollTo({top:0,behavior:'instant'});}} onMore={()=>{
             if(menuAberto){setMenuAberto(false);return;}
             setMenuAberto(true);requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.atlas-shell .nav-list button:not([hidden])')?.focus());
           }}/>
@@ -2382,7 +2384,7 @@ export default function App() {
 
         {atlasDashboard && <nav className="atlas-dock" aria-label="Atalhos do painel">
           <button type="button" title="Início operacional" aria-label="Início operacional" onClick={() => setTab('mesa')}><LayoutDashboard size={18} strokeWidth={1.7}/></button>
-          {podeAba('connections') && <button type="button" title="Configurações" aria-label="Configurações" onClick={() => {setSystemSubTab('configuracoes');setTab('connections');}}><Settings size={18} strokeWidth={1.7}/></button>}
+          {podeAba('connections') && <button type="button" title="Configurações" aria-label="Configurações" aria-current={tab==='connections'&&atlasSettingsFromDock?'page':undefined} onClick={() => {setAtlasSettingsFromDock(true);setSystemSubTab('configuracoes');setTab('connections');}}><Settings size={18} strokeWidth={1.7}/></button>}
           {podeNoCargo(eu,'consulta') && <button type="button" title="Consulta" aria-label="Consulta" onClick={() => { setTab('agents'); setAgentsSubTab('consulta'); setShowNewToolForm(false); }}><Bot size={18} strokeWidth={1.7}/></button>}
           <hr aria-hidden/>
           {avisosTopo}
