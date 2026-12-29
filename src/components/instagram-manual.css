@@ -1,0 +1,11 @@
+.ig-manual-card *,.ig-manual-inbox *{box-sizing:border-box;min-width:0}
+.ig-manual-card,.ig-manual-inbox{border:1px solid var(--atlas-line, #9da3aa55);border-radius:16px;padding:18px;background:var(--atlas-glass,transparent);box-shadow:var(--atlas-shadow,none);min-width:0;display:grid;gap:12px}
+.ig-manual-card header,.ig-manual-inbox header,.ig-compose{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.ig-channel,.ig-error,.ig-flow a{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+.ig-channel{font-size:1rem;font-weight:700}.ig-status{font-size:.8rem;border:1px solid var(--atlas-line,#9da3aa55);border-radius:999px;padding:5px 10px}
+.ig-manual-card p,.ig-manual-inbox p{margin:0;overflow-wrap:anywhere}.ig-manual-card .btn{justify-self:start}.ig-flow{display:grid;gap:10px;min-width:0}.ig-flow label,.ig-thread label{display:grid;gap:6px;font-size:.9rem}
+.ig-flow select,.ig-thread textarea{background:transparent;color:inherit;border:1px solid var(--atlas-line-2,#9da3aa77);padding:10px;border-radius:10px;width:100%;font:inherit}.ig-flow option{background:var(--atlas-float,#fff);color:var(--atlas-text,#20242a)}
+.ig-inbox-grid{display:grid;grid-template-columns:minmax(160px,1fr) minmax(0,2.4fr);gap:14px;min-width:0}
+.ig-inbox-grid aside,.ig-thread{display:grid;align-content:start;gap:8px;min-width:0}.ig-list-item{display:grid;gap:5px;text-align:left;overflow-wrap:anywhere;color:inherit;background:transparent;border:1px solid var(--atlas-line,#9da3aa55);padding:12px;border-radius:12px;cursor:pointer}.ig-list-item[aria-pressed=true]{background:var(--atlas-well,transparent);outline:2px solid currentColor;outline-offset:-2px}.ig-thread h3{margin:0;overflow-wrap:anywhere}
+.ig-messages{display:grid;gap:10px;max-height:420px;overflow-y:auto;min-width:0}.ig-message{justify-self:start;border:1px solid var(--atlas-line,#9da3aa55);padding:10px;border-radius:12px;max-width:90%;min-width:0}.ig-message p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}.ig-message small{font-size:.7rem;opacity:.8}.ig-outbound{justify-self:end}.ig-thread textarea{resize:vertical;min-height:72px}.ig-error{font-size:.9rem;font-weight:600}
+@media(max-width:600px){.ig-inbox-grid{grid-template-columns:1fr}.ig-inbox-grid aside{max-height:220px;overflow-y:auto}.ig-manual-card,.ig-manual-inbox{padding:12px}}
