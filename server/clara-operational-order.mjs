@@ -148,9 +148,12 @@ export function decideClaraOrderReview(contactId,noteId,action,actor) {
       if (db.prepare('SELECT 1 FROM orders WHERE client_request_id=?').get('clara_'+summary.id)) throw invalidReview('Resumo ja vinculado a pedido.');
       if (db.prepare('SELECT 1 FROM orders WHERE contact_id=? AND created_at>=?').get(contactId,summary.created_at)) throw invalidReview('Existe pedido posterior para este contato; confira antes de registrar.');
       orderId=persistConfirmedMugOrder(contact,summary,quote,now,cleanup,false,actor);
-      db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);
     }
+    db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);
     meta.claraOrderDecision={action,actor,at:now,orderId};
+    if(orderId) meta.orderId=orderId;
+    db.prepare("UPDATE messages SET meta_json=json_patch(meta_json,?) WHERE id=? AND contact_id=? AND sender='ai'")
+      .run(JSON.stringify({orderReviewBoundary:true,...(orderId?{orderId}:{})}),meta.relatedMessageId,contactId);
     db.prepare('UPDATE messages SET body=?,meta_json=? WHERE id=? AND contact_id=?').run(action==='approve'?'Pedido registrado por operador; sinal pendente.':'Registro recusado pelo operador; atendimento continua humano.',JSON.stringify(meta),note.id,contactId);
     db.exec('COMMIT');return {orderId,deduplicated:false};
   } catch(error) {

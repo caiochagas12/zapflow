@@ -7,7 +7,8 @@ process.env.ZAPFLOW_SEED_EXAMPLES='0';
 const {DATA_DIR,db,setSettingDaUnidade,unidadeAtualId}=await import('../server/db.mjs');
 const {createCatalogProduct}=await import('../server/catalog-v3.mjs');
 const {criarNumero,editarNumero}=await import('../server/wa-numeros.mjs');
-const {handleInboundMessage}=await import('../server/inbound.mjs');
+const {handleInboundMessage,resumeAutomation}=await import('../server/inbound.mjs');
+const {readClaraOrderRuntime}=await import('../server/clara-order-runtime.mjs');
 const {pastaDeMidia}=await import('../server/media-storage.mjs');
 await import('../server/kanban.mjs');await import('../server/operations-workspace.mjs');await import('../server/clara-pix-homologation.mjs');
 const {decideClaraOrderReview}=await import('../server/clara-operational-order.mjs');
@@ -33,7 +34,7 @@ const actual='iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAAAAABVicqIAAAAPUlEQVR4nO3NAQkAAA
 const folder=pastaDeMidia(unidadeAtualId());fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,imageName),Buffer.from(actual,'base64'));
 let seq=0;
 async function turn(phone,text,isImage=false){return handleInboundMessage({phone,numeroId,text,waId:'review-fixture-'+(++seq),send:async()=>({sent:true}),...(isImage?{meta:{imageUrl:'/api/media/'+imageName},imageDataUrl:'data:image/png;base64,'+actual}:{})});}
-async function confirmed(phone){for(const [text,isImage] of [['Quero 10 canecas personalizadas.'],['Segue a arte.',true],['PIX'],['Retirada'],['Sim, confirmo.']]) await turn(phone,text,isImage); const contact=db.prepare('SELECT * FROM contacts WHERE phone=?').get(phone);const note=db.prepare("SELECT * FROM messages WHERE contact_id=? AND sender='note' ORDER BY rowid DESC LIMIT 1").get(contact.id);assert.ok(JSON.parse(note?.meta_json||'{}').claraOrderReview,'review note must bind exact accepted summary');return {contact,note};}
+async function confirmed(phone,quantity=10){for(const [text,isImage] of [[`Quero ${quantity} canecas personalizadas.`],['Segue a arte.',true],['PIX'],['Retirada'],['Sim, confirmo.']]) await turn(phone,text,isImage); const contact=db.prepare('SELECT * FROM contacts WHERE phone=?').get(phone);const note=db.prepare("SELECT * FROM messages WHERE contact_id=? AND sender='note' ORDER BY rowid DESC LIMIT 1").get(contact.id);assert.ok(JSON.parse(note?.meta_json||'{}').claraOrderReview,'review note must bind exact accepted summary');return {contact,note};}
 const first=await confirmed('556600002000');
 assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,0);
 const decide=({contact,note},action='approve')=>decideClaraOrderReview(contact.id,note.id,action,'fixture-operator');
@@ -41,9 +42,23 @@ const approved=decide(first);
 assert.ok(approved.orderId);assert.equal(approved.deduplicated,false);
 assert.deepEqual(decide(first),{orderId:approved.orderId,deduplicated:true});
 assert.throws(()=>decide(first,'reject'));
-const order=db.prepare('SELECT * FROM orders WHERE id=?').get(approved.orderId);assert.equal(order.deposit_required_cents,13750);assert.equal(order.op_stage,'recebido');assert.equal(order.total_amount,275);
+const order=db.prepare('SELECT * FROM orders WHERE id=?').get(approved.orderId);assert.equal(order.deposit_required_cents,13750);assert.equal(order.op_stage,'recebido');assert.equal(order.total_amount,275);assert.equal(order.deadline_at,null);assert.equal(order.expected_delivery_at,null);assert.match(order.notes,/24h ap[oó]s pagamento do sinal/i);
 const receivable=db.prepare("SELECT * FROM fin_entries WHERE origin_type='order' AND order_id=?").all(order.id);assert.equal(receivable.length,1);assert.equal(receivable[0].paid_cents,0);
 assert.equal(db.prepare('SELECT COUNT(*) n FROM clara_pix_intents').get().n,0);assert.equal(db.prepare('SELECT COUNT(*) n FROM fin_pix_charges').get().n,0);assert.equal(db.prepare('SELECT COUNT(*) n FROM order_attachments WHERE order_id=?').get(order.id).n,1);
+for(const [qty,hours,phone] of [[20,48,'556600002008'],[40,72,'556600002009']]){const candidate=await confirmed(phone,qty);const meta=JSON.parse(candidate.note.meta_json);const summary=db.prepare('SELECT body,meta_json FROM messages WHERE id=?').get(meta.claraOrderReview.summaryId);assert.equal(JSON.parse(summary.meta_json).claraQuote.deadlineHours,hours);assert.match(summary.body,new RegExp(hue(hours),'i'));assert.match(candidate.note.body,new RegExp(hue(hours),'i'));assert.equal(decide(candidate,'reject').orderId,null);}
+function hue(hours){return hours+'h ap[oó]s pagamento do sinal';}
+async function beginAnotherOrder(candidate){
+  assert.notEqual(resumeAutomation(candidate.contact.id).scopeReviewBlocked,true);
+  await turn(candidate.contact.phone,'Quero 2 canecas personalizadas.');
+  const runtime=readClaraOrderRuntime(candidate.contact.id);
+  assert.equal(runtime?.quantity,2);
+  assert.ok(!runtime?.artwork?.received,'new order must not reuse previous artwork');
+  assert.equal(runtime?.payment,null,'new order must not reuse previous payment');
+  const reply=db.prepare("SELECT body,meta_json FROM messages WHERE contact_id=? AND sender='ai' ORDER BY rowid DESC LIMIT 1").get(candidate.contact.id);
+  assert.ok(!JSON.parse(reply.meta_json).claraQuote,'new order must gather new facts before quotation');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,1);
+}
+await beginAnotherOrder(first);
 const cancelled=await confirmed('556600002001');await turn(cancelled.contact.phone,'Quero cancelar.');assert.throws(()=>decide(cancelled));
 const stale=await confirmed('556600002002');db.prepare('UPDATE products SET price=29 WHERE id=?').run(product.id);assert.throws(()=>decide(stale));db.prepare('UPDATE products SET price=28 WHERE id=?').run(product.id);
 const off=await confirmed('556600002003');editarNumero(numeroId,{claraPilotMode:'off'});assert.throws(()=>decide(off));editarNumero(numeroId,{claraPilotMode:'order_review'});
@@ -57,7 +72,7 @@ try{assert.throws(()=>decide(rollback),/fixture attachment failure/);}finally{db
 assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,1);assert.equal(db.prepare("SELECT COUNT(*) n FROM fin_entries WHERE origin_type='order'").get().n,1);assert.equal(db.prepare('SELECT COUNT(*) n FROM order_attachments').get().n,beforeAttachments);
 assert.equal(fs.readdirSync(path.join(DATA_DIR,'media','orders'),{recursive:true}).filter(f=>String(f).endsWith('.png')).length,beforeFiles);
 assert.equal(JSON.parse(db.prepare('SELECT meta_json FROM messages WHERE id=?').get(rollback.note.id).meta_json).claraOrderDecision,undefined);
-const rejected=await confirmed('556600002006');assert.equal(decide(rejected,'reject').orderId,null);assert.throws(()=>decide(rejected));
+const rejected=await confirmed('556600002006');assert.equal(decide(rejected,'reject').orderId,null);assert.throws(()=>decide(rejected));await beginAnotherOrder(rejected);
 assert.throws(()=>decideClaraOrderReview(first.contact.id,rejected.note.id,'approve','fixture-operator'));
 assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,1);assert.equal(db.prepare("SELECT COUNT(*) n FROM fin_entries WHERE origin_type='order'").get().n,1);
 console.log('PASS review note binds exact accepted summary; approval/idempotence, cancellation, stale price, off, ambiguous delivery, missing artwork, rejection; pending 50%, no payment/charge');
