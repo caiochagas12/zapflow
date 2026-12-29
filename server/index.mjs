@@ -115,6 +115,7 @@ import { registerOrderLifecycleRoutes } from './order-lifecycle.mjs';
 import { registerOrderExchangeRoutes } from './order-exchanges.mjs';
 import { registerOperationsWorkspaceRoutes } from './operations-workspace.mjs';
 // Por último: os índices precisam de todas as tabelas já criadas pelos módulos acima.
+import { registerInboxOrganizationRoutes } from './inbox-organization.mjs';
 import './indices.mjs';
 import { contatoPorTelefone, telefoneIncompleto, telefoneParaGuardar } from './telefone.mjs';
 
@@ -590,6 +591,7 @@ registerHumanApprovalRoutes(app, {
 });
 registerSetoresRoutes(app);
 registerNotasInternasRoutes(app);
+registerInboxOrganizationRoutes(app);
 registerRastroRoutes(app);
 registerContratosRoutes(app);
 registerCommercialWorkflowRoutes(app, { autorDaRequisicao });

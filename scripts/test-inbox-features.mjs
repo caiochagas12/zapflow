@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { startLegacyTestServer } from './lib/servidor-legado-teste.mjs';
+
+const { api, stop, novoCliente, legado } = await startLegacyTestServer();
+const route = '/api/conversas/organizacao';
+const replies = '/api/conversas/respostas-rapidas';
+const request = async (p, options, who = api) => {
+  const r = await who(p, options);
+  assert.equal(r.status, 200, `${p}: ${r.status} ${r.text.slice(0, 200)}`);
+  return r.json;
+};
+try {
+  const unit = (await request('/api/rede')).unidadeAtual.id;
+  const contact = await request('/api/contacts', { method: 'POST', body: { name: 'Cliente Fixture', phone: '556600001070' } });
+  const other = await request('/api/contacts', { method: 'POST', body: { name: contact.name, phone: '556600001071' } });
+  const path = '/api/conversas/' + contact.id + '/organizacao';
+  const patch = (body, who = api) => request(path, { method: 'PATCH', body }, who);
+  const incoming = (id, who = contact.id) => legado(unit, db => db.prepare("INSERT INTO messages(id,contact_id,sender,body,created_at) VALUES (?,?,'client',?,?)").run(id, who, 'Fixture inbound', new Date().toISOString()));
+  incoming('fixture_inbox_a');
+  const before = legado(unit, db => db.prepare('SELECT * FROM contacts WHERE id=?').get(contact.id));
+  const first = (await request(route)).conversations.find(c => c.contactId === contact.id);
+  assert.equal(first.unread, true);
+  assert.equal(first.latestInboundId, 'fixture_inbox_a');
+  assert.equal(first.resolved, false);
+  await patch({ read: true, latestInboundId: first.latestInboundId, starred: true, tags: ['Canecas', 'Retirada'] });
+  let current = (await request(route)).conversations.find(c => c.contactId === contact.id);
+  assert.equal(current.unread, false);
+  assert.equal(current.starred, true);
+  assert.deepEqual(current.tags, ['Canecas', 'Retirada']);
+  await patch({ resolved: true, latestInboundId: current.latestInboundId });
+  assert.equal((await request(route)).conversations.find(c => c.contactId === contact.id).resolved, true);
+  incoming('fixture_inbox_b');
+  current = (await request(route)).conversations.find(c => c.contactId === contact.id);
+  assert.equal(current.resolved, false);
+  assert.equal(current.unread, true);
+  assert.equal((await api(path,{method:'PATCH',body:{read:true, latestInboundId:'fixture_inbox_a'}})).status,409);
+  await patch({ read: true, latestInboundId: current.latestInboundId });
+  assert.equal((await patch({ read: false })).conversation.unread, true);
+  assert.equal((await api(path,{method:'PATCH',body:{tags:['x','X']}})).status,400);
+  assert.equal((await api(path,{method:'PATCH',body:{starred:'yes'}})).status,400);
+  assert.deepEqual(legado(unit, db => db.prepare('SELECT * FROM contacts WHERE id=?').get(contact.id)), before);
+
+  const snippets = await request(replies);
+  assert.deepEqual(snippets.items, []);
+  const updated = await request(replies, {method:'PUT',body:{items:[{label:'Saudacao',text:'Ola! Como podemos ajudar?'}], revision:snippets.revision}});
+  assert.equal(updated.items[0].text,'Ola! Como podemos ajudar?');
+  assert.equal((await api(replies,{method:'PUT',body:{items:[],revision:snippets.revision}})).status,409);
+  assert.deepEqual((await request(replies)).items,updated.items);
+
+  const cargos=(await request('/api/rede/cargos')).cargos;
+  const pessoa=async(nome,cargoNome)=>{
+    const email=nome.toLowerCase()+'@fixture.test',senha='SenhaForte123';
+    const p=await request('/api/rede/pessoas',{method:'POST',body:{nome,email,senha,acessos:[{tipo:'unidade',alvoId:unit,cargoId:cargos.find(c=>c.nome===cargoNome).id}]}});
+    const c=novoCliente();assert.equal((await c.entrar(email,senha)).status,200);
+    return {id:p.pessoa.id,c};
+  };
+  const ana=await pessoa('Ana','Atendente'),bia=await pessoa('Bia','Atendente');
+  legado(unit, db => db.prepare('UPDATE contacts SET atendente_id=?,atendente_nome=? WHERE id=?').run(ana.id,'Ana',contact.id));
+  assert.equal((await request(route,undefined,ana.c)).conversations.some(c=>c.contactId===contact.id),true);
+  assert.equal((await request(route,undefined,bia.c)).conversations.some(c=>c.contactId===contact.id),false);
+  assert.equal((await bia.c(path,{method:'PATCH',body:{starred:false}})).status,403);
+  assert.deepEqual((await request(replies,undefined,ana.c)).items, []);
+  assert.equal((await request(replies,undefined,bia.c)).items.length,0);
+
+  const note = await api('/api/contacts/' + contact.id + '/notas',{method:'POST',body:{texto:'Nota privada fixture'}});
+  assert.equal(note.status,201,note.text);
+  const createOrder = (c, itemName) => api('/api/orders',{method:'POST',body:{contact_id:c.id, customer_name:c.name,item_name:itemName,total_amount:23}});
+  const a = await createOrder(contact,'Pedido vinculado');
+  const b = await createOrder(other,'Pedido homonimo');
+  assert.equal(a.status,200,a.text);assert.equal(b.status,200,b.text);
+  const profile='/api/conversas/'+contact.id+'/perfil';
+  const info=await request(profile);
+  assert.equal(info.notes[0].body,'Nota privada fixture');
+  assert.equal(info.ordersAvailable,true);
+  assert.deepEqual(info.recentOrders.map(o=>o.id),[a.json.order.id]);
+  const ownInfo=await request(profile,undefined,ana.c);
+  assert.equal(ownInfo.ordersAvailable,false);
+  assert.deepEqual(ownInfo.recentOrders,[]);
+  assert.equal((await bia.c(profile)).status,403);
+  assert.equal((await novoCliente()(route)).status,401);
+  const readerRole = await request('/api/rede/cargos', {method:'POST',body:{nome:'Leitura fixture',icone:'star',cor:'#16a34a',permissoes:{modulos:{conversas:['ver']},especiais:['ver_todas_conversas']}}});
+  await request('/api/rede/pessoas',{method:'POST',body:{nome:'Leitor',email:'leitor@fixture.test',senha:'SenhaForte123',acessos:[{tipo:'unidade',alvoId:unit,cargoId:readerRole.cargo.id}]}});
+  const reader=novoCliente();assert.equal((await reader.entrar('leitor@fixture.test','SenhaForte123')).status,200);
+  assert.equal((await request(route,undefined,reader)).conversations.some(c=>c.contactId===contact.id),true);
+  assert.equal((await reader(path,{method:'PATCH',body:{starred:false}})).status,403);
+  assert.equal((await reader(replies,{method:'PUT',body:{items:[],revision:0}})).status,403);
+  assert.equal((await request(profile,undefined,reader)).ordersAvailable,false);
+  const another=await request('/api/rede/empresas',{method:'POST',body:{nome:'Outra fixture',unidade:{nome:'Em teste'}}});
+  const headers={'x-zapflow-unidade':another.unidade.id};
+  assert.deepEqual((await request(replies,{headers})).items,[]);
+  assert.equal((await request(route,{headers})).conversations.length,0);
+  assert.equal((await api(path,{method:'PATCH',headers,body:{starred:false}})).status,404);
+  assert.equal(legado(unit,db=>db.prepare('SELECT COUNT(*) n FROM messages WHERE contact_id=?').get(contact.id).n),2,'nunca enviar mensagem');
+  assert.equal(legado(unit,db=>db.prepare('PRAGMA foreign_key_check').all().length),0);
+  console.log('PASS_INBOX_FEATURES: lifecycle, race, ACL, per-user snippets, private notes, linked-only orders, isolation and no sends');
+} finally { stop(); }
