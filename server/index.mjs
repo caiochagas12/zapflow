@@ -65,6 +65,7 @@ import { registerClienteNoLoopRoutes, iniciarRodadaDoClienteNoLoop } from './cli
 import { registerClientePaginaRoutes } from './cliente-pagina.mjs';
 import { registerRecursosRoutes, iniciarRodadaDeRecursos } from './recursos.mjs';
 import { registerCarteiraRoutes, iniciarRodadaDaCarteira } from './carteira.mjs';
+import { registerInstagramRoutes } from './instagram-manual.mjs';
 import { registerDesligamentoRoutes } from './desligamento.mjs';
 import { registerRateiosRoutes } from './rateios.mjs';
 import { registerCatalogoEmpresaRoutes, guardaDoCatalogo } from './catalogo-empresa.mjs';
@@ -608,6 +609,7 @@ registerClientePaginaRoutes(app);
 registerRecursosRoutes(app);
 iniciarRodadaDeRecursos();
 registerCarteiraRoutes(app);
+registerInstagramRoutes(app);
 registerDesligamentoRoutes(app);
 registerRateiosRoutes(app);
 registerCatalogoEmpresaRoutes(app);
