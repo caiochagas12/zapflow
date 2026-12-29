@@ -4,7 +4,7 @@
 // O arquivo é um JSON compactado (gzip) com todas as tabelas do banco da unidade. Ficam de fora
 // as configurações com segredo (chave de API, token, senha): o backup pode ir para um pendrive
 // ou para o e-mail sem levar a chave da empresa junto, e na restauração as chaves de hoje ficam.
-// Fotos e áudios (pasta de mídia) não vão no arquivo.
+// Fotos e áudios (pasta de mídia) não vão no arquivo; a foto local do catálogo fica no banco e vai.
 //
 // Quem pode: o dono e o cargo com "backup_unidade" (o Gestor de unidade vem com ela).
 // Restaurar pede a senha de quem está restaurando, só aceita backup desta mesma unidade
@@ -144,6 +144,9 @@ export function aplicarBackup(b, { integracoes = false } = {}) {
   db.exec('PRAGMA foreign_keys = OFF');
   db.exec('BEGIN IMMEDIATE');
   try {
+    if (atuais.has('catalog_product_photos') && b.tabelas.products && !b.tabelas.catalog_product_photos) {
+      db.exec('DELETE FROM catalog_product_photos');
+    }
     for (const [t, dados] of Object.entries(b.tabelas)) {
       if (!atuais.has(t) || !Array.isArray(dados?.colunas) || !Array.isArray(dados?.linhas)) continue;
       const existentes = new Set(colunasDe(t));
@@ -193,6 +196,7 @@ export function aplicarBackup(b, { integracoes = false } = {}) {
       }
       resumo[t] = n;
     }
+    if (atuais.has('catalog_product_photos')) db.exec('DELETE FROM catalog_product_photos WHERE NOT EXISTS (SELECT 1 FROM products WHERE products.id = catalog_product_photos.product_id)');
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');

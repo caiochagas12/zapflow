@@ -35,6 +35,7 @@ import {
   updateCatalogSettings,
   upsertProductSupplier,
 } from './catalog-v3.mjs';
+import { readCatalogProductPhoto, saveCatalogProductPhoto } from './catalog-product-photo.mjs';
 
 export function registerCatalogV3Routes(app) {
   // Overview completo do Catálogo 3.0 em uma única chamada rápida
@@ -135,6 +136,22 @@ export function registerCatalogV3Routes(app) {
       res.json({ ok: true, product });
     } catch (err) {
       res.status(err.statusCode || 400).json({ ok: false, error: err.message });
+    }
+  });
+  app.get('/api/catalog/v3/products/:id/photo', (req, res) => {
+    const bytes = readCatalogProductPhoto(req.params.id, req.query.v);
+    if (!bytes) return res.sendStatus(404);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.type('image/webp').send(bytes);
+  });
+  app.put('/api/catalog/v3/products/:id/photo', async (req, res) => {
+    try {
+      await saveCatalogProductPhoto(req.params.id, req.body?.photo_base64);
+      res.json({ ok: true, product: getProductDetailed(req.params.id) });
+    } catch (err) {
+      res.status(err.statusCode || 500).json({ ok: false, error: err.statusCode ? err.message : 'Não foi possível salvar a foto.' });
     }
   });
   app.put('/api/catalog/v3/products/:id/components', (req, res) => {

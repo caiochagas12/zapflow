@@ -38,7 +38,8 @@
     "pino": "^9.6.0",
     "qrcode": "^1.5.4",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "sharp": "0.35.6"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
