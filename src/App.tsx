@@ -1357,14 +1357,14 @@ export default function App() {
     carregarAtendimento();
   }, [tab, carregarAtendimento]);
   useEffect(() => {
-    if(tab!=='inbox')return;
+    if(tab!=='inbox'||!mostraPainel||instagramSelected)return;
     const header=document.querySelector<HTMLElement>('.atlas-header');
     const inbox=document.querySelector<HTMLElement>('.atlas-inbox');
     if(!header||!inbox)return;
     const measure=()=>inbox.style.setProperty('--atlas-inbox-header-height', `${header.getBoundingClientRect().height}px`);
     const observer=new ResizeObserver(measure);observer.observe(header);measure();
     return ()=>observer.disconnect();
-  },[tab,data!==null]);
+  },[tab,mostraPainel,instagramSelected]);
   const contatosDaCaixa = useMemo(() => {
     if (atendimento.status !== 'pronto') return [];
     const eu = atendimento.eu;
