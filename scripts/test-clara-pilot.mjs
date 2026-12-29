@@ -117,4 +117,3 @@ try {
   console.log('PASS legacy transfer origin resolved on resume');
   console.log('PASS Clara pilot authenticated configuration, restricted operator and other unit refused');
 } finally {t.stop();}
-

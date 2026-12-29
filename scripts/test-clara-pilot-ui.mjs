@@ -63,6 +63,3 @@ try{
  }
  await context.close();
 }finally{if(n)await t.api('/api/whatsapp/numeros/'+n.id+'/desconectar',{method:'POST',body:{}});await browser.close();t.stop()}
-
-
-
