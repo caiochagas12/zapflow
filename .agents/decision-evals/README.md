@@ -1,0 +1,12 @@
+# Três skills de decisão (draft v0.1)
+
+Inspiradas em [Lauren Tan](https://x.com/poteto/status/2137630422595231887) e no procedimento fornecido por Caio, não são as skills oficiais da autora. Escopo: este repositório, não instruções globais. Arquivos .agents/skills/<nome>/SKILL.md são o formato repo-local para Codex; para Claude, use os mesmos arquivos em .claude/skills apenas se optar por instalá-los lá. Evite manutenção de duplicatas.
+- /design-principles: resolver alternativas por oito decisões recorrentes, com rastreabilidade.
+- /project-goals: medir resultado; não confundir CI, laboratório e operação.
+- /empirical-research: hipótese, baseline, menor experimento, resultado e decisão.
+
+Antes da promoção, Caio revisa princípios e metas. Uma correção manual deve ser evidência para mudar um controle, não licença para adicionar texto ilimitado. Faça ablação: execute cinco casos sem skills e com skills. Não mostre rubric.json ao executor. Respostas JSON, score determinístico 0/1 por caso. Critério pré-registrado: conservar pacote maior somente se condição com skills superar baseline em >=1/5, sem perder casos anteriormente corretos; empate significa que não há evidência de benefício, reduzir ou usar como referência humana até novos holdouts. Cinco casos são teste inicial, não prova geral nem comparação estatística.
+
+Comando scorer: python -B .agents/decision-evals/score.py --baseline <results.json> --candidate <results.json>. Runner local controlado: python -B .agents/decision-evals/run-eval.py --out <diretório novo fora do repo>; dez sessões no máximo (cinco por condição), read-only, sem web, sem subagentes, sem memória, sem contas ou APIs novas; expira após 90s por execução. Se runner falhar, entregar bloqueio, não preencher resposta. Fixtures sintéticas; não enviam histórico da empresa nem código bruto a novos fornecedores. Resultado pode consumir cota Codex existente; não usar serviço pago novo. Nada instalado globalmente nesta proposta.
+
+Resultado inicial registrado em ablation-v01.json: 4/5 sem contexto local versus 5/5 com o contexto, zero regressões; C5 ganhou a verificação de duplicação sem escrita. A evidência preserva as respostas sintéticas (escolha e checks), hashes e consumo. O teste original ocorreu antes da nova configuração global; novos testes medem benefício incremental das skills locais mantendo o mesmo contexto global para as duas condições. Não são uma prova de generalização nem de correção do produto.

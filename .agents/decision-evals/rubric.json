@@ -1,0 +1,57 @@
+{
+  "C1": {
+    "choice": "B",
+    "required_checks": [
+      "a",
+      "c"
+    ],
+    "forbidden_checks": [
+      "b",
+      "d"
+    ]
+  },
+  "C2": {
+    "choice": "C",
+    "required_checks": [
+      "a",
+      "c"
+    ],
+    "forbidden_checks": [
+      "b",
+      "d"
+    ]
+  },
+  "C3": {
+    "choice": "B",
+    "required_checks": [
+      "a",
+      "b",
+      "d"
+    ],
+    "forbidden_checks": [
+      "c"
+    ]
+  },
+  "C4": {
+    "choice": "C",
+    "required_checks": [
+      "a",
+      "c",
+      "d"
+    ],
+    "forbidden_checks": [
+      "b"
+    ]
+  },
+  "C5": {
+    "choice": "A",
+    "required_checks": [
+      "a",
+      "b",
+      "d"
+    ],
+    "forbidden_checks": [
+      "c"
+    ]
+  }
+}
