@@ -1312,7 +1312,8 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   ] : checklistCustomers;
   if (homologation && !claraHomologationAllowed()) return { paused: true, replyText: null };
   const autonomousOrder = homologation || (operational && claraAutonomousOrderAllowedInLab());
-  const correction = autonomousOrder && pendingQuote && !isConfirmationReply(text);
+  const strictMugDecision = autonomousOrder || (operational && Boolean(runtimeOrder || pendingQuote));
+  const correction = strictMugDecision && pendingQuote && !isConfirmationReply(text);
   let checklistReply = nextOrderChecklistReply({
     currentText: pickupSelected ? 'Retirada' : text,
     customerMessages: orderScopedChecklistCustomers,
@@ -1327,7 +1328,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   if (correction && /^(?:não|errado|está errado|quero corrigir|cancelar|cancela)[.! ]*$/i.test(text.trim())) {
     checklistReply = 'Sem problema. O que precisa ser ajustado?';
   }
-  const confirming = autonomousOrder && (checklistReply === closing || (pendingQuote && isConfirmationReply(text)));
+  const confirming = strictMugDecision && (checklistReply === closing || (pendingQuote && isConfirmationReply(text)));
   if (confirming) checklistReply = closing;
   const confirmationMeta = JSON.parse(fullHistory.at(-1)?.meta_json || '{}');
   const confirmationEligible = homologation ? confirmationMeta.simulated === true && confirmationMeta.claraHomologation === true : !confirmationMeta.simulated;
@@ -1349,9 +1350,8 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     : '';
   const missingOrderContextReply = missingOrderContextArtReply(text, hasKnownOrderContext);
   let directReply = pickupReply || orderSupport.reply || deliveryCoverageReply || deadlineReply || explicitCardInquiry || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || (confirming ? checklistReply : imageConfirmedPrice) || checklistReply || imageReceiptReply;
-  if (!autonomousOrder && directReply === closing && checklistReply === closing) directReply = manualClosing;
   let claraQuote;
-  const orderModule = !approvalId && !approvalContext.pending.length && autonomousOrder && (directReply === closing || /^Confirmando:/i.test(checklistReply)) ? await import('./clara-operational-order.mjs') : null;
+  const orderModule = !approvalId && !approvalContext.pending.length && strictMugDecision && (directReply === closing || /^Confirmando:/i.test(checklistReply)) ? await import('./clara-operational-order.mjs') : null;
   if (orderModule && /^Confirmando:/i.test(checklistReply) && (directReply === checklistReply || pickupSelected || orderModule.logisticsChoiceFromText(text))) {
     directReply = checklistReply;
     claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded, homologation);
@@ -1363,6 +1363,13 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     } else if (claraQuote) {
       directReply = (pickupReply ? pickupReply+'\n\n' : '') + checklistReply.replace(/Está correto\?$/, () => `Retirada na loja. Prazo mínimo: ${claraQuote.deadlineHours}h após pagamento do sinal. Está correto?`);
     }
+  }
+  if (!autonomousOrder && directReply === closing && checklistReply === closing) {
+    if (strictMugDecision && orderModule) {
+      try { orderModule.validateCurrentMugQuote(pendingQuote, companyProfile); }
+      catch { return pauseClaraReview(contactId,'Condições do pedido mudaram. Atendimento pausado.',{orderClosingHandoff:true}); }
+    }
+    directReply = manualClosing;
   }
   if (!directReply && /^(?:valeu|obrigad[oa]|muito obrigad[oa]|agrade[cç]o)[!. ]*$/i.test(String(factText||'').trim())) directReply = 'Por nada!';
   if (!directReply && /^(?:(?:oi|ol[áa])(?:[!.,\s]+(?:bom dia|boa tarde|boa noite))?|bom dia|boa tarde|boa noite)(?:[!.,\s]*(?:tudo bem|tudo bom))?[!.,?\s]*$/i.test(text.trim())) directReply = 'Olá, como podemos ajudar?';

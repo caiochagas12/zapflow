@@ -28,7 +28,7 @@ assert.ok(product?.id);
 setSetting('ai_config', { provider: 'ollama', model: 'qwen3.5:9b', baseUrl: 'http://127.0.0.1:11434', autoReply: true });
 setSetting('agent_routing', { mode: 'single', primaryAgentId: 'ag_sdr' });
 setSetting('auto_reply_rules', { aiDebounceSec: 0 });
-setSetting('company_profile', { companyName: 'EVAL', serviceRules: 'Cartao de credito e debito sao aceitos. CANECAS: checklist: quantidade, arte, pagamento. Desconto via PIX: R$ 5,00 por pedido.' });
+setSetting('company_profile', { companyName: 'EVAL', serviceRules: 'Cartao de credito e debito sao aceitos. CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1-15 un. 24h; 16-30 un. 48h; 31-100 un. 72h. Desconto via PIX: R$ 5,00 por pedido.' });
 
 const originalFetch = globalThis.fetch;
 const calls = [];
@@ -59,7 +59,7 @@ async function turn(text, waId, image = false) {
 
 const { readClaraOrderRuntime } = await import('../server/clara-order-runtime.mjs');
 const { paymentChoiceFromText, knownCardAcceptanceReply } = await import('../server/ai-order-checklist.mjs');
-const profile = (fact = '') => ({ companyName: 'EVAL', serviceRules: fact + ' CANECAS: checklist: quantidade, arte, pagamento. Desconto via PIX: R$ 5,00 por pedido.' });
+const profile = (fact = '') => ({ companyName: 'EVAL', serviceRules: fact + ' CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1-15 un. 24h; 16-30 un. 48h; 31-100 un. 72h. Desconto via PIX: R$ 5,00 por pedido.' });
 const positive = 'Cartão de crédito e débito são aceitos.';
 const yes = 'Sim, aceitamos cartão de crédito e débito.';
 const unknown = 'Não tenho essa informação confirmada.';
@@ -128,7 +128,9 @@ try {
   assert.equal(readClaraOrderRuntime(contactId).payment,'PIX');
   assert.equal(readClaraOrderRuntime(contactId).quantity,10);
   assert.equal(readClaraOrderRuntime(contactId).artwork.messageId,artId);
-  assert.match(sent.at(-1),/Confirmando: 10 unidades.*pagamento via PIX.*R\$ 245,00.*R\$ 122,50/);
+  assert.match(sent.at(-1),/retirar na loja ou receber/);
+  await turn('Retirada', 'p2-pickup');
+  assert.match(sent.at(-1),/Confirmando: 10 unidades.*pagamento via PIX.*R\$ 245,00.*R\$ 122,50.*24h/);
   assert.deepEqual(snapshot(),initial);
   console.log('OK: card inquiry after actual artwork, punctuation, positive/negative/unknown/conflicting facts, contextual PIX quote and explicit choice; no operational side effects.');
 } finally {

@@ -41,7 +41,7 @@ function eligiblePayment(payment, profile) {
   return payment === 'cartão' && /^Sim\b/i.test(knownCardAcceptanceReply('Aceita cartão?', profile));
 }
 
-function validateCurrentMugQuote(quote, profile) {
+export function validateCurrentMugQuote(quote, profile) {
   const item = quote.items?.length === 1 ? quote.items[0] : null;
   const product = item && getProductDetailed(item.product_id);
   if (!product || !product.active || !/\bcanecas?\b/i.test(product.name) || product.name !== quote.name || product.unit !== quote.unit) throw new Error('Produto não está disponível nas condições confirmadas.');

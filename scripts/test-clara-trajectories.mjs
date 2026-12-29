@@ -28,6 +28,8 @@ const { redeDb } = await import('../server/rede.mjs');
 const { pastaDeMidia } = await import('../server/media-storage.mjs');
 await import('../server/auth-security.mjs');
 const { createCatalogProduct } = await import('../server/catalog-v3.mjs');
+await import('../server/kanban.mjs');
+await import('../server/operations-workspace.mjs');
 const { handleInboundMessage, saveAutoReplyConfig, continueAfterHumanApproval, retryFailedAiTurn, resumeAutomation } = await import('../server/inbound.mjs');
 const { decideApproval, getApproval } = await import('../server/human-approval.mjs');
 assert.equal(BANCO_EM_MEMORIA, true);
@@ -53,7 +55,7 @@ globalThis.fetch = async (url, init = {}) => {
   return Response.json({ id: 'msg_fixture_' + calls.length, model: body.model, content: [{ type: 'text', text: response }], usage: { input_tokens: 10, output_tokens: 5 } });
 };
 
-const profile = { companyName: 'LAB_TRAJECTORY_A', serviceRules: 'Cartão de crédito e débito são aceitos. CANECAS: checklist: quantidade, arte, pagamento.\nDesconto via PIX: R$ 5,00 por pedido.' };
+const profile = { companyName: 'LAB_TRAJECTORY_A', serviceRules: 'Cartão de crédito e débito são aceitos. CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1-15 un. 24h; 16-30 un. 48h; 31-100 un. 72h.\nDesconto via PIX: R$ 5,00 por pedido.' };
 function configure(company = profile) {
   setSetting('company_profile', company);
   setSetting('agent_routing', { mode: 'single', primaryAgentId: 'ag_sdr' });
@@ -148,15 +150,18 @@ async function turn(c, text, { responses=[], expected, waId, imageDataUrl, meta,
 }
 const pricing = (total) => 'Ficam R$ '+total+' no total.';
 const png='iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAAAAABVicqIAAAAPUlEQVR4nO3NAQkAAAwDoPUvvbU4HLSA6YFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUTyPxkx2OsrwSn2FgAAAABJRU5ErkJggg==';
-const summary=/^Confirmando: 10 unidades de Caneca personalizada; pagamento via PIX\. Total com desconto de R\$ 5,00 no PIX: R\$ 245,00\. Sinal de 50%: R\$ 122,50\. Está correto\?$/;
+const summary=/^Confirmando: 10 unidades de Caneca personalizada; pagamento via PIX\. Total com desconto de R\$ 5,00 no PIX: R\$ 245,00\. Sinal de 50%: R\$ 122,50\. Retirada na loja\. Prazo mínimo: 24h após pagamento do sinal\. Está correto\?$/;
 const closing='Recebi sua confirmação. A equipe vai conferir e registrar o pedido.';
 const approvalContract={kind:'approval_request',category:'discount',summary:'Cliente pediu desconto na caneca.',productId:mug.id,orderId:null,original:{},requested:{amount:20,currency:'BRL'},replacesApprovalId:null};
 const approvedReply = a=>JSON.stringify({kind:'authorized_reply',approvalId:a.id,terms:a.decision.terms,nextAction:'none',text:'Preço autorizado.'});
 const pending = c => db.prepare('SELECT id FROM human_approvals WHERE contact_id=? ORDER BY rowid DESC LIMIT 1').get(c.id);
 function approve(c,a){return decideApproval({contactId:c.id,approvalId:a.id,action:'approve',expectedVersion:a.version,body:{},req:ownerReq});}
 function artFixture(c) {
-  prior(c,'client','Quero 10 canecas personalizadas.',{simulated:true});
-  prior(c,'client','Foto recebida e verificada em fixture de histórico.',{imageUrl:'/api/media/fixture-validated.png',simulated:true});
+  const folder=pastaDeMidia(unidadeAtualId());
+  fs.mkdirSync(folder,{recursive:true});
+  fs.writeFileSync(path.join(folder,'fixture-validated.png'),Buffer.from(png,'base64'));
+  prior(c,'client','Quero 10 canecas personalizadas.');
+  prior(c,'client','Foto recebida e verificada em fixture de histórico.',{imageUrl:'/api/media/fixture-validated.png'});
   prior(c,'ai','Recebi a arte, obrigado. Qual forma de pagamento você prefere?');
 }
 
@@ -249,7 +254,8 @@ const cases = {
   T08: async()=>{
     const c=makeContact();
     artFixture(c);
-    await turn(c,'Prefiro pagar no PIX.',{expected:summary});
+    await turn(c,'Prefiro pagar no PIX.',{expected:/retirar na loja ou receber/});
+    await turn(c,'Retirada',{expected:summary});
     await turn(c,'Sim, confirmo.',{expected:closing});
     assert.ok(contactRow(c.id).ai_paused_until);
     assert.equal(rows(c.id,'note').filter(r=>metadata(r).orderClosingHandoff).length,1);
@@ -286,7 +292,8 @@ const cases = {
     const before=c.sent.length, clients=rows(c.id,'client').length;
     await step('duplicate transport event',[],()=>handleInboundMessage({phone:c.phone,text:'Quanto ficam 2 canecas?',waId:id,send:transport(c)}),r=>{assert.equal(r.duplicate,true);assert.equal(c.sent.length,before);assert.equal(rows(c.id,'client').length,clients);});
     const confirm=makeContact();artFixture(confirm);
-    await turn(confirm,'No PIX',{expected:summary});
+    await turn(confirm,'No PIX',{expected:/retirar na loja ou receber/});
+    await turn(confirm,'Retirada',{expected:summary});
     await turn(confirm,'Sim, confirmo.',{expected:closing});
     await turn(confirm,'Sim, confirmo.',{expected:null,paused:true});
     assert.equal(rows(confirm.id,'note').filter(r=>metadata(r).orderClosingHandoff).length,1);
@@ -317,5 +324,5 @@ const commit=spawnSync('git',['rev-parse','HEAD'],{encoding:'utf8',windowsHide:t
 const fixtureSha256=createHash('sha256').update(fs.readFileSync(new URL(import.meta.url))).digest('hex');
 const totals=Object.fromEntries(['calls','retries','fixtureInput','fixtureOutput','meteredInput','meteredOutput','cache'].map(key=>[key,results.reduce((sum,r)=>sum+r.metrics[key],0)]));
 const steps=results.flatMap(r=>r.steps);
-console.log(JSON.stringify({fixtureVersion:'clara-trajectory-v1',fixtureSha256,stepsPassed:steps.filter(s=>s.status==='PASS').length,stepsFailed:steps.filter(s=>s.status==='FAIL').length,totals,commit:commit.status===0?commit.stdout.trim():null,provider:'Anthropic protocol fixture',model:'claude-haiku-5-5 (simulated)',started:results.length,passed,failed:results.length-passed,actualApiSpendBRL:0,costPerApprovedConversationBRL:passed?0:null,positiveOCR:results.find(r=>r.id==='T04')?.ocr??'not selected',ciOCRVerified:results.find(r=>r.id==='T04')?.ocr==='verified'}));
+console.log(JSON.stringify({fixtureVersion:'clara-trajectory-v2',fixtureSha256,stepsPassed:steps.filter(s=>s.status==='PASS').length,stepsFailed:steps.filter(s=>s.status==='FAIL').length,totals,commit:commit.status===0?commit.stdout.trim():null,provider:'Anthropic protocol fixture',model:'claude-haiku-5-5 (simulated)',started:results.length,passed,failed:results.length-passed,actualApiSpendBRL:0,costPerApprovedConversationBRL:passed?0:null,positiveOCR:results.find(r=>r.id==='T04')?.ocr??'not selected',ciOCRVerified:results.find(r=>r.id==='T04')?.ocr==='verified'}));
 if(passed!==results.length)process.exitCode=1;
