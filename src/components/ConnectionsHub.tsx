@@ -790,7 +790,7 @@ export function ConnectionsHub({
   const isCurrentActive = Boolean(activeGroup && activeProvider && groupSummary.ativo === activeProvider.id);
 
   return (
-    <div className={`miolo sys-hub ${nivelEmpresa ? 'sys-hub-empresa' : ''}`}>
+    <div className={`miolo sys-hub ${nivelEmpresa ? 'sys-hub-empresa' : subTab === 'construtor' ? '' : 'atlas-settings'}`}>
       {!nivelEmpresa && (
       <div className="toolbar-linha sys-toolbar">
         <AtlasOrderSegments label="Módulos do sistema" tabs selected={subTab} onSelect={id=>onSubTabChange(id as SystemSubTab)} items={[
