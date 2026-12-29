@@ -407,7 +407,7 @@ async function receberDoQr(numero, m) {
     numeroId: numero.id,
     respostaAutomatica: Boolean(numero.resposta_automatica),
     send: async (text) => {
-      const r = await enviarTexto(numero, m.telefone, text, { jid: m.remoteJid });
+      const r = await enviarTexto(lerNumero(numero.id), m.telefone, text, { jid: m.remoteJid, typing:claraPilotMode(numero.id)===null });
       return { sent: r.sent, waId: r.waId, reason: r.reason };
     },
   });

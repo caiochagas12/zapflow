@@ -226,6 +226,10 @@ function lastAnsweredRow(contactId, fromRowid = 0) {
 }
 
 /** Devolve a conversa para a automação. */
+function transferredOriginUnresolved(contactId) {
+  return Boolean(db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND sender='client' AND json_extract(meta_json,'$.automationOrigin.unitId') IS NOT NULL
+    AND rowid>COALESCE((SELECT MAX(rowid) FROM messages WHERE contact_id=? AND sender='human' AND json_extract(meta_json,'$.sent')=1),0) LIMIT 1`).get(contactId,contactId));
+}
 function lastClientNumero(contactId) {
   return db.prepare("SELECT json_extract(meta_json,'$.numeroId') id FROM messages WHERE contact_id=? AND sender='client' ORDER BY rowid DESC LIMIT 1").get(contactId)?.id || null;
 }
@@ -236,7 +240,7 @@ function mixedPilotOrigins(contactId) {
 }
 export function resumeAutomation(contactId) {
   const lastClient = db.prepare("SELECT json_extract(meta_json,'$.simulated') simulated FROM messages WHERE contact_id=? AND sender='client' ORDER BY rowid DESC LIMIT 1").get(contactId);
-  if (!lastClient?.simulated && !claraHomologationUnitSelected() && (mixedPilotOrigins(contactId) || !numberAutomationAllowed(contactId,lastClientNumero(contactId)))) return {scopeReviewBlocked:true,reason:'Automacao desligada neste numero.'};
+  if (!lastClient?.simulated && !claraHomologationUnitSelected() && (mixedPilotOrigins(contactId) || transferredOriginUnresolved(contactId) || !numberAutomationAllowed(contactId,lastClientNumero(contactId)))) return {scopeReviewBlocked:true,reason:'Automacao desligada neste numero.'};
   const resumedAt = new Date().toISOString();
   const pendingCancellation = db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND sender='note'
     AND json_extract(meta_json,'$.claraCancellationReview')=1 AND rowid > COALESCE((SELECT MAX(rowid) FROM messages
@@ -377,7 +381,7 @@ export function scheduleChecklistFollowup(contactId, send, { simulated = false, 
     if (checklistFollowups.get(key)?.anchor !== anchor) return;
     checklistFollowups.delete(key);
     const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
-    if (!contact || latestMessageRow(contactId) !== anchor || isAutomationPaused(contact) || (!simulated && !numberAutomationAllowed(contactId,numeroId))) return;
+    if (!contact || latestMessageRow(contactId) !== anchor || isAutomationPaused(contact) || (!simulated && (transferredOriginUnresolved(contactId) || !numberAutomationAllowed(contactId,numeroId)))) return;
     if (db.prepare("SELECT 1 FROM messages WHERE contact_id = ? AND rowid > ? AND sender IN ('client', 'human', 'ai') LIMIT 1").get(contactId, anchor)) return;
     const id = uid('msg');
     const now = new Date().toISOString();
@@ -414,6 +418,8 @@ async function replyWithAi(contactId, text, send, options = {}) {
   }
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
   const numeroId = options.numeroId || lastClientNumero(contactId) || contact?.wa_numero_id;
+  if (!options.simulated && options.automationOrigin && !naUnidade(options.automationOrigin.unitId,()=>numberAutomationAllowed(options.automationOrigin.contactId,options.automationOrigin.numeroId) && claraPilotMode(options.automationOrigin.numeroId)===null)) return pauseClaraReview(contactId,'Origem de transferencia exige revisao humana.');
+  if (!options.simulated && transferredOriginUnresolved(contactId) && !options.automationOrigin) return pauseClaraReview(contactId,'Origem de transferencia exige revisao humana.');
   if (isAutomationPaused(contact) || (!options.simulated && !numberAutomationAllowed(contactId,numeroId))) return null;
   if (!options.simulated && mixedPilotOrigins(contactId)) return pauseClaraReview(contactId,'Mensagens em numeros diferentes exigem revisao da equipe.');
   const initialBlock = operationalGuardrailBlock(contact, { ai: true, simulated: options.simulated === true });
@@ -551,7 +557,7 @@ export async function retryFailedAiTurn(contactId, failureMessageId, send, { aut
   const homologation = claraHomologationUnitSelected();
   if (homologation && !claraHomologationAllowed()) return {ok:false,blocked:true,error:'Revisão do atendimento necessária.'};
   const numeroId = clientMeta.numeroId || lastClientNumero(contactId) || contact.wa_numero_id;
-  if (!simulated && (mixedPilotOrigins(contactId) || !numberAutomationAllowed(contactId,numeroId))) return {ok:false,blocked:true,error:'Automacao desligada neste numero.'};
+  if (!simulated && (transferredOriginUnresolved(contactId) || mixedPilotOrigins(contactId) || !numberAutomationAllowed(contactId,numeroId))) return {ok:false,blocked:true,error:'Automacao desligada neste numero.'};
   if (automatic && !simulated && (!getAutoReplyConfig().aiFallback || !clientMeta.numeroId)) {
     db.prepare("UPDATE messages SET meta_json = json_remove(meta_json, '$.retryAt') WHERE id = ?").run(failure.id);
     return { ok: false, error: 'A equipe precisa revisar este canal antes de retomar.' };
@@ -644,7 +650,7 @@ export async function continueAfterHumanApproval(approvalId, send) {
   if (homologation && !claraHomologationAllowed()) return {ok:false,blocked:true};
   if (!claimApprovalContinuation(approval.id)) return { ok: false, stale: true, error: 'A autorização já foi usada ou está sendo processada.' };
   const numeroId = lastClientNumero(approval.contactId) || contact.wa_numero_id;
-  if (!homologation && (mixedPilotOrigins(approval.contactId) || !numberAutomationAllowed(approval.contactId,numeroId))) {markContinuation(approval.id,'blocked');return {ok:false,blocked:true};}
+  if (!homologation && (transferredOriginUnresolved(approval.contactId) || mixedPilotOrigins(approval.contactId) || !numberAutomationAllowed(approval.contactId,numeroId))) {markContinuation(approval.id,'blocked');return {ok:false,blocked:true};}
   const reply = await replyWithAi(approval.contactId, '', text=>send(text,numeroId), { numeroId, approvalId: approval.id, homologation, simulated:homologation });
   return { ok: Boolean(reply?.replyText), scheduled: Boolean(reply?.scheduled), messageId: reply?.messageId || null, aiFailed: reply?.aiFailed || null };
 }
@@ -710,8 +716,11 @@ export async function handleClaraHomologationTurn(contactId,text,{meta={},imageD
   return handleInboundMessage({phone:contact.phone,name:contact.name,text,meta,imageDataUrl,homologationContactId:contact.id});
 }
 
-export async function handleInboundMessage({ phone, name, text, waId, send, meta = {}, imageDataUrl = '', skipAutomation = false, numeroId = null, respostaAutomatica = true, saltos = 0, homologationContactId = null }) {
+export async function handleInboundMessage({ phone, name, text, waId, send, meta = {}, imageDataUrl = '', skipAutomation = false, numeroId = null, respostaAutomatica = true, saltos = 0, homologationContactId = null, automationOrigin = null }) {
   const homologation = Boolean(homologationContactId);
+  // Origin metadata is assigned only by the server transfer, never by inbound metadata.
+  const {automationOrigin: ignoredOrigin,numeroId: ignoredNumero,...cleanMeta}=meta; meta=cleanMeta;
+  if(automationOrigin) meta={...meta,automationOrigin};
   if (!homologation && claraHomologationUnitSelected()) return {paused:true,blocked:true};
   if (homologation) {
     if (!claraHomologationAllowed()) return {paused:true,blocked:true};
@@ -740,14 +749,16 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   if (contact?.transferido_para && saltos < 3 && encaminharTransferidos()) {
     const { idsDasUnidadesAtivas } = await import('./rede.mjs');
     if (idsDasUnidadesAtivas().includes(contact.transferido_para)) {
-      db.prepare(
-        "INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'client', NULL, ?, ?, ?)"
-      ).run(uid('msg'), contact.id, body, JSON.stringify({ ...(waId ? { waId } : {}), ...meta, encaminhadaPara: contact.transferido_para_nome }), now);
-      db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
       const destino = contact.transferido_para;
       const deOnde = unidadeAtualId();
+      const origin = automationOrigin || {unitId:deOnde,numeroId:numeroId || contact.wa_numero_id,contactId:contact.id};
+      db.prepare(
+        "INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'client', NULL, ?, ?, ?)"
+      ).run(uid('msg'), contact.id, body, JSON.stringify({ ...(waId ? { waId } : {}), ...meta, ...(numeroId ? {numeroId}:{}), automationOrigin:origin, encaminhadaPara: contact.transferido_para_nome }), now);
+      db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
+      const guardedSend = value=>naUnidade(origin.unitId,()=>numberAutomationAllowed(origin.contactId,origin.numeroId) && claraPilotMode(origin.numeroId)===null ? send(value) : {sent:false,blockedBy:'transfer-origin',reason:'Origem da transferencia exige atendimento humano.'});
       const r = await naUnidade(destino, () =>
-        handleInboundMessage({ phone: clean, name, text: body, waId: null, send, meta: { ...meta, ...(waId ? { waIdOrigem: waId } : {}), veioPelaUnidade: deOnde }, imageDataUrl, skipAutomation, numeroId: null, respostaAutomatica, saltos: saltos + 1 })
+        handleInboundMessage({ phone: clean, name, text: body, waId: null, send:guardedSend, automationOrigin:origin, meta: { ...meta, ...(waId ? { waIdOrigem: waId } : {}), veioPelaUnidade: deOnde }, imageDataUrl, skipAutomation, numeroId: null, respostaAutomatica, saltos: saltos + 1 })
       );
       return { ...(r || {}), encaminhada: destino };
     }
@@ -795,11 +806,15 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   if (scopeReview?.alreadyPaused) return { contactId: contact.id, paused: true };
   if (pauseClaraCancellationForReview(contact.id, inboundId, body, homologation)) return { contactId: contact.id, paused: true, cancellationReview: true };
 
+  if (!homologation && automationOrigin && !naUnidade(automationOrigin.unitId,()=>numberAutomationAllowed(automationOrigin.contactId,automationOrigin.numeroId) && claraPilotMode(automationOrigin.numeroId)===null)) return pauseClaraReview(contact.id,'Origem de transferencia exige revisao humana.');
   if (!homologation && mixedPilotOrigins(contact.id)) return pauseClaraReview(contact.id,'Mensagens em numeros diferentes exigem revisao da equipe.');
+  const pilotOff=()=>!homologation && claraPilotMode(numeroId || contact.wa_numero_id)!==null && (!respostaAutomatica || !numberAutomationAllowed(contact.id,numeroId));
+  if (pilotOff()) return {contactId:contact.id,skipped:true,manual:true};
 
   // O cliente respondeu algo que o sistema perguntou (aprovação, aceite, nota): registra antes de qualquer automação.
   // Vale mesmo com um atendente na conversa: é a decisão do cliente, não uma conversa.
   for (const fn of interpretes) {
+    if (pilotOff() || (!homologation && automationOrigin && !naUnidade(automationOrigin.unitId,()=>numberAutomationAllowed(automationOrigin.contactId,automationOrigin.numeroId) && claraPilotMode(automationOrigin.numeroId)===null))) return {contactId:contact.id,skipped:true,manual:true};
     let r = null;
     try {
       r = await fn({ contactId: contact.id, texto: body });
@@ -844,10 +859,10 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   if (cfg.aiFallback && aiCfg.autoReply !== false) {
     const waitMs = Math.max(0, Number(cfg.aiDebounceSec) || 0) * 1000;
     if (waitMs > 0) {
-      scheduleAiReply(contact.id, body, send, waitMs, { imageDataUrl,numeroId,homologation,simulated:homologation });
+      scheduleAiReply(contact.id, body, send, waitMs, { imageDataUrl,numeroId,automationOrigin,homologation,simulated:homologation });
       return { contactId: contact.id, rule, aiScheduled: true };
     }
-    const reply = await replyWithAi(contact.id, body, send, { imageDataUrl,numeroId,homologation,simulated:homologation });
+    const reply = await replyWithAi(contact.id, body, send, { imageDataUrl,numeroId,automationOrigin,homologation,simulated:homologation });
     return { contactId: contact.id, rule, ai: Boolean(reply?.replyText), ...(homologation ? {aiReply:reply} : {}), ...(reply?.reviewRequired || reply?.handoffToHuman && homologation ? {paused:true,reviewRequired:Boolean(reply?.reviewRequired)} : {}) };
   }
   return { contactId: contact.id, rule };

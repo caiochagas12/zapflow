@@ -84,7 +84,7 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (!form) return;
-    const corpo = { nome: form.nome, cor: form.cor, provedor: form.provedor, config: form.config, respostaAutomatica: form.respostaAutomatica, ...(form.id && form.claraPilotMode ? { claraPilotMode: form.claraPilotMode } : {}), assinar: form.assinar };
+    const corpo = { nome: form.nome, cor: form.cor, provedor: form.provedor, config: form.config, respostaAutomatica: form.respostaAutomatica, ...(form.id && form.claraPilotMode && form.claraPilotMode !== numeros.find(n=>n.id===form.id)?.claraPilotMode ? { claraPilotMode: form.claraPilotMode } : {}), assinar: form.assinar };
     const ok = await agir(async () => {
       const r = form.id ? await chamarRede(`/api/whatsapp/numeros/${form.id}`, 'PATCH', corpo) : await chamarRede<{ numero: Numero }>('/api/whatsapp/numeros', 'POST', corpo);
       // Número novo por QR: já começa a conectar para mostrar o QR.
@@ -247,7 +247,8 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
                     <div className="rede-unidade-local">
                       {n.provedorNome}
                       {telefoneBonito(n.telefone) ? <span className="num"> · {telefoneBonito(n.telefone)}</span> : null}
-                      {!n.respostaAutomatica ? ' · só atendente' : ''}
+                      {!n.respostaAutomatica || n.claraPilotMode === 'off' ? ' · só atendente' : ''}
+                      {n.claraPilotMode === 'assisted' ? ' · Clara assistida' : n.claraPilotMode === 'off' ? ' · piloto desligado' : ''}
                       {n.assinar ? ' · assina' : ''}
                     </div>
                   </div>
@@ -278,6 +279,7 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
                 )}
 
                 <div className="wa-acoes">
+                  {n.claraPilotMode === 'assisted' && <button className="btn btn-quieto" type="button" disabled={ocupado} onClick={()=>agir(()=>chamarRede(`/api/whatsapp/numeros/${n.id}`,'PATCH',{claraPilotMode:'off'}),'Piloto Clara desligado.')}>Desligar Clara</button>}
                   {viaQr && (n.status === 'disconnected' ? (
                     <button className="btn" type="button" disabled={ocupado} onClick={() => agir(() => chamarRede(`/api/whatsapp/numeros/${n.id}/conectar`, 'POST'))}>
                       {n.sessaoSalva ? <Power size={14} /> : <QrCode size={14} />} {n.sessaoSalva ? 'Conectar' : 'Gerar QR'}

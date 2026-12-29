@@ -583,7 +583,7 @@ registerWhatsAppWebhookRoutes(app, {
       waId,
       numeroId: numero?.id || null,
       respostaAutomatica: numero ? Boolean(numero.resposta_automatica) : true,
-      send: (reply) => sendWhatsAppText(phone, reply, { numeroId: numero?.id || null }),
+      send: (reply) => sendWhatsAppText(phone, reply, { numeroId: numero?.id || null, typing:false }),
     }),
 });
 registerNumerosRoutes(app);

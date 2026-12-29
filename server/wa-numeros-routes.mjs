@@ -1,7 +1,7 @@
 // Rotas dos números de WhatsApp da unidade (Conexões → WhatsApp).
 import { unidadeAtualId } from './db.mjs';
 import { ehDono } from './rede.mjs';
-import { permissoesNaUnidade, temAcessoTotal } from './permissoes.mjs';
+import { permissoesNaUnidade, temAcessoTotal, pode } from './permissoes.mjs';
 import {
   PROVEDORES,
   criarNumero,
@@ -31,13 +31,14 @@ export function registerNumerosRoutes(app) {
   });
 
   app.post('/api/whatsapp/numeros', (req, res) => {
+    if (req.body?.claraPilotMode !== undefined) return res.status(400).json({error:'Cadastre o numero antes de configurar o piloto.'});
     const r = criarNumero(req.body || {});
     if (r.erro) return falhou(res, r);
     res.json({ ok: true, numero: formatarNumero(r.numero, { comToken: veToken(req) }) });
   });
 
   app.patch('/api/whatsapp/numeros/:id', (req, res) => {
-    if (req.body?.claraPilotMode !== undefined && !(req.authType === 'session' && (ehDono(req.authUser) || temAcessoTotal(req.permissoes || permissoesNaUnidade(req.authUser?.id, req.unidadeId))))) return res.status(403).json({ error: 'Somente administrador pode alterar o piloto Clara.' });
+    if (req.body?.claraPilotMode !== undefined && !(req.authType === 'session' && (ehDono(req.authUser) || (temAcessoTotal(req.permissoes || permissoesNaUnidade(req.authUser?.id, req.unidadeId)) && pode(req.permissoes || permissoesNaUnidade(req.authUser?.id, req.unidadeId),'configuracoes','editar'))))) return res.status(403).json({ error: 'Somente administrador pode alterar o piloto Clara.' });
     const r = editarNumero(req.params.id, req.body || {});
     if (r.erro) return falhou(res, r);
     res.json({ ok: true, numero: formatarNumero(r.numero, { comToken: veToken(req) }) });
