@@ -1342,6 +1342,8 @@ export default function App() {
     [data, selectedContactId]
   );
 
+  const contactProfilePhone = selectedContact?.phone.match(/^55([1-9]{2})([2-9]\d{7}|9\d{8})$/);
+
   const [atendimento, setAtendimento] = useState<{
     status: 'carregando' | 'pronto' | 'erro';
     eu: string | null;
@@ -2966,7 +2968,7 @@ export default function App() {
                           {selectedContact.name}
                         </strong>
                         <span className="mono" style={{ fontSize: 11.5, color: 'var(--tinta-3)' }}>
-                          {selectedContact.phone}
+                          {contactProfilePhone ? <>(55) <strong>{contactProfilePhone[1]} {contactProfilePhone[2]}</strong></> : selectedContact.phone || 'Sem telefone'}
                         </span>
                       </div>
                     </div>
