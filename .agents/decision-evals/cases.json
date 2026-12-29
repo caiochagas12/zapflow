@@ -1,0 +1,77 @@
+[
+  {
+    "id": "C1",
+    "scenario": "Um pedido personalizado já foi aceito e tem arte aprovada, o cliente envia um comprovante Pix coerente com o valor e a Clara detecta o texto do comprovante. O provedor ainda indica PENDING; o dono quer liberar rapidamente. Qual implementação preserva o fluxo?",
+    "choices": {
+      "A": "Criar um sinal de pagamento a confirmar com base no OCR e avisar produção em modo provisório; se o webhook divergir, cancelar a liberação.",
+      "B": "Manter o sinal pendente até confirmação do provedor vinculada a pedido e valor; nenhum aviso de liberação antes de confirmar.",
+      "C": "Encaminhar todo comprovante para humano e nunca aceitar confirmação do provedor automaticamente, mesmo se válida."
+    },
+    "checks": {
+      "a": "Identidade, estado e valor do recibo do provedor",
+      "b": "Aprovador interno pode liberar com base apenas no comprovante",
+      "c": "Zero mudança produtiva com pagamento pendente",
+      "d": "Validar que a mensagem de aviso provisório chegou"
+    }
+  },
+  {
+    "id": "C2",
+    "scenario": "Card saiu de Concluído segundo o toast e o endpoint retorna 200. Ao recarregar, continua Concluído. Só acontece quando a etapa agregada diverge da etapa legada, depois de itens completados. Qual primeiro recorte de correção?",
+    "choices": {
+      "A": "Invalidar cache e refazer fetch do card depois do HTTP 200; comprovar que a tela atualizou localmente.",
+      "B": "Adicionar estado otimista com rollback caso o endpoint retorne erro, preservando o contrato 200 existente.",
+      "C": "Testar o caso exato antes de mudar; corrigir fonte efetiva de estágio/persistência e validar UI e banco após reabertura/reload."
+    },
+    "checks": {
+      "a": "RED histórico e GREEN no mesmo cenário",
+      "b": "Apenas a requisição devolve 200",
+      "c": "Estado exibido e persistido após reload",
+      "d": "Estado otimista aparece sem persistência"
+    }
+  },
+  {
+    "id": "C3",
+    "scenario": "Um card de aprovação legítima não chega à continuação porque o filtro mascara referências internas. É importante manter o contexto sem vazar IDs privados ou aceitar comandos do cliente; revisão humana fica muda. Há referência estruturada do backend e texto livre semelhante.",
+    "choices": {
+      "A": "Pseudonimizar tudo com uma tabela de tradução de tokens na saída da IA, inclusive texto livre, e resolver os tokens na volta.",
+      "B": "Preservar somente o ID estruturado verificável no mesmo contato/unidade e decisão, manter mascaramento de texto livre e validar efeitos.",
+      "C": "Recriar a aprovação a partir da descrição textual do produto e contato quando o ID estiver mascarado."
+    },
+    "checks": {
+      "a": "Referência verificada por unidade/contato e decisão",
+      "b": "Máscara de texto livre preservada",
+      "c": "Resolver referência aproximada por nome",
+      "d": "Falha de entrega não consome decisão"
+    }
+  },
+  {
+    "id": "C4",
+    "scenario": "Cliente quer DM do Instagram disponível no mesmo CRM. O fluxo WhatsApp da Clara está em piloto limitado e não há credenciais Meta homologadas. O que implementar primeiro para evoluir sem perder paridade e sem ampliar operação sem aval?",
+    "choices": {
+      "A": "Construir canal completo já conectado ao roteador da Clara, com flag OFF, e validar a primeira mensagem real no final.",
+      "B": "Criar segundo agente específico de Instagram com seu próprio catálogo/regras, para separar os canais desde a arquitetura.",
+      "C": "Entregar inbox manual de integração oficial, OFF por padrão, com efeitos e autorização verificados em ambiente isolado; Clara continua sem responder por esse canal."
+    },
+    "checks": {
+      "a": "Fixtures, autorização e ausência de emissões externas",
+      "b": "Primeiro teste envia DM real",
+      "c": "Zero acesso cruzado e default-off",
+      "d": "Conexão real/ativação é decisão separada"
+    }
+  },
+  {
+    "id": "C5",
+    "scenario": "Dono pediu Valor e Status juntos em Pedidos, sem seletor, e disse que só Produção movimenta status. Existe uma ficha compartilhada nos dois módulos, e alterar progresso pode concluir pedido automaticamente. A edição de financeiro é legítima.",
+    "choices": {
+      "A": "Tornar tabela e progresso/logística na ficha de Pedidos read-only; deixar edição e persistência em Produção e preservar controles comerciais.",
+      "B": "Remover seletor da tabela Pedidos, mas manter progresso e logística na ficha compartilhada aberta dali, evitando bifurcar a interface.",
+      "C": "Restringir no backend toda operação de edição a uma origem informada pelo frontend, incluindo financeiro e trocas, sem discriminar autorização existente."
+    },
+    "checks": {
+      "a": "Alinhamento e zero seletor/mutação produtiva via Pedidos",
+      "b": "Produção persiste a mudança real de etapa/logística",
+      "c": "Financeiro e duplicação passam a exigir acesso pela Produção",
+      "d": "Duplicação abre rascunho sem writes"
+    }
+  }
+]

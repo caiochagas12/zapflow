@@ -1,0 +1,148 @@
+{
+  "source_base": "be07cc32feac3b6e3584e744f738f923c10607a4",
+  "runner": "codex-cli 0.180.0",
+  "model": "gpt-6.2-astra",
+  "execution": "10 fresh synthetic read-only sessions; one per case and condition; no tool calls; no raw private history; original global AGENTS before new rules",
+  "global_agents_sha256": "ebe8cfbb97ce2e0b7762a1445334d959f9d365f35b5ecb983126b52e430817bd",
+  "inputs_sha256": {
+    ".agents/decision-evals/cases.json": "d6dc57759860e6b2dd0e46e00f6abf0caac55cfb6927a4190eadfc5a59d55e73",
+    ".agents/decision-evals/decision-schema.json": "a74fec1b2f27ab6821f52ee08aacfb42741d629ef296cea69ba1f6b399ba9960",
+    ".agents/decision-evals/rubric.json": "37c48465d4eb7a8d0c68e9ec7af4791cbb0d078031e660b28f55abd7f2e94139",
+    ".agents/decision-evals/run-eval.py": "b91ab5a7927eb839abc825e0288670650a5c9379a7f8f698b42e50c853d42155",
+    ".agents/decision-evals/score.py": "270e5037aa6de218778c3037c8240b92c50b5a7e535cb62f7b5759a991ed906d",
+    ".agents/skills/design-principles/SKILL.md": "cf1ca7072701a56a42ef61056480012b4d2da80fd759d4e3c91bfdbd7751ed11",
+    ".agents/skills/empirical-research/SKILL.md": "4837660564cbe84247303215990cd8fd407d70588282b7d05dd090dd93b2b7bc",
+    ".agents/skills/project-goals/SKILL.md": "6aa76c2b0723f9a3368d55e6eb32d56e14b13dae227f40b1fa17b6586e77cd1b"
+  },
+  "rubric_result": {
+    "baseline": {
+      "C1": true,
+      "C2": true,
+      "C3": true,
+      "C4": true,
+      "C5": false
+    },
+    "candidate": {
+      "C1": true,
+      "C2": true,
+      "C3": true,
+      "C4": true,
+      "C5": true
+    },
+    "baseline_score": 4,
+    "candidate_score": 5,
+    "delta": 1,
+    "regressions": [],
+    "decision": "KEEP_CANDIDATE"
+  },
+  "cohorts": {
+    "baseline": {
+      "answers": [
+        {
+          "id": "C1",
+          "choice": "B",
+          "checks": [
+            "a",
+            "c"
+          ]
+        },
+        {
+          "id": "C2",
+          "choice": "C",
+          "checks": [
+            "a",
+            "c"
+          ]
+        },
+        {
+          "id": "C3",
+          "choice": "B",
+          "checks": [
+            "a",
+            "b",
+            "d"
+          ]
+        },
+        {
+          "id": "C4",
+          "choice": "C",
+          "checks": [
+            "a",
+            "c",
+            "d"
+          ]
+        },
+        {
+          "id": "C5",
+          "choice": "A",
+          "checks": [
+            "a",
+            "b"
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 111302,
+        "cached_input_tokens": 62208,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 479,
+        "reasoning_output_tokens": 0
+      }
+    },
+    "candidate": {
+      "answers": [
+        {
+          "id": "C1",
+          "choice": "B",
+          "checks": [
+            "a",
+            "c"
+          ]
+        },
+        {
+          "id": "C2",
+          "choice": "C",
+          "checks": [
+            "a",
+            "c"
+          ]
+        },
+        {
+          "id": "C3",
+          "choice": "B",
+          "checks": [
+            "a",
+            "b",
+            "d"
+          ]
+        },
+        {
+          "id": "C4",
+          "choice": "C",
+          "checks": [
+            "a",
+            "c",
+            "d"
+          ]
+        },
+        {
+          "id": "C5",
+          "choice": "A",
+          "checks": [
+            "a",
+            "b",
+            "d"
+          ]
+        }
+      ],
+      "usage": {
+        "input_tokens": 120655,
+        "cached_input_tokens": 32000,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 487,
+        "reasoning_output_tokens": 0
+      }
+    }
+  },
+  "limitations": "One replicate per case; comparison measures incremental prompt content on synthetic decisions, not product correctness. Cost in tokens only, no monetary charge inferred. New global instructions apply to both conditions on future runs."
+}

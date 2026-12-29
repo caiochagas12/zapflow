@@ -1,0 +1,15 @@
+---
+name: design-principles
+description: Escolher entre alternativas de engenharia do ZapFlow/D'ARTES segundo decisões reais de Caio, sem adivinhar regras de negócio.
+---
+# Princípios de decisão
+Rascunho v0.1: evidência dos PRs #19–48 integrados até 2026-12-29; veja .agents/decision-evals/traceability.md. Leia os cards ICM pertinentes e AGENTS.md; prefira Ponytail.
+1. **P1 – Evidência observável antes de sucesso.** Reproduza a falha e prove o efeito persistido, não o toast, build ou relato. Ex.: scripts/test-inbox-mobile-header-bootstrap.mjs (#47) força ordem de carregamento e mede sobreposição.
+2. **P2 – Autoridade, privacidade e escopo no backend.** Preserve unidade, contato, permissão e revisão; nunca relaxe para aprovar um caso válido. Ex.: server/human-approval.mjs e server/ai.mjs (#26, #48) conservam referências verificadas sem revelar texto privado.
+3. **P3 – Uma fonte verificável por fato.** Use catálogo e regras da unidade, pagamento confirmado pelo provedor, estado produtivo efetivo e eventos financeiros registrados; não invente nem replique regra para a UI. Ex.: server/operations-workspace.mjs (#36) e server/metrics-unified.mjs (#39).
+4. **P4 – Decisão antes de efeitos; efeitos atômicos e idempotentes.** Confirmação vinculada e autorização antes de persistir/enviar; sucesso só após confirmação do efeito. Ex.: server/clara-operational-order.mjs (#34, #35, #45) e server/clara-production-notice.mjs (#29).
+5. **P5 – Paridade comportamental, isolamento de efeitos.** Teste o mesmo fluxo, regras e modelo quando aplicável, sem revelar o teste ao modelo; transporte, bancos e pagamentos isolados, integrações novas desligadas por padrão. Ex.: server/inbound.mjs (#20, #35) e server/instagram-manual.mjs (#40).
+6. **P6 – Escopo mínimo e contratos existentes.** Corrija a causa e reutilize a estrutura; mudanças visuais não alteram o backend nem adicionam funcionalidade não aprovada. Remova complexidade sem função comprovada. Ex.: src/atlas-dashboard.css (#46) e server/agent-routing.mjs (#24).
+7. **P7 – Atendimento humano, conciso e honesto.** Responda à intenção atual, conserve contexto útil, não repita briefing bruto; revisão humana é silenciosa para o cliente e nunca prometa pedido, preço, prazo ou envio não confirmado. Ex.: server/ai.mjs (#30, #31, #34) e server/commercial-fact-guard.mjs (#25).
+8. **P8 – Separar integrar de liberar.** Valide SHA exato e dependências, preserve dados e trabalho alheio, mantenha backup/restauração/rollback; ativar produção, cobrança, mensagens reais ou alterar regra de negócio exige escopo aprovado. Ex.: scripts/run-clara-payments-docker.ps1 (#28) e composição #36–44.
+Em dúvida, diga qual princípio decide a escolha e cite a evidência. Não peça aprovação sobre detalhes reversíveis no escopo; peça sobre regra/objetivo novo, conflito entre princípios, risco material, custo, exposição ou liberação real. AGENTS e regras autorizadas prevalecem. Não transforme controles mecanizados em texto duplicado; cite o controle executável.
