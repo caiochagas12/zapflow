@@ -266,11 +266,11 @@ export function resumeAutomation(contactId) {
   if (!lastClient?.simulated && !claraHomologationUnitSelected() && (mixedPilotOrigins(contactId) || !originAllowed(contactId,storedOrigin(contactId)))) return {scopeReviewBlocked:true,reason:'Automacao desligada neste numero.'};
   const resumedAt = new Date().toISOString();
   const pendingCancellation = db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND sender='note'
-    AND json_extract(meta_json,'$.claraCancellationReview')=1 AND rowid > COALESCE((SELECT MAX(rowid) FROM messages
+    AND (json_extract(meta_json,'$.claraCancellationReview')=1 OR json_extract(meta_json,'$.pilotCommercialReview')=1) AND rowid > COALESCE((SELECT MAX(rowid) FROM messages
       WHERE contact_id=? AND sender='human' AND json_extract(meta_json,'$.sent')=1),0) LIMIT 1`).get(contactId,contactId);
   if (pendingCancellation) {
     db.prepare('UPDATE contacts SET ai_paused_until=? WHERE id=?').run('9999-12-31T23:59:59.999Z',contactId);
-    return {scopeReviewBlocked:true,reason:'Cancelamento exige revisão humana.'};
+    return {scopeReviewBlocked:true,reason:'Decisao comercial ou cancelamento exige revisão humana.'};
   }
   const review = db.prepare(`
     SELECT rowid, meta_json FROM messages
@@ -715,8 +715,8 @@ function scheduleAiReply(contactId, text, send, waitMs, options = {}) {
 // Respostas que o sistema pediu ao cliente (APROVO / AJUSTE, ACEITO / RECUSO, nota de 0 a 10).
 // Cada intérprete devolve null (não é com ele) ou { tipo, resposta } (tratou; resposta = confirmação ao cliente).
 const interpretes = [];
-export function aoResponderAoSistema(fn) {
-  interpretes.push(fn);
+export function aoResponderAoSistema(fn, {pilotReview=false} = {}) {
+  interpretes.push({fn,pilotReview});
 }
 
 // Quem quer saber que chegou mensagem de cliente (ex.: a distribuição automática do atendimento).
@@ -837,20 +837,24 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
 
   if (!homologation && automationOrigin && !sourceAllowed(contact.id,automationOrigin)) return pauseClaraReview(contact.id,'Origem de transferencia exige revisao humana.');
   if (!homologation && mixedPilotOrigins(contact.id)) return pauseClaraReview(contact.id,'Mensagens em numeros diferentes exigem revisao da equipe.');
-  const pilotOff=()=>!homologation && claraPilotMode(numeroId || contact.wa_numero_id)!==null && (!respostaAutomatica || !numberAutomationAllowed(contact.id,numeroId));
+  const pilotManaged=()=>!homologation && !automationOrigin && claraPilotMode(numeroId || contact.wa_numero_id)!==null;
+  const pilotOff=()=>pilotManaged() && (!respostaAutomatica || !numberAutomationAllowed(contact.id,numeroId));
   if (pilotOff()) return {contactId:contact.id,skipped:true,manual:true};
 
   // O cliente respondeu algo que o sistema perguntou (aprovação, aceite, nota): registra antes de qualquer automação.
   // Vale mesmo com um atendente na conversa: é a decisão do cliente, não uma conversa.
-  for (const fn of interpretes) {
+  for (const {fn,pilotReview} of interpretes) {
     if (pilotOff() || (!homologation && automationOrigin && !sourceAllowed(contact.id,automationOrigin))) return {contactId:contact.id,skipped:true,manual:true};
+    const reviewOnly=pilotManaged();
+    if(reviewOnly && !pilotReview) continue;
     let r = null;
     try {
-      r = await fn({ contactId: contact.id, texto: body });
+      r = await fn({ contactId: contact.id, texto: body, reviewOnly });
     } catch (err) {
       console.error('[inbound] resposta do cliente:', err?.message || err);
     }
     if (!r) continue;
+    if (reviewOnly) return pauseClaraReview(contact.id,'Decisao comercial exige revisao da equipe.',{pilotCommercialReview:true,relatedMessageId:inboundId});
     if (r.resposta && respostaAutomatica && !skipAutomation && (homologation || numberAutomationAllowed(contact.id,numeroId))) {
       const mid = uid('msg');
       db.prepare("INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'ai', 'ZapFlow', ?, ?, ?)").run(

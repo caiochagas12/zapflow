@@ -297,7 +297,7 @@ aoRegistrarEvento((ev) => {
 // ── respostas pelo WhatsApp ──────────────────────────────────────────────
 const recente = (iso) => iso && Date.parse(iso) > Date.now() - DIAS_PARA_RESPONDER * 86400_000;
 
-aoResponderAoSistema(({ contactId, texto }) => {
+aoResponderAoSistema(({ contactId, texto, reviewOnly }) => {
   const t = normalizar(texto);
   // APROVO / AJUSTE (o pedido mais recente que espera resposta).
   const aprova = /^(aprovo|aprovado|aprovada|aprovamos|aprovei|pode seguir|ta aprovado|esta aprovado)\b/.test(t);
@@ -305,6 +305,7 @@ aoResponderAoSistema(({ contactId, texto }) => {
   if (aprova || ajuste) {
     const v = db.prepare("SELECT * FROM validacoes WHERE cliente_id = ? AND decisao = '' ORDER BY pedido_em DESC LIMIT 1").get(contactId);
     if (v && recente(v.pedido_em)) {
+      if (reviewOnly) return {tipo:'validacao.review'};
       const comentario = String(texto).replace(/^\s*(aprovo|aprovado|aprovada|aprovamos|aprovei|pode seguir|ajustes?|ajustar|quero ajuste|pedir ajuste|preciso de ajuste)[\s,.:;!-]*/i, '').trim();
       const x = db.prepare('SELECT nome FROM processo_entregaveis WHERE id = ?').get(v.entregavel_id);
       try {
@@ -327,13 +328,14 @@ aoResponderAoSistema(({ contactId, texto }) => {
   if (m) {
     const a = db.prepare('SELECT * FROM avaliacoes WHERE cliente_id = ? AND respondido_em IS NULL ORDER BY pedido_em DESC LIMIT 1').get(contactId);
     if (a && recente(a.pedido_em)) {
+      if (reviewOnly) return {tipo:'avaliacao.review'};
       const comentario = String(texto).replace(/^\s*(nota\s*)?(10|[0-9])(\s*\/\s*10)?[\s,.!:-]*/i, '').trim();
       responderAvaliacao(a.id, { nota: Number(m[1]), comentario, canal: 'whatsapp' });
       return { tipo: 'avaliacao', resposta: Number(m[1]) >= 9 ? 'Muito obrigado! 💚' : Number(m[1]) >= 7 ? 'Obrigado pela nota! Vamos continuar melhorando.' : 'Obrigado por contar. Alguém da equipe vai falar com você para entender o que podemos melhorar.' };
     }
   }
   return null;
-});
+},{pilotReview:true});
 
 // ── status do processo para o cliente ────────────────────────────────────
 export function statusParaCliente(processoId) {
