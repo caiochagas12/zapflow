@@ -1,4 +1,5 @@
 import React from 'react';
+import { AtlasRiseTitle } from './AtlasNavigation';
 import { AlertTriangle, ArrowUpRight, Calendar, MessageSquare, Package, Clock } from 'lucide-react';
 import type { BootstrapData, Contact } from '../types';
 
@@ -18,7 +19,7 @@ const limite = (n: number | null) => Math.max(0, Math.min(100, n ?? 0));
 
 function MiniBarras({ valores, rotulo }: { valores: number[]; rotulo: string }) {
   const max = Math.max(1, ...valores.map(n => Math.abs(n)));
-  return <div className="atlas-mini-barras" role="img" aria-label={rotulo}>{valores.map((v, i) => <i key={i} style={{ height: `${Math.abs(v) / max * 100}%` }} />)}</div>;
+  return <div className="atlas-mini-barras" role="img" aria-label={rotulo}>{valores.map((v, i) => <span key={i}><i style={{ height: `${Math.abs(v) / max * 100}%` }} /></span>)}</div>;
 }
 
 function MiniLinha({ valores, rotulo }: { valores: number[]; rotulo: string }) {
@@ -54,24 +55,19 @@ export function PainelUnidade({ data, dias, onDias, pode, veValores, atendeFila,
 }) {
   const um = data.unifiedMetrics;
   const fin = um?.finance;
-  const comm = um?.commercial;
   const sys = um?.system;
   const financeiro = pode('financeiro') && veValores;
   const margem = fin?.operatingMarginPct ?? null;
-  const conversao = comm?.conversionRatePct ?? null;
   const serie = fin?.activitySeries7d || [];
-  const aberto = comm?.negotiationCount ?? 0;
-  const fechados = comm?.closedDealsCount ?? 0;
   const esperando = um?.conversations.awaitingReplyCount ?? 0;
   const mensagens = um?.conversations.messagesToday ?? 0;
   const ativos = um?.orders.activeCount ?? 0;
-  const porEtapa = etapas.map(e => ({ ...e, quantidade: data.contacts.filter(c => c.stage === e.id).length }));
   const cartoes: React.ReactNode[] = [];
   if (financeiro) {
-    cartoes.push(<Tile key="saldo" titulo="Saldo disponível" valor={curto(fin?.accountsBalanceBrl ?? 0)} detalhe={<>Resultado {dias}d <b className={(fin?.operatingResultBrl ?? 0) >= 0 ? 'atlas-positivo' : 'atlas-negativo'}>{curto(fin?.operatingResultBrl ?? 0)}</b></>} acao="Financeiro" ir={() => ir.aba('cash')} tom="carvao" grafico={<MiniBarras valores={[fin?.accountsBalanceBrl ?? 0, fin?.operatingResultBrl ?? 0]} rotulo="Saldo e resultado operacional" />} />);
+    cartoes.push(<Tile key="receita-faturada" titulo="Receita" valor={fin ? curto(fin.billedBrl) : 'Indisponível'} detalhe={<>Faturado em {dias} dias</>} acao="Financeiro" ir={() => ir.aba('cash')} tom="carvao" grafico={fin && <MiniBarras valores={[fin.billedBrl,fin.receivedBrl]} rotulo={`Faturado ${brl(fin.billedBrl)}; recebido ${brl(fin.receivedBrl)}`} />} />);
     cartoes.push(<Tile key="receita" titulo={`Recebido em ${dias} dias`} valor={curto(fin?.receivedBrl ?? 0)} detalhe={<>A receber <b>{curto(fin?.arOpenBrl ?? 0)}</b></>} acao="Financeiro" ir={() => ir.aba('cash')} tom="branco" grafico={<MiniLinha valores={serie.map(d => Math.max(0, d.receivedBrl))} rotulo="Recebimentos nos últimos 7 dias" />} />);
   }
-  if (pode('funil')) cartoes.push(<Tile key="funil" titulo="Funil" valor={aberto} detalhe={<>Em aberto · <b>{fechados} fechados</b>{veValores && <><br />{curto(comm?.negotiationValueBrl ?? 0)} na mesa</>}</>} acao="Abrir funil" ir={() => ir.aba('kanban')} tom="cinza-claro" grafico={<Anel valor={aberto + fechados ? fechados / (aberto + fechados) * 100 : null} centro={String(fechados)} rotulo={`${fechados} fechados de ${aberto + fechados} negociações`} />} />);
+  if (financeiro) cartoes.push(<Tile key="ia" titulo="Consumo de IA" valor={fin?.aiCostBrl != null ? fin.aiCostBrl.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 4 }) : 'Indisponível'} detalhe={<>Custo apurado em {dias} dias</>} acao="Financeiro" ir={() => ir.aba('cash')} tom="cinza-claro" grafico={fin?.aiCostBrl != null && fin.expensesBrl > 0 && fin.aiCostBrl >= 0 && fin.aiCostBrl <= fin.expensesBrl ? <Anel valor={fin.aiCostBrl / fin.expensesBrl * 100} rotulo="Participação do custo de IA nas despesas do período" centro={porcentagem(fin.aiCostBrl / fin.expensesBrl * 100)} /> : undefined} />);
   if (pode('conversas')) cartoes.push(<Tile key="atendimento" titulo="Atendimento" valor={esperando} detalhe={<>Aguardando resposta<br />{mensagens} mensagens hoje</>} acao="Abrir conversas" ir={() => ir.aba('inbox')} tom="cinza" grafico={<MiniBarras valores={[esperando, ativos, mensagens]} rotulo={`${esperando} aguardando, ${ativos} pedidos ativos, ${mensagens} mensagens hoje`} />} />);
   if (pode('agenda') && cartoes.length < 4) {
     const agenda = um?.agenda;
@@ -89,11 +85,11 @@ export function PainelUnidade({ data, dias, onDias, pode, veValores, atendeFila,
 
   const maxRecebido = Math.max(1, ...serie.map(d => Math.max(0, d.receivedBrl)));
   const eixoMax = Math.ceil(maxRecebido / 100) * 100;
-  const maxEtapa = Math.max(1, ...porEtapa.map(e => e.quantidade));
   const idGradiente = React.useId();
+  const estadoMargem = { ['--atlas-gauge-pct' as string]: limite(margem), ['--atlas-gauge-angulo' as string]: `${limite(margem) * 1.8}deg` };
 
   return <section className="atlas-painel" aria-label="Painel da unidade">
-    <div className="atlas-titulo"><h1>Painel da unidade</h1></div>
+    <div className="atlas-titulo"><AtlasRiseTitle text="Painel da unidade"/></div>
     <div className="atlas-toolbar">
       <div className="atlas-segment" role="group" aria-label="Período">{[7,30,90].map(d => <button key={d} type="button" aria-pressed={dias === d} className={dias === d ? 'is-on' : ''} onClick={() => onDias(d)}>{d} dias</button>)}</div>
       <span className="atlas-data"><Clock size={15} aria-hidden />{new Date().toLocaleDateString('pt-BR', {day:'2-digit',month:'long',year:'numeric'})} · Últimos {dias} dias</span>
@@ -103,13 +99,15 @@ export function PainelUnidade({ data, dias, onDias, pode, veValores, atendeFila,
     <div className="atlas-grid">
       {financeiro && <>
         <PainelBloco titulo="Margem operacional" classe="atlas-gauge">
-          <svg viewBox="0 0 320 210" role="img" aria-label={`Margem operacional ${porcentagem(margem)}`}>
-            <defs><linearGradient id={idGradiente} x1="0" x2="1"><stop stopColor="#8f8f8a"/><stop offset="100%" stopColor="#f4f4f1"/></linearGradient></defs>
-            <path d="M38 152 A122 122 0 0 1 282 152" stroke="#333" strokeWidth="18" fill="none" strokeLinecap="round"/>
-            {margem != null && <path d="M38 152 A122 122 0 0 1 282 152" stroke={`url(#${idGradiente})`} strokeWidth="18" fill="none" strokeLinecap="round" pathLength={100} strokeDasharray={`${limite(margem)} 100`}/>}
-            <path d="M14 152A146 146 0 0 1 306 152" pathLength={100} stroke="#bcbcb6" strokeWidth={10} strokeDasharray=".45 2.55" fill="none"/>
-            <text x="160" y="145" textAnchor="middle" fill="#f4f4f2" fontSize="36" fontWeight="600">{porcentagem(margem)}</text><text x="160" y="167" textAnchor="middle" fill="#bfbfba" fontSize="12">no período</text>
-          </svg>
+          <div className="atlas-gauge-corpo">
+            <svg viewBox="0 0 240 136" role="img" aria-label={`Margem operacional ${porcentagem(margem)}`}>
+              <defs><linearGradient id={idGradiente} x1="0" x2="1" y1="0" y2="0"><stop stopColor="#858580"/><stop offset="55%" stopColor="#d0d0cc"/><stop offset="100%" stopColor="#f6f6f4"/></linearGradient></defs>
+              {Array.from({length:31},(_,i) => { const a=Math.PI-i*Math.PI/30; const r=i%5===0?113:109; return <line key={i} x1={120+104*Math.cos(a)} y1={125-104*Math.sin(a)} x2={120+r*Math.cos(a)} y2={125-r*Math.sin(a)} stroke="#d4d4d1" strokeWidth={1.6} strokeLinecap="round" opacity={margem != null && limite(margem)>0 && i<=Math.round(limite(margem)*.3) ? .85 : .2}/>; })}
+              <path d="M30 125 A90 90 0 0 1 210 125" stroke="#343434" strokeWidth="16" fill="none" strokeLinecap="round"/>
+              {margem != null && <g key={margem} style={estadoMargem}><path className="atlas-gauge-progress" d="M30 125 A90 90 0 0 1 210 125" stroke={`url(#${idGradiente})`} strokeWidth="16" fill="none" strokeLinecap="round" pathLength={100} strokeDasharray={`${limite(margem)} 100`}/><g className="atlas-gauge-marker"><circle cx={30} cy={125} r={10} fill="#f3f3ef" stroke="#8b8b86" strokeWidth={3}/><circle cx={30} cy={125} r={4} fill="#6a6a66"/></g></g>}
+            </svg>
+            <div className="atlas-gauge-valor"><strong>{porcentagem(margem)}</strong><span>Margem no período</span></div>
+          </div>
           <h4>Resultado operacional</h4><p>{curto(fin?.operatingResultBrl ?? 0)} no período selecionado. Saldo disponível de {curto(fin?.accountsBalanceBrl ?? 0)}.</p>
           <button className="atlas-link" type="button" onClick={() => ir.aba('cash')}>Abrir financeiro <ArrowUpRight size={16} aria-hidden/></button>
         </PainelBloco>
@@ -123,10 +121,6 @@ export function PainelUnidade({ data, dias, onDias, pode, veValores, atendeFila,
           </div> : <p className="atlas-vazio">Nenhum recebimento na série de 7 dias.</p>}
         </PainelBloco>
       </>}
-      {pode('funil') && <PainelBloco titulo="Funil por etapa" classe="atlas-etapas" ir={() => ir.aba('kanban')}>
-        <div className="atlas-etapas-grid" style={{['--atlas-etapas' as string]:Math.max(1, porEtapa.length)}}>{porEtapa.map(e => <div key={e.id} className="atlas-etapa"><strong>{e.quantidade}</strong><span className="atlas-etapa-trilho"><i style={{height:`${e.quantidade/maxEtapa*100}%`}}/></span><span>{e.label}</span></div>)}</div>
-      </PainelBloco>}
-      {pode('conversas') && <PainelBloco titulo="Conversão" classe="atlas-conversao" ir={() => ir.aba('inbox')}><div className="atlas-conversao-corpo"><Anel valor={conversao} rotulo={`Conversão ${porcentagem(conversao)}`}/><div><strong className="atlas-metric">{porcentagem(conversao)}</strong><p>{ativos} pedidos ativos</p><p className="atlas-meta">{esperando} conversas aguardando resposta</p></div></div></PainelBloco>}
       {fila.length > 0 && <PainelBloco titulo={atendeFila ? 'Conversas recentes da unidade' : 'Suas conversas recentes'} classe="atlas-recentes" ir={() => ir.aba('inbox')}><ul className="atlas-lista">{fila.map(c => <li key={c.id}><button type="button" onClick={() => ir.conversa(c.id)}><span className="atlas-avatar">{iniciais(c.name)}</span><span className="atlas-lista-texto"><strong>{c.name}</strong><small>{c.dossier?.pain || c.phone}</small></span><em>{nomeEtapa(c.stage)}</em>{veValores && (c.deal_value || 0)>0 && <em className="num">{curto(c.deal_value || 0)}</em>}</button></li>)}</ul></PainelBloco>}
       <PainelBloco titulo="Pede atenção" classe="atlas-atencao">{pendencias.length ? <ul className="atlas-lista">{pendencias.map(p => <li key={p.id}><button type="button" onClick={p.onClick}><span className="atlas-avatar">{p.icone}</span><span className="atlas-lista-texto"><strong>{p.titulo}</strong><small>{p.sub}</small></span><ArrowUpRight size={16} aria-hidden/></button></li>)}</ul> : <p className="atlas-vazio">Nada pendente no que o seu cargo vê. Tudo em dia.</p>}</PainelBloco>
       {ehDono && sys && <PainelBloco titulo="Saúde do sistema" classe="atlas-saude" ir={() => ir.aba('connections')}><dl>{([['WhatsApp',sys.whatsappConnected,'conectado','desconectado'],['IA',sys.aiConfigured,'ativa','sem chave'],['Voz',sys.voiceReady,'pronta','indisponível'],['Agenda',sys.googleCalendarConnected,'Google','local']] as const).map(([nome,ok,sim,nao]) => <div key={nome}><dt><i className={ok ? 'is-ok' : ''}/>{nome}</dt><dd>{ok ? sim : nao}</dd></div>)}</dl></PainelBloco>}

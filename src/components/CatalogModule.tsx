@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
   Bot,
@@ -26,7 +26,9 @@ import {
 } from 'lucide-react';
 import { QuandoVendido } from './QuandoVendido';
 import type { BootstrapData } from '../types';
-import { LiquidWave, SegmentBlocks } from './BentoWidgets';
+import { AtlasOrderSegments } from './AtlasNavigation';
+import { CatalogPhotoField, CatalogPhotoImage, readCatalogPhotoFile, type CatalogPhotoDraft } from './CatalogPhoto';
+import { CABECALHO_UNIDADE, unidadeDaAba } from '../lib/unidade-da-aba';
 import { emitZapFlowSync, subscribeZapFlowSync } from '../lib/liveSync';
 
 type CatSubTab = 'itens' | 'estoque' | 'fornecedores' | 'reposicao' | 'movimentacoes';
@@ -91,13 +93,19 @@ const fmtDate = (iso?: string | null) => {
 
 interface Props {
   bootstrapData: BootstrapData;
+  veValores:boolean;
+  podePropostas:boolean;
+  podeConsulta:boolean;
+  podeCriar:boolean;
+  podeEditar:boolean;
+  podeExcluir:boolean;
   reloadBootstrap: () => Promise<void>;
   toast: (msg: string) => void;
   openProposals: () => void;
   openConsult: (prompt: string) => void;
 }
 
-export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openProposals, openConsult }: Props) {
+export function CatalogModule({ bootstrapData, veValores, podePropostas, podeConsulta, podeCriar, podeEditar, podeExcluir, reloadBootstrap, toast, openProposals, openConsult }: Props) {
   const [sub, setSub] = useState<CatSubTab>('itens');
   const [ov, setOv] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -115,6 +123,10 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
   const daEmpresa = Boolean(editingProductId && (ov?.products || []).find((p: any) => p.id === editingProductId)?.catalogo_id);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
   const [showAdvancedForm, setShowAdvancedForm] = useState(false);
+  const [photoDraft, setPhotoDraft] = useState<CatalogPhotoDraft>();
+  const [photoSource, setPhotoSource] = useState('');
+  const [photoUnit, setPhotoUnit] = useState('');
+  const [photoError, setPhotoError] = useState('');
 
   // Form produto progressivo
   const [prodForm, setProdForm] = useState({
@@ -139,6 +151,12 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
     variants: [] as { id?: string; name: string; sku: string; price: string; cost: string; stock: string }[],
     components: [] as { component_product_id: string; quantity: string; unit: string; waste_pct: string }[],
   });
+
+  const openedProductForm = useRef<typeof prodForm | null>(null);
+  const setOpenedProductForm = (form: typeof prodForm) => {
+    openedProductForm.current = form;
+    setProdForm(form);
+  };
 
   // Form categorias
   const [newCatName, setNewCatName] = useState('');
@@ -222,10 +240,18 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
   useEffect(() => {
     if (!drawer) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDrawer(null);
+      if (e.key === 'Escape' && !(drawer === 'product_form' && busy)) setDrawer(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, [drawer, busy]);
+
+  useEffect(() => {
+    if (drawer !== 'product_form') {
+      setPhotoDraft(undefined);
+      setPhotoSource('');
+      setPhotoError('');
+    }
   }, [drawer]);
 
   const products: any[] = ov?.products || [];
@@ -266,9 +292,14 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
 
   // Abre cadastro limpo ou preenchido para edição
   const openProductDrawer = (prod?: any) => {
+    if (prod ? !podeEditar : !podeCriar) {toast('Seu cargo não permite esta ação no catálogo.');return;}
+    setPhotoDraft(undefined);
+    setPhotoSource(prod?.photo_url || '');
+    setPhotoUnit(unidadeDaAba());
+    setPhotoError('');
     if (prod) {
       setEditingProductId(prod.id);
-      setProdForm({
+      setOpenedProductForm({
         name: prod.name || '',
         item_type: prod.item_type || 'physical',
         category: prod.category || categories[0]?.name || 'Geral',
@@ -304,7 +335,7 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
       });
     } else {
       setEditingProductId(null);
-      setProdForm({
+      setOpenedProductForm({
         name: '',
         item_type: 'physical',
         category: categories[0]?.name || 'Geral',
@@ -364,9 +395,17 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!prodForm.name.trim()) return;
+    if (!prodForm.name.trim() || busy || (editingProductId ? !podeEditar : !podeCriar)) return;
+    if (photoDraft !== undefined && (!podeEditar || !photoUnit || photoUnit !== unidadeDaAba())) {
+      setPhotoError('A unidade ou a permissão mudou. Reabra o item antes de salvar a foto.');
+      return;
+    }
     setBusy(true);
+    setPhotoError('');
     try {
+      const photo = photoDraft instanceof File ? await readCatalogPhotoFile(photoDraft) : photoDraft;
+      const photoOnly = !!editingProductId && photo !== undefined && openedProductForm.current === prodForm;
+      const headers = { 'Content-Type': 'application/json', ...(photo !== undefined ? { [CABECALHO_UNIDADE]: photoUnit } : {}) };
       const chosenCategory = prodForm.newCategoryInline.trim() || prodForm.category || 'Geral';
       const payload = {
         name: prodForm.name.trim(),
@@ -410,19 +449,55 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
       };
       const url = editingProductId ? `/api/catalog/v3/products/${editingProductId}` : '/api/catalog/v3/products';
       const method = editingProductId ? 'PATCH' : 'POST';
-      const r = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const out = await r.json();
-      if (!r.ok || !out.ok) {
-        toast(out.error || 'Erro ao salvar item.');
-        return;
+      let savedProduct: any = null;
+      if (!photoOnly) {
+        const r = await fetch(url, {
+          method,
+          headers,
+          body: JSON.stringify(payload),
+        });
+        const out = await r.json();
+        if (!r.ok || !out.ok) {
+          toast(out.error || 'Erro ao salvar item.');
+          return;
+        }
+        savedProduct = out.product;
       }
+      if (photo !== undefined) {
+        const savedId = photoOnly ? editingProductId : savedProduct?.id;
+        if (!savedId) {
+          setDrawer(null);
+          await loadAll(true);
+          toast('Item salvo. Não foi possível localizar o registro para salvar a foto.');
+          return;
+        }
+        setEditingProductId(savedId);
+        if (savedProduct) setPhotoSource(savedProduct.photo_url || '');
+        try {
+          const response = await fetch(`/api/catalog/v3/products/${encodeURIComponent(savedId)}/photo`, {
+            method: 'PUT', headers, body: JSON.stringify({ photo_base64: photo }),
+          });
+          const result = await response.json().catch(() => ({}));
+          if (!response.ok || !result.ok) throw new Error(result.error || 'Não foi possível confirmar a foto.');
+        } catch (err) {
+          const message = (photoOnly ? 'Foto não confirmada. ' : 'Item salvo, mas a foto não foi confirmada. ') + (err instanceof Error ? err.message : 'Tente salvar novamente.');
+          if (savedProduct) {
+            openProductDrawer(savedProduct);
+            setPhotoDraft(photoDraft);
+            setPhotoUnit(photoUnit);
+            await loadAll(true);
+          }
+          setPhotoError(message);
+          toast(message);
+          return;
+        }
+      }
+      setPhotoDraft(undefined);
       setDrawer(null);
       await loadAll(true);
-      toast(editingProductId ? 'Item atualizado no catálogo.' : 'Item criado no catálogo.');
+      toast(photoOnly ? 'Foto atualizada no catálogo.' : editingProductId ? 'Item atualizado no catálogo.' : 'Item criado no catálogo.');
+    } catch {
+      toast('Não foi possível confirmar o salvamento do item.');
     } finally {
       setBusy(false);
     }
@@ -442,96 +517,21 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
   };
 
   return (
-    <div className="miolo trk" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {/* ================================================================ */}
-      {/* CARDS DO TOPO — VISUAL PRESERVADO INTACTO CONFORME SOLICITADO    */}
-      {/* ================================================================ */}
-      <div className="bento-grid-3">
-        {/* Catálogo 1: Itens ativos + Blocos de distribuição */}
-        <article className="bento-card">
-          <div className="bento-head">
-            <div>
-              <div className="bento-title">Itens no catálogo</div>
-              <div className="bento-sub">Produtos e serviços</div>
-            </div>
-            <button className="bento-arrow" type="button" onClick={() => openProductDrawer()} aria-label="Novo item">
-              <Plus size={15} />
-            </button>
-          </div>
-          <div className="bento-big">{products.length || bootstrapData.products.length}</div>
-          <SegmentBlocks filled={Math.min(5, products.length || bootstrapData.products.length)} total={5} color="var(--azul-eletrico)" />
-        </article>
-
-        {/* Catálogo 2: Estoque vivo + Onda Líquida */}
-        <article className="bento-card">
-          <LiquidWave color={lowStockCount > 0 ? 'var(--alerta)' : 'var(--azul-eletrico)'} />
-          <div className="bento-head">
-            <div>
-              <div className="bento-title">Estoque monitorado</div>
-              <div className="bento-sub">{lowStockCount} item(ns) em alerta</div>
-            </div>
-            <span className={`selo ${lowStockCount > 0 ? 'selo-alerta' : 'selo-ok'}`}>
-              {lowStockCount > 0 ? 'Repor' : 'OK'}
-            </span>
-          </div>
-          <div className="bento-big">{controlledProducts.length}</div>
-          <div className="bento-meta-row">
-            <div><span className="bento-meta-k">Ilimitados</span><span className="bento-meta-v">{unlimitedProducts.length}</span></div>
-            <div><span className="bento-meta-k">Controlados</span><span className="bento-meta-v">{controlledProducts.length}</span></div>
-          </div>
-        </article>
-
-        {/* Catálogo 3: Propostas WhatsApp (dados reais) */}
-        <article className="bento-card bento-dark-accent">
-          <div className="bento-head">
-            <div>
-              <div className="bento-title">Propostas geradas</div>
-              <div className="bento-sub">
-                {bootstrapData.unifiedMetrics?.proposals.sent ?? 0} enviada(s) · {bootstrapData.unifiedMetrics?.proposals.accepted ?? 0} aceita(s)
-              </div>
-            </div>
-            <button className="bento-arrow" type="button" onClick={openProposals} aria-label="Abrir Propostas">
-              <FileText size={14} />
-            </button>
-          </div>
-          <div className="bento-big">{bootstrapData.proposals.length}</div>
-          <div className="bento-meta-row">
-            <div><span className="bento-meta-k">Rascunhos</span><span className="bento-meta-v mono">{bootstrapData.unifiedMetrics?.proposals.draft ?? 0}</span></div>
-            <div><span className="bento-meta-k">Em aberto</span><span className="bento-meta-v mono">{fmtMoney(bootstrapData.unifiedMetrics?.proposals.openValueBrl ?? 0)}</span></div>
-          </div>
-        </article>
-      </div>
-
-      {/* ================================================================ */}
-      {/* SUB-ABAS LIMPAS DO CATÁLOGO 3.0                                  */}
-      {/* ================================================================ */}
-      <div className="trk-toolbar">
-        <div className="segmentado" role="tablist" aria-label="Seções do Catálogo">
-          {(
-            [
-              ['itens', `Produtos & Serviços (${products.length})`],
-              ['estoque', `Estoque${lowStockCount ? ` (${lowStockCount})` : ''}`],
-              ['fornecedores', `Fornecedores (${suppliers.length})`],
-              ['reposicao', `Compras & Reposição${restock.totalItemsToRestock ? ` (${restock.totalItemsToRestock})` : ''}`],
-              ['movimentacoes', 'Movimentações'],
-            ] as [CatSubTab, string][]
-          ).map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={sub === id} className={sub === id ? 'active' : ''} onClick={() => setSub(id)}>
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="trk-toolbar-right">
-          <button type="button" className="btn" onClick={() => setDrawer('categories')}>
-            <Tag size={14} /> Categorias ({categories.length})
-          </button>
-          <button type="button" className="btn" onClick={() => setDrawer('daily_report')}>
-            <ClipboardList size={14} /> Relatório do dia
-          </button>
-          <button type="button" className="btn btn-acao" onClick={() => openProductDrawer()}>
-            <Plus size={15} /> Novo item
-          </button>
+    <div className="miolo trk atlas-catalog" style={{display:'flex',flexDirection:'column',gap:18}}>
+      <section className="atlas-catalog-summary" aria-label="Indicadores do catálogo">
+        <div><span>Itens no catálogo</span><strong>{ov?products.length:bootstrapData.products.length}</strong><small>Produtos e serviços</small></div>
+        <div><span>Estoque monitorado</span><strong>{ov?controlledProducts.length:'—'}</strong><small>{ov?`${lowStockCount} item(ns) em alerta`:'Carregando estoque'}</small></div>
+        <div><span>Sem controle de estoque</span><strong>{ov?unlimitedProducts.length:'—'}</strong><small>Itens ilimitados e serviços</small></div>
+        {podePropostas?<button type="button" className="atlas-catalog-stat-action" onClick={openProposals} aria-label="Abrir Propostas"><span>Propostas geradas</span><strong>{bootstrapData.proposals.length}</strong><small>{bootstrapData.unifiedMetrics?.proposals.sent??0} enviadas · {bootstrapData.unifiedMetrics?.proposals.accepted??0} aceitas</small>{veValores&&bootstrapData.unifiedMetrics?.proposals.openValueBrl!=null&&<small>Em aberto {fmtMoney(bootstrapData.unifiedMetrics.proposals.openValueBrl)}</small>}</button>:<div><span>Fornecedores</span><strong>{ov?suppliers.length:'—'}</strong><small>Parceiros cadastrados</small></div>}
+      </section>
+      <div className="atlas-catalog-nav">
+        <AtlasOrderSegments label="Seções do Catálogo" tabs items={([
+          ['itens','Produtos & Serviços',products.length],['estoque','Estoque',lowStockCount||undefined],['fornecedores','Fornecedores',suppliers.length],['reposicao','Compras & Reposição',restock.totalItemsToRestock||undefined],['movimentacoes','Movimentações',undefined],
+        ] as [CatSubTab,string,number?][]).map(([id,label,count])=>({id,label,count}))} selected={sub} onSelect={id=>setSub(id as CatSubTab)}/>
+        <div className="atlas-catalog-actions">
+          {(podeCriar||podeEditar)&&<button type="button" className="atlas-order-filter-btn" onClick={()=>setDrawer('categories')}><Tag size={14}/> Categorias ({categories.length})</button>}
+          <button type="button" className="atlas-order-filter-btn" onClick={()=>setDrawer('daily_report')}><ClipboardList size={14}/> Relatório do dia</button>
+          {podeCriar&&<button type="button" className="atlas-order-filter-btn atlas-order-submit" onClick={()=>openProductDrawer()}><Plus size={15}/> Novo item</button>}
         </div>
       </div>
 
@@ -541,145 +541,30 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
       {/* SUB-ABA 1: PRODUTOS & SERVIÇOS (QUALQUER SEGMENTO / CATEGORIAS)  */}
       {/* ================================================================ */}
       {sub === 'itens' && ov && (
-        <section className="trk-panel">
-          <div className="trk-panel-head trk-jr-toolbar">
-            <div className="cli-chips">
-              {(
-                [
-                  ['all', 'Todos'],
-                  ['physical', 'Físicos'],
-                  ['service', 'Serviços'],
-                  ['digital', 'Digitais'],
-                  ['raw_material', 'Insumos'],
-                  ['composite', 'Compostos'],
-                  ['kit', 'Kits'],
-                ] as [string, string][]
-              ).map(([k, lbl]) => (
-                <button key={k} type="button" className={`cli-chip ${typeFilter === k ? 'on' : ''}`} onClick={() => setTypeFilter(k)}>
-                  {lbl}
-                </button>
-              ))}
-            </div>
-
-            <div className="trk-inline-actions">
-              <label className="kb-search">
-                <Search size={14} />
-                <input
-                  type="search"
-                  placeholder="Buscar nome, SKU ou código..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </label>
-              <select className="trk-assign-select" aria-label="Filtrar categoria" value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
-                <option value="all">Todas categorias</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.name}>{c.name} ({c.itemsCount})</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="btn btn-quieto"
-                onClick={() => openConsult('Quais produtos do catálogo possuem maior margem e quais vendem muito com baixa rentabilidade?')}
-              >
-                <Bot size={13} /> Analisar margens
-              </button>
-            </div>
+        <section className="atlas-catalog-items" aria-label="Produtos e serviços">
+          <div className="atlas-catalog-filters">
+            <label className="atlas-order-search"><Search size={16} aria-hidden/><input type="search" aria-label="Buscar itens do catálogo" placeholder="Buscar nome, SKU ou código..." value={search} onChange={e=>setSearch(e.target.value)}/></label>
+            <select aria-label="Filtrar tipo" value={typeFilter} onChange={e=>setTypeFilter(e.target.value)}>{([['all','Todos os tipos'],['physical','Físicos'],['service','Serviços'],['digital','Digitais'],['raw_material','Insumos'],['composite','Compostos'],['kit','Kits']] as const).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>
+            <select aria-label="Filtrar categoria" value={catFilter} onChange={e=>setCatFilter(e.target.value)}><option value="all">Todas categorias</option>{categories.map(c=><option key={c.id} value={c.name}>{c.name} ({c.itemsCount})</option>)}</select>
+            {podeConsulta&&veValores&&<button type="button" className="atlas-order-filter-btn atlas-catalog-consult" onClick={()=>openConsult('Quais produtos do catálogo possuem maior margem e quais vendem muito com baixa rentabilidade?')}><Bot size={13}/> Analisar margens</button>}
           </div>
-
-          {filteredProducts.length === 0 ? (
-            <div className="fin-empty-rich">
-              <span className="fin-empty-ico"><Package size={20} /></span>
-              <h4>Nenhum item encontrado neste filtro</h4>
-              <p>Cadastre produtos físicos, serviços, insumos, produtos compostos ou kits com as categorias do seu próprio negócio.</p>
-              <button type="button" className="btn btn-acao" onClick={() => openProductDrawer()}>
-                <Plus size={14} /> Cadastrar item
-              </button>
-            </div>
-          ) : (
-            <div className="cat-grade">
-              {filteredProducts.map((p) => {
-                const cap = p.production_capacity;
-                const stockText =
-                  p.availability === 'paused'
-                    ? 'Pausado'
-                    : cap
-                      ? cap.unlimited
-                        ? 'Sob demanda'
-                        : `Produzível: ${cap.producibleUnits}`
-                      : !p.track_stock
-                        ? TYPE_LABELS[p.item_type] || 'Serviço'
-                        : `Livre: ${p.available_stock} ${p.unit}`;
-                const toneClass =
-                  p.availability === 'paused'
-                    ? 'selo-alerta'
-                    : p.is_low_stock || (cap && !cap.unlimited && cap.producibleUnits === 0)
-                      ? 'selo-alerta'
-                      : !p.track_stock
-                        ? 'selo-info'
-                        : 'selo-ok';
-
-                return (
-                  <article key={p.id} className="cat-card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <span className="selo selo-lilas">{p.category}</span>
-                        <span className="cat-type-tag">{TYPE_LABELS[p.item_type] || p.item_type}</span>
-                      </div>
-                      <span className={`selo ${toneClass} mono`}>{stockText}</span>
-                    </div>
-
-                    {p.image_url && (
-                      <div className="cat-thumb">
-                        <img src={p.image_url} alt={p.name} width={320} height={110} />
-                      </div>
-                    )}
-
-                    <strong style={{ fontSize: 15.5, lineHeight: 1.25 }}>{p.name}</strong>
-                    {p.sku && <span className="mono" style={{ fontSize: 11, color: 'var(--tinta-3)' }}>SKU: {p.sku}</span>}
-                    <p style={{ fontSize: 13, color: 'var(--tinta-2)', flex: 1, margin: 0 }}>
-                      {p.description || 'Sem descrição cadastrada.'}
-                    </p>
-
-                    <div className="cat-cost-row">
-                      <span>Custo: <b className="mono">{fmtMoney(p.cost)}</b></span>
-                      <span>Margem: <b className="mono">{p.marginPct !== null ? `${p.marginPct}%` : '—'}</b></span>
-                      {p.components?.length > 0 && <span>{p.components.length} insumo(s)</span>}
-                      {p.variants?.length > 0 && <span>{p.variants.length} variação(ões)</span>}
-                    </div>
-
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 10, borderTop: '1px solid var(--linha)' }}>
-                      <span className="mono" style={{ fontSize: 17, fontWeight: 800, color: 'var(--tinta-1)' }}>
-                        {fmtMoney(p.price)}<small style={{ fontSize: 11, fontWeight: 500, color: 'var(--tinta-3)' }}>/{p.unit}</small>
-                      </span>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          className="btn"
-                          type="button"
-                          style={{ minHeight: 32, padding: '4px 10px', fontSize: 12 }}
-                          onClick={() => {
-                            setSelectedProduct(p);
-                            setDrawer('product_detail');
-                          }}
-                        >
-                          Detalhes
-                        </button>
-                        <button
-                          className="btn btn-quieto"
-                          type="button"
-                          style={{ minHeight: 32, padding: '4px 8px' }}
-                          aria-label={`Editar ${p.name}`}
-                          onClick={() => openProductDrawer(p)}
-                        >
-                          <Pencil size={13} />
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
+          {filteredProducts.length===0?<div className="atlas-orders-empty"><Package size={24} aria-hidden/><strong>Nenhum item encontrado neste filtro</strong><span>Cadastre produtos, serviços, insumos, compostos ou kits.</span>{podeCriar&&<button type="button" className="atlas-order-filter-btn atlas-order-submit" onClick={()=>openProductDrawer()}><Plus size={14}/> Cadastrar item</button>}</div>:
+            <div className="atlas-catalog-grid" aria-label="Itens do catálogo">{filteredProducts.map(p=>{
+              const cap=p.production_capacity;
+              const stockText=p.availability==='paused'?'Pausado':cap?cap.unlimited?'Sob demanda':`Produzível: ${cap.producibleUnits}`:!p.track_stock?TYPE_LABELS[p.item_type]||'Serviço':`Livre: ${p.available_stock} ${p.unit}`;
+              const stockTone=p.availability==='paused'||p.is_low_stock||(cap&&!cap.unlimited&&cap.producibleUnits===0)?'alert':!p.track_stock?'neutral':'ok';
+              const stockTotal=Number(p.stock), stockAvailable=Number(p.available_stock); const showStockBar=p.track_stock&&!cap&&p.available_stock!=null&&Number.isFinite(stockAvailable)&&Number.isFinite(stockTotal)&&stockTotal>0;
+              return <article key={p.id} className="atlas-catalog-card">
+                <div className="atlas-catalog-photo"><div className="atlas-catalog-photo-fallback" aria-hidden><Package size={38} strokeWidth={1.2}/><span>{TYPE_LABELS[p.item_type]||'Item'}</span></div><CatalogPhotoImage localUrl={p.photo_url} externalUrl={p.image_url} alt={p.name}/></div>
+                <div className="atlas-catalog-card-body"><div className="atlas-catalog-card-title"><div><h3 title={p.name}>{p.name}</h3><p>{p.category} · {TYPE_LABELS[p.item_type]||p.item_type}</p></div>{veValores&&<strong>{fmtMoney(p.price)}<small>/{p.unit}</small></strong>}</div>
+                  <p className="atlas-catalog-description" title={p.description||undefined}>{p.description||'Sem descrição cadastrada.'}</p>
+                  <div className="atlas-catalog-card-meta"><span>{p.sku?`SKU: ${p.sku}`:'Sem SKU'}</span><span className={`atlas-catalog-stock is-${stockTone}`}>{stockText}</span></div>
+                  {showStockBar&&<div className="atlas-catalog-stockbar" role="progressbar" aria-label="Estoque disponível" aria-valuemin={0} aria-valuemax={stockTotal} aria-valuenow={Math.min(stockTotal,Math.max(0,stockAvailable))}><span style={{width:`${Math.min(100,Math.max(0,stockAvailable/stockTotal*100))}%`}}/></div>}
+                  <div className="atlas-catalog-card-meta atlas-catalog-costs">{veValores&&<><span>Custo <b>{fmtMoney(p.cost)}</b></span><span>Margem <b>{p.marginPct==null?'—':`${p.marginPct}%`}</b></span></>}{p.components?.length>0&&<span>{p.components.length} insumo(s)</span>}{p.variants?.length>0&&<span>{p.variants.length} variação(ões)</span>}</div>
+                  <div className="atlas-catalog-card-actions"><button type="button" className="atlas-order-filter-btn" onClick={()=>{setSelectedProduct(p);setDrawer('product_detail');}}>Detalhes</button>{podeEditar&&<button type="button" className="atlas-order-filter-btn atlas-order-submit" aria-label={`Editar ${p.name}`} onClick={()=>openProductDrawer(p)}><Pencil size={13}/> Editar</button>}</div>
+                </div>
+              </article>;
+            })}</div>}
         </section>
       )}
 
@@ -1220,19 +1105,20 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
 
       {/* Drawer 1: Cadastro / Edição Progressiva de Produto ou Serviço */}
       {drawer === 'product_form' && (
-        <aside className="proposal-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Cadastro de item" onClick={() => setDrawer(null)}>
+        <aside className="proposal-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Cadastro de item" onClick={() => {if (!busy) setDrawer(null);}}>
           <section className="proposal-drawer" onClick={(e) => e.stopPropagation()}>
             <div className="proposal-drawer-head">
               <div>
                 <span className="proposal-kicker">CATÁLOGO UNIVERSAL</span>
                 <h3>{editingProductId ? 'Editar item' : 'Novo produto ou serviço'}</h3>
               </div>
-              <button type="button" className="btn btn-quieto" aria-label="Fechar" onClick={() => setDrawer(null)}>
+              <button type="button" className="btn btn-quieto" aria-label="Fechar" disabled={busy} onClick={() => setDrawer(null)}>
                 <X size={16} />
               </button>
             </div>
 
             <form className="proposal-fields" onSubmit={handleSaveProduct}>
+              {podeEditar && <CatalogPhotoField localUrl={photoSource} externalUrl={prodForm.image_url} draft={photoDraft} onChange={setPhotoDraft} error={photoError} onError={setPhotoError} disabled={busy}/>}
               {(() => {
                 // Item do catálogo da empresa: nome, categoria e descrição vêm da Central.
                 const v = editingProductId ? (ov?.products || []).find((p: any) => p.id === editingProductId) : null;
@@ -1562,7 +1448,7 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
               )}
 
               <div className="proposal-drawer-actions">
-                <button type="button" className="btn" onClick={() => setDrawer(null)}>Cancelar</button>
+                <button type="button" className="btn" disabled={busy} onClick={() => setDrawer(null)}>Cancelar</button>
                 <button type="submit" className="btn btn-acao" disabled={busy}>
                   {busy ? 'Salvando...' : editingProductId ? 'Salvar alterações' : 'Criar item'}
                 </button>
@@ -1588,9 +1474,9 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
 
             <div className="proposal-fields">
               <ul className="trk-cov-list">
-                <li><span>Preço de venda</span><strong className="mono">{fmtMoney(selectedProduct.price)} / {selectedProduct.unit}</strong></li>
+                {veValores&&<><li><span>Preço de venda</span><strong className="mono">{fmtMoney(selectedProduct.price)} / {selectedProduct.unit}</strong></li>
                 <li><span>Custo unitário</span><strong className="mono">{fmtMoney(selectedProduct.cost)}</strong></li>
-                <li><span>Margem estimada</span><strong className="mono">{selectedProduct.marginPct !== null ? `${selectedProduct.marginPct}% (${fmtMoney(selectedProduct.marginBrl)})` : '—'}</strong></li>
+                <li><span>Margem estimada</span><strong className="mono">{selectedProduct.marginPct !== null ? `${selectedProduct.marginPct}% (${fmtMoney(selectedProduct.marginBrl)})` : '—'}</strong></li></>}
                 {selectedProduct.track_stock === 1 && (
                   <>
                     <li><span>Saldo em estoque</span><strong className="mono">{selectedProduct.stock} {selectedProduct.unit} (reservado {selectedProduct.reserved_stock})</strong></li>
@@ -1616,7 +1502,7 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
                     {selectedProduct.components.map((c: any) => (
                       <li key={c.id}>
                         <span>{c.component_name} ({c.quantity} {c.unit})</span>
-                        <strong className="mono">{fmtMoney(c.line_cost)} · livre {c.component_available} {c.component_unit}</strong>
+                        <strong className="mono">{veValores&&`${fmtMoney(c.line_cost)} · `}livre {c.component_available} {c.component_unit}</strong>
                       </li>
                     ))}
                   </ul>
@@ -1625,7 +1511,7 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <h4 className="fin-subhead" style={{ margin: 0 }}>Fornecedores vinculados ({selectedProduct.suppliers?.length || 0})</h4>
-                <button
+                {podeEditar&&<button
                   type="button"
                   className="btn btn-quieto"
                   onClick={() => {
@@ -1642,7 +1528,7 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
                   }}
                 >
                   <Plus size={12} /> Vincular fornecedor
-                </button>
+                </button>}
               </div>
               {(selectedProduct.suppliers || []).length === 0 ? (
                 <p className="cli-d-muted">Nenhum fornecedor vinculado com tabela de compra.</p>
@@ -1653,17 +1539,17 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
                       <span>
                         {ps.supplier_name} {ps.is_preferred ? '(Preferido)' : ''} · prazo {ps.lead_time_days}d · mín. {ps.min_order_qty}
                       </span>
-                      <strong className="mono">{fmtMoney(ps.purchase_price)}</strong>
+                      {veValores&&<strong className="mono">{fmtMoney(ps.purchase_price)}</strong>}
                     </li>
                   ))}
                 </ul>
               )}
 
               <div className="proposal-drawer-actions">
-                <button type="button" className="btn btn-acao" onClick={() => openProductDrawer(selectedProduct)}>
+                {podeEditar&&<button type="button" className="btn btn-acao" onClick={() => openProductDrawer(selectedProduct)}>
                   <Pencil size={13} /> Editar item
-                </button>
-                <button
+                </button>}
+                {podeExcluir&&<button
                   type="button"
                   className="btn btn-quieto"
                   onClick={async () => {
@@ -1675,7 +1561,7 @@ export function CatalogModule({ bootstrapData, reloadBootstrap, toast, openPropo
                   }}
                 >
                   <Trash2 size={13} /> Remover
-                </button>
+                </button>}
               </div>
             </div>
           </section>

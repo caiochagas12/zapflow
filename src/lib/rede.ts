@@ -219,6 +219,7 @@ export type CatalogoPermissoes = {
   nivelMax?: number;
 };
 export type EstadoEu = {
+  unidadeId?: string|null;
   carregado: boolean;
   dono: boolean;
   pessoa: { id: string; nome: string; email: string; foto?: string | null } | null;
@@ -250,7 +251,7 @@ export async function carregarEu(): Promise<EstadoEu> {
   const r = await fetch('/api/rede/eu');
   if (!r.ok) throw new Error('Não foi possível carregar suas permissões.');
   const j = await r.json();
-  eu = { carregado: true, dono: j.dono, pessoa: j.pessoa, permissoes: j.permissoes, alcance: j.alcance || {}, verComo: j.verComo || null, gerenciaEquipe: j.gerenciaEquipe, verAuditoria: j.verAuditoria, unidadesGeridas: j.unidadesGeridas || [], catalogo: j.catalogo };
+  eu = { carregado: true, unidadeId: j.unidadeId || null, dono: j.dono, pessoa: j.pessoa, permissoes: j.permissoes, alcance: j.alcance || {}, verComo: j.verComo || null, gerenciaEquipe: j.gerenciaEquipe, verAuditoria: j.verAuditoria, unidadesGeridas: j.unidadesGeridas || [], catalogo: j.catalogo };
   definirValoresOcultos(!eu.dono && eu.permissoes?.verValores === false);
   ouvintesEu.forEach((f) => f());
   return eu;

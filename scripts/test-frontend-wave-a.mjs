@@ -53,11 +53,21 @@ try {
   await form.getByLabel('WhatsApp').fill('5511999003811');
   await form.getByRole('button', { name: 'Cadastrar' }).click();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  const registered = (await api('/api/contacts')).find(c => c.name === name && c.phone === '5511999003811');
+  assert.ok(registered?.id, 'cadastro persistiu com ID e telefone');
   await page.getByRole('button', { name: 'Editar cliente' }).click();
   await page.getByLabel('Nome / Razão Social', { exact: true }).fill(changed);
   await page.getByRole('button', { name: 'Salvar alterações' }).click();
   await expect(page.getByRole('heading', { name: changed, exact: true })).toBeVisible();
+  assert.equal((await api('/api/contacts')).find(c => c.id === registered.id)?.name, changed, 'edicao persistiu no mesmo contato');
   await page.getByRole('button', { name: 'Voltar para Clientes' }).click();
+  await expect(page.getByRole('row', { name: new RegExp(contact.name) })).toBeVisible();
+  await expect(page.getByRole('row', { name: new RegExp(changed) })).toHaveCount(0);
+  const buyerOrder = (await api('/api/orders', 'POST', {
+    contact_id: registered.id, customer_name: changed, items: [{ item_name: 'Compra fixture', quantity: 1, unit_price: 10 }],
+  })).order;
+  assert.equal(buyerOrder.contact_id, registered.id, 'compra vinculada ao contato editado');
+  await page.reload({waitUntil:'domcontentloaded'});
   await page.getByRole('row', { name: new RegExp(changed) }).click();
   await expect(page.getByRole('heading', { name: changed, exact: true })).toBeVisible();
   console.log('PASS: cadastro, edição e ficha ativa 360.');

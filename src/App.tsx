@@ -1,4 +1,8 @@
+import { InstagramChannelSwitcher, InstagramManualInbox } from './components/InstagramManual';
 import './atlas-dashboard.css';
+import { AtlasNavigation, AtlasRiseTitle } from './components/AtlasNavigation';
+import { InboxActions, InboxFilters, InboxIndicators, InboxProfileContext, InboxQuickReplies, InboxTags, useInboxOrganization, type InboxFilter } from './components/InboxOrganization';
+import { flushSync } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
@@ -318,6 +322,9 @@ export default function App() {
   const [consultPrompt, setConsultPrompt] = useState('');
   const [selectedContactId, setSelectedContactId] = useState<string>('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messagesLoadedFor, setMessagesLoadedFor] = useState('');
+  const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all');
+  const [readIntent, setReadIntent] = useState<{ id: string } | null>(null);
   const [retryingAiMessageId, setRetryingAiMessageId] = useState<string | null>(null);
   const [decidingApprovalId, setDecidingApprovalId] = useState<string | null>(null);
   const [approvalDrafts, setApprovalDrafts] = useState<Record<string, string>>({});
@@ -393,6 +400,7 @@ export default function App() {
   const [funnelMode, setFunnelMode] = useState<'comercial' | 'operacional'>('operacional');
   const [showNewOrder, setShowNewOrder] = useState(false);
   const [ordCustomer, setOrdCustomer] = useState('');
+  const [ordContactId, setOrdContactId] = useState('');
   const [ordProdId, setOrdProdId] = useState('');
   const [ordQty, setOrdQty] = useState('1');
   const [ordNotes, setOrdNotes] = useState('');
@@ -445,6 +453,13 @@ export default function App() {
   // Até 1024px a barra lateral vira gaveta: abre pelo botão de menu no topo, sempre inteira.
   const [telaEstreita, setTelaEstreita] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 1024px)').matches);
   const [menuAberto, setMenuAberto] = useState(false);
+  const [atlasScrolled, setAtlasScrolled] = useState(false);
+  useEffect(() => {
+    if (tab !== 'dashboard' && tab !== 'pedidos' && tab !== 'kanban' && tab !== 'catalog') return;
+    const sync = () => setAtlasScrolled(window.scrollY > 2);
+    sync(); window.addEventListener('scroll', sync, { passive: true });
+    return () => window.removeEventListener('scroll', sync);
+  }, [tab]);
   const sidebarMini = sidebarMiniPref && !telaEstreita && tab !== 'dashboard';
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 1024px)');
@@ -505,6 +520,7 @@ export default function App() {
   };
   const runQuickAction = (id: string) => {
     if (id === 'order') {
+      setOrdContactId(''); setOrdCustomer('');
       setTab('kanban');
       setShowNewOrder(true);
     } else if (id === 'contact') {
@@ -681,6 +697,34 @@ export default function App() {
     });
   };
 
+  const atlasThemeRun = useRef(0);
+  const toggleAtlasTheme = (button: HTMLButtonElement) => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    const flip = () => {
+      document.documentElement.setAttribute('data-theme', next);
+      flushSync(() => setTheme(next));
+    };
+    const doc = document as Document & { startViewTransition?: (callback: () => void) => { ready: Promise<void>; finished: Promise<void> } };
+    if (!doc.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      document.documentElement.classList.add('sem-transicao');
+      flip();
+      requestAnimationFrame(()=>requestAnimationFrame(()=>document.documentElement.classList.remove('sem-transicao')));
+      return;
+    }
+    const rect = button.getBoundingClientRect();
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    const run = ++atlasThemeRun.current;
+    document.documentElement.classList.add('atlas-theme-transition');
+    const transition = doc.startViewTransition(flip);
+    transition.ready.then(() => {
+      document.documentElement.animate({ clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+        { duration: 620, easing: 'cubic-bezier(.65,0,.35,1)', pseudoElement: '::view-transition-new(root)' });
+    }).catch(() => {});
+    const finish = () => { if (run === atlasThemeRun.current) document.documentElement.classList.remove('atlas-theme-transition'); };
+    transition.finished.then(finish, finish);
+  };
+
   const [calMonth, setCalMonth] = useState(() => {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
@@ -722,6 +766,17 @@ export default function App() {
 
   const rede = useRede();
   const eu = useEu();
+  const instagramScope=rede.carregado && eu.carregado && !!authUser?.id && !!rede.unidadeAtual?.id && eu.pessoa?.id===authUser.id && eu.unidadeId===rede.unidadeAtual.id && !eu.verComo && (eu.dono || (eu.alcance.conversas==='unidade' && podeNoCargo(eu,'conversas','ver')))
+    ? {unitId:rede.unidadeAtual!.id,actorId:authUser!.id,canConnect:eu.dono,canEdit:eu.dono||podeNoCargo(eu,'conversas','editar')} : null;
+  const [instagramChannelScope,setInstagramChannelScope]=useState<string|null>(null);
+  const instagramScopeKey=instagramScope?instagramScope.unitId+':'+instagramScope.actorId:null;
+  const instagramSelected=!!instagramScopeKey && instagramChannelScope===instagramScopeKey;
+  useEffect(()=>{if(tab!=='inbox')setInstagramChannelScope(null)},[tab]);
+  useEffect(()=>{setInstagramChannelScope(prev=>prev===instagramScopeKey?prev:null)},[instagramScopeKey]);
+  const inboxScope = (authUser?.id || '') + ':' + (rede.unidadeAtual?.id || '') + ':' + (eu.verComo?.id || '');
+  const inboxOrganization = useInboxOrganization(inboxScope, tab === 'inbox' && !instagramSelected && !!authUser && eu.carregado && podeNoCargo(eu,'conversas'));
+  const inboxMetadata = useMemo(() => new Map((inboxOrganization.items || []).map(item => [item.contactId,item])), [inboxOrganization.items]);
+  const canOrganizeInbox = eu.carregado && !eu.verComo && podeNoCargo(eu, 'conversas','editar');
   // Recarrega as permissões a cada login (antes rodava só ao abrir a página: quem entrava
   // pela tela de login ficava sem cargo carregado e via o menu inteiro).
   useEffect(() => {
@@ -794,6 +849,7 @@ export default function App() {
     setOpsSubTabCru(t);
   };
   const entrarNaUnidade = (id: string) => {
+    setOrdContactId(''); setOrdCustomer(''); setShowNewOrder(false);
     entrarNaOperacao(id, rede.unidadeAtual?.id, () => setOpsSubTab('planta')).catch((e) => showToast((e as Error).message));
   };
   // O que esta pessoa enxerga no andar da rede (a ordem é a da barra lateral).
@@ -1085,6 +1141,10 @@ export default function App() {
   }, [dashDays]);
 
   useEffect(() => {
+    if (tab === 'customers' && data) void loadBootstrap();
+  }, [tab]);
+
+  useEffect(() => {
     return subscribeZapFlowSync(({ domains }) => {
       if (domains.includes('all') || domains.includes('dashboard') || domains.includes('agenda') || domains.includes('connections')) {
         loadBootstrap();
@@ -1098,6 +1158,7 @@ export default function App() {
   const versaoContatosRef = useRef('');
   useEffect(() => {
     openContactRef.current = selectedContactId;
+    setMessagesLoadedFor('');
     // Trocou de conversa: o texto fica guardado com o cliente para quem foi escrito.
     if (conversaDoCampoRef.current !== selectedContactId) {
       const r = trocarConversa(rascunhosRef.current, conversaDoCampoRef.current, composerTextRef.current, selectedContactId);
@@ -1114,7 +1175,10 @@ export default function App() {
       const res = await fetch(`/api/contacts/${cid}/messages?notas=1`);
       if (!res.ok) return; // mantém o que já está na tela em vez de quebrar o .map com um objeto de erro
       const list = await res.json();
-      if (cid === openContactRef.current && Array.isArray(list)) setMessages(list);
+      if (cid === openContactRef.current && Array.isArray(list)) {
+        setMessages(list);
+        setMessagesLoadedFor(cid);
+      }
     } catch {
       // Falha de rede: mantém as mensagens que já estão na tela.
     }
@@ -1204,18 +1268,19 @@ export default function App() {
     setEntradaCru(null);
     setAuthUser(null);
     setData(null);
+    setOrdContactId(''); setOrdCustomer(''); setShowNewOrder(false);
   };
 
   useEffect(() => {
     // Só quem abre Conversas lê o histórico (os outros cargos levariam 403 à toa).
-    if (selectedContactId && podeAba('inbox')) loadMessages(selectedContactId);
+    if (selectedContactId && !instagramSelected && podeAba('inbox')) loadMessages(selectedContactId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedContactId, eu.carregado]);
+  }, [selectedContactId, eu.carregado, instagramSelected]);
 
   // Conversas ao vivo: com a aba Conversas aberta, busca mensagens e lista de contatos a cada 4 s
   // (e na hora em que a janela volta ao foco). Antes só atualizava com F5.
   useEffect(() => {
-    if (tab !== 'inbox' || !authUser) return;
+    if (tab !== 'inbox' || !authUser || instagramSelected) return;
     let busy = false;
     let voltas = 0;
     const tick = async () => {
@@ -1236,7 +1301,10 @@ export default function App() {
         }
         if (msgsRes?.ok && cid === openContactRef.current) {
           const list = await msgsRes.json();
-          if (Array.isArray(list)) setMessages((prev) => (JSON.stringify(prev) === JSON.stringify(list) ? prev : list));
+          if (Array.isArray(list)) {
+            setMessages((prev) => (JSON.stringify(prev) === JSON.stringify(list) ? prev : list));
+            setMessagesLoadedFor(cid);
+          }
         }
       } catch {
         // rede caiu: tenta de novo no próximo ciclo
@@ -1253,7 +1321,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onVisible);
     };
-  }, [tab, authUser]);
+  }, [tab, authUser, instagramSelected]);
 
   useEffect(() => {
     if (tab !== 'connections') return;
@@ -1288,10 +1356,20 @@ export default function App() {
     if (tab !== 'inbox') return;
     carregarAtendimento();
   }, [tab, carregarAtendimento]);
+  useEffect(() => {
+    if(tab!=='inbox')return;
+    const header=document.querySelector<HTMLElement>('.atlas-header');
+    const inbox=document.querySelector<HTMLElement>('.atlas-inbox');
+    if(!header||!inbox)return;
+    const measure=()=>inbox.style.setProperty('--atlas-inbox-header-height', `${header.getBoundingClientRect().height}px`);
+    const observer=new ResizeObserver(measure);observer.observe(header);measure();
+    return ()=>observer.disconnect();
+  },[tab,data!==null]);
   const contatosDaCaixa = useMemo(() => {
     if (atendimento.status !== 'pronto') return [];
     const eu = atendimento.eu;
     return (data?.contacts || []).filter((c) => {
+      if (inboxOrganization.items !== null && !inboxMetadata.has(c.id)) return false;
       // Sem "ver as conversas de todos": só as minhas e as da fila.
       if (!atendimento.veTodas && c.atendente_id && c.atendente_id !== eu) return false;
       // Fila de setor com gente fixa: só quem atende nele.
@@ -1299,10 +1377,10 @@ export default function App() {
       if (!atendimento.veTodas && !c.atendente_id && setor && setor.membros.length && !setor.membros.includes(eu || '')) return false;
       return true;
     });
-  }, [data, atendimento]);
+  }, [data, atendimento, inboxOrganization.items, inboxMetadata]);
   const conversaAutorizada = contatosDaCaixa.some((c) => c.id === selectedContactId);
   const filteredContacts = useMemo(() => {
-    const list = contatosDaCaixa;
+    const list = !inboxOrganization.items || inboxFilter === 'all' ? contatosDaCaixa : contatosDaCaixa.filter(c => inboxMetadata.get(c.id)?.[inboxFilter]);
     const q = contactSearch.trim().toLowerCase();
     if (!q) return list;
     return list.filter(
@@ -1312,9 +1390,27 @@ export default function App() {
         telefoneCasaComBusca(c.phone, q) ||
         (c.dossier?.pain || '').toLowerCase().includes(q)
     );
-  }, [contatosDaCaixa, contactSearch]);
+  }, [contatosDaCaixa, contactSearch, inboxFilter, inboxOrganization.items, inboxMetadata]);
+  const inboxCounts = {
+    all: contatosDaCaixa.length,
+    unread: contatosDaCaixa.filter(c=>inboxMetadata.get(c.id)?.unread).length,
+    resolved: contatosDaCaixa.filter(c=>inboxMetadata.get(c.id)?.resolved).length
+  };
+  const selectedInboxMetadata = inboxMetadata.get(selectedContactId);
+  const observedInboxCursor = messagesLoadedFor === selectedContactId && !!selectedInboxMetadata &&
+    (selectedInboxMetadata.latestInboundId === null || messages.some(m=>m.contact_id===selectedContactId && m.sender==='client' && m.id===selectedInboxMetadata.latestInboundId));
+  useEffect(()=>{
+    if(!readIntent)return;
+    if(readIntent.id!==selectedContactId || tab!=='inbox' || instagramSelected){setReadIntent(null);return;}
+    if(!canOrganizeInbox || !selectedInboxMetadata || inboxOrganization.saving)return;
+    if(window.matchMedia('(max-width: 768px)').matches && !mobileConversationOpen)return;
+    if(!selectedInboxMetadata.unread){setReadIntent(null);return;}
+    if(!observedInboxCursor)return;
+    setReadIntent(null);
+    void inboxOrganization.patch(selectedContactId,{read:true,latestInboundId:selectedInboxMetadata.latestInboundId});
+  },[readIntent,selectedContactId,tab,instagramSelected,canOrganizeInbox,selectedInboxMetadata,observedInboxCursor,mobileConversationOpen,inboxOrganization.saving,inboxOrganization.patch]);
   // A lista desenha 60 conversas e traz mais ao rolar (10 mil de uma vez travava a tela).
-  const paginaConversas = useAosPoucos(filteredContacts, 60, [contactSearch]);
+  const paginaConversas = useAosPoucos(filteredContacts, 60, [contactSearch,inboxFilter]);
 
   const handleSendAudio = async () => {
     if (!selectedContact || !composerText.trim()) {
@@ -1666,7 +1762,13 @@ export default function App() {
   const consultaStage = tab === 'agents' && agentsSubTab === 'consulta';
   const agentsStage = tab === 'agents' && (agentsSubTab === 'agentes' || agentsSubTab === 'skills');
   const operationsStage = tab === 'operations';
-  const atlasDashboard = tab === 'dashboard';
+  const atlasOrders = tab === 'pedidos' || tab === 'kanban';
+  const atlasCatalog = tab === 'catalog';
+  const atlasCustomers = tab === 'customers';
+  const atlasInbox = tab === 'inbox';
+  const atlasFinance = tab === 'cash';
+  const atlasConnections = tab === 'connections' && (systemSubTab === 'provedores' || systemSubTab === 'construtor');
+  const atlasDashboard = tab === 'dashboard' || atlasOrders || atlasCatalog || atlasCustomers || atlasInbox || atlasFinance || atlasConnections;
   const temaTopo = (
 <div className="topbar-theme-pill" role="group" aria-label="Alternar tema">
             <button
@@ -1736,7 +1838,7 @@ export default function App() {
             {!atlasDashboard && apiTopo}
             <Button
               className="topbar-new-order"
-              onClick={() => { setTab('kanban'); setShowNewOrder(true); }}
+              onClick={() => { setOrdContactId(''); setOrdCustomer(''); setTab('kanban'); setShowNewOrder(true); }}
             >
               <Plus size={15} /> Novo pedido
             </Button>
@@ -1750,7 +1852,7 @@ export default function App() {
 
 
   return (
-    <div className={`app-shell ${atlasDashboard ? 'atlas-shell' : ''} ${entraNaTela ? 'entra' : ''} ${menuAberto ? 'menu-aberto' : ''} ${sidebarMini ? 'sidebar-mini' : ''} ${consultaStage ? 'consulta-stage' : ''} ${agentsStage ? 'agents-stage' : ''} ${operationsStage ? 'operations-stage' : ''}`}>
+    <div className={`app-shell ${atlasDashboard ? 'atlas-shell' : ''} ${atlasOrders ? 'atlas-orders-shell' : ''} ${atlasCatalog ? 'atlas-catalog-shell' : ''} ${atlasCustomers ? 'atlas-customers-shell' : ''} ${atlasInbox ? 'atlas-inbox-shell' : ''} ${atlasFinance ? 'atlas-finance-shell' : ''} ${atlasConnections ? 'atlas-connections-shell' : ''} ${entraNaTela ? 'entra' : ''} ${menuAberto ? 'menu-aberto' : ''} ${sidebarMini ? 'sidebar-mini' : ''} ${consultaStage ? 'consulta-stage' : ''} ${agentsStage ? 'agents-stage' : ''} ${operationsStage ? 'operations-stage' : ''}`}>
       {(telaEstreita || atlasDashboard) && <button type="button" className="menu-fundo" aria-label="Fechar menu" tabIndex={-1} onClick={() => { setMenuAberto(false); if (atlasDashboard) requestAnimationFrame(() => document.getElementById('atlas-mais')?.focus()); }} />}
       <div
         className="sidebar-wrap" id={atlasDashboard ? "atlas-menu" : undefined}
@@ -1812,7 +1914,7 @@ export default function App() {
               </span>
             </button>
             <button
-              hidden={!podeAba('kanban')}
+              hidden={atlasDashboard || !podeAba('kanban')}
               className={`nav-item ${tab === 'kanban' ? 'active' : ''}`}
               type="button"
               title="Produção"
@@ -1824,7 +1926,7 @@ export default function App() {
               </span>
             </button>
             <button
-              hidden={!podeAba('cash')}
+              hidden={atlasDashboard || !podeAba('cash')}
               className={`nav-item ${tab === 'cash' ? 'active' : ''}`}
               type="button"
               title="Financeiro"
@@ -1844,7 +1946,7 @@ export default function App() {
               )}
             </button>
             <button
-              hidden={!podeAba('inbox')}
+              hidden={atlasDashboard || !podeAba('inbox')}
               className={`nav-item ${tab === 'inbox' ? 'active' : ''}`}
               type="button"
               title="Conversas"
@@ -1869,7 +1971,7 @@ export default function App() {
               )}
             </button>
             {(['pedidos', 'catalog'] as const).map((id) => podeAba(id) && (
-              <button key={id} className={`nav-item ${tab === id ? 'active' : ''}`}
+              <button hidden={atlasDashboard} key={id} className={`nav-item ${tab === id ? 'active' : ''}`}
                 type="button" title={id === 'pedidos' ? 'Pedidos' : 'Catálogo'} aria-label={id === 'pedidos' ? 'Pedidos' : 'Catálogo'} onClick={() => setTab(id)}>
                 <span className="nav-item-left">
                   {id === 'pedidos' ? <ListChecks size={17} /> : <Package size={17} />}
@@ -1880,6 +1982,11 @@ export default function App() {
               </button>
             ))}
             {!sidebarMini && <p className="sb-secao">Mais</p>}
+            {podeAba('connections') && <>
+              <button type="button" className="nav-item" title="Automação" aria-label="Automação" onClick={()=>{setSystemSubTab('construtor');setTab('connections');}}><span className="nav-item-left"><GitBranch size={17}/>{!sidebarMini && 'Automação'}</span></button>
+              <button type="button" className="nav-item" title="Integrações" aria-label="Integrações" onClick={()=>{setSystemSubTab('provedores');setTab('connections');}}><span className="nav-item-left"><Wrench size={17}/>{!sidebarMini && 'Integrações'}</span></button>
+            </>}
+
             {([
               ['proposals', 'Orçamentos', FileText],
               ['calendario', 'Calendário', CalendarRange],
@@ -1930,7 +2037,7 @@ export default function App() {
               </span>
             </button>
             <button
-              hidden={!podeAba('customers')}
+              hidden={atlasDashboard || !podeAba('customers')}
               className={`nav-item ${tab === 'customers' ? 'active' : ''}`}
               type="button"
               title="Clientes"
@@ -2244,22 +2351,14 @@ export default function App() {
 
       <main className={`main-area ${consultaStage ? 'consulta-stage-main' : ''}`} inert={atlasDashboard && menuAberto ? true : undefined}>
         {/* Topbar minimalista em 1 linha — sem subtítulo (Intellecta + Client Dashboard) */}
-        {atlasDashboard ? <header className="atlas-header">
+        {atlasDashboard ? <header className={`atlas-header ${atlasScrolled ? 'is-scrolled' : ''}`}>
           <div className="atlas-brand"><span className="atlas-mark" aria-hidden>Z</span><span><strong>ZapFlow</strong><small>{data.companyProfile?.companyName || 'Operação local'}</small></span></div>
-          <nav className="atlas-tabs" aria-label="Navegação do painel">
-            {([
-              ['dashboard', 'Dashboard'], ['pedidos', 'Pedidos'], ['catalog', 'Produtos'], ['customers', 'Clientes'], ['cash', 'Financeiro'],
-            ] as const).filter(([id]) => podeAba(id)).map(([id, label]) => (
-              <button key={id} type="button" aria-current={id === tab ? 'page' : undefined} onClick={() => { setMenuAberto(false); setTab(id); }}>
-                {label}{id === 'pedidos' && <small>{data.orders.filter(o => o.op_stage !== 'cancelado').length}</small>}
-              </button>
-            ))}
-            <button id="atlas-mais" type="button" aria-expanded={menuAberto} aria-controls="atlas-menu" onClick={() => {
-              if (menuAberto) { setMenuAberto(false); return; }
-              setMenuAberto(true);
-              requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.atlas-shell .nav-list button:not([hidden])')?.focus());
-            }}>Mais <ChevronDown size={14} aria-hidden/></button>
-          </nav>
+          <AtlasNavigation<NavTab> items={([
+            ['dashboard','Dashboard'],['pedidos','Pedidos'],['catalog','Catálogo'],['customers','Clientes'],['cash','Financeiro'],['inbox','Conversas'],['kanban','Produção'],
+          ] as const).filter(([id])=>podeAba(id)).map(([id,label])=>({id,label,count:id==='pedidos'?data.orders.filter(o=>o.op_stage!=='cancelado').length:id==='inbox'?(data.unifiedMetrics?.sidebar.inboxAwaiting || data.unifiedMetrics?.sidebar.inboxTotal || data.contacts.length):undefined}))} current={tab} expanded={menuAberto} onNavigate={id=>{setMenuAberto(false);setTab(id);window.scrollTo({top:0,behavior:'instant'});}} onMore={()=>{
+            if(menuAberto){setMenuAberto(false);return;}
+            setMenuAberto(true);requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.atlas-shell .nav-list button:not([hidden])')?.focus());
+          }}/>
           <div className="atlas-header-tools">{apiTopo}{perfilTopo}{sairTopo}</div>
         </header> : <header className="moldura">
           <div className="topbar-left">
@@ -2287,7 +2386,7 @@ export default function App() {
           {podeNoCargo(eu,'consulta') && <button type="button" title="Consulta" aria-label="Consulta" onClick={() => { setTab('agents'); setAgentsSubTab('consulta'); setShowNewToolForm(false); }}><Bot size={18} strokeWidth={1.7}/></button>}
           <hr aria-hidden/>
           {avisosTopo}
-          <button type="button" title={theme === 'dark' ? 'Tema claro' : 'Tema escuro'} aria-label={theme === 'dark' ? 'Tema claro' : 'Tema escuro'} onClick={toggleTheme}>{theme === 'dark' ? <Sun size={18} strokeWidth={1.7}/> : <Moon size={18} strokeWidth={1.7}/>}</button>
+          <button type="button" title={theme === 'dark' ? 'Tema claro' : 'Tema escuro'} aria-label={theme === 'dark' ? 'Tema claro' : 'Tema escuro'} onClick={e=>toggleAtlasTheme(e.currentTarget)}><span className="atlas-theme-icon" key={theme} aria-hidden>{theme === 'dark' ? <Sun size={18} strokeWidth={1.7}/> : <Moon size={18} strokeWidth={1.7}/>}</span></button>
         </nav>}
         <React.Suspense fallback={<TelaCarregando />}>
         {/* TELA 0: DASHBOARD — Fonte única unificada com o Financeiro 3.0 */}
@@ -2317,8 +2416,11 @@ export default function App() {
         )}
 
         {/* TELA 1: CONVERSAS — Inbox Pro em 3 colunas (com painel direito recolhível + foto + gravar voz) */}
-        {tab === 'inbox' && (
-          <div className="miolo-flush">
+        {atlasInbox && <div className="atlas-pedido-titulo atlas-inbox-title"><AtlasRiseTitle text="Conversas"/>{acoesTopo}</div>}
+        {tab==='inbox' && instagramScope && <InstagramChannelSwitcher {...instagramScope} selected={instagramSelected} blocked={recordingMic||sending||sendingAudio||inboxOrganization.saving} onSelect={selected=>{if(selected)setReadIntent(null);setInstagramChannelScope(selected?instagramScopeKey:null)}}/>}
+        {tab==='inbox' && instagramSelected && instagramScope && <InstagramManualInbox {...instagramScope}/>}
+        {tab === 'inbox' && !instagramSelected && (
+          <div className="miolo-flush atlas-inbox">
             <div className={`prontuario-grid ${showContactPanel && conversaAutorizada ? '' : 'sem-ficha'} ${mobileConversationOpen && conversaAutorizada ? 'mostra-conversa' : ''} ${mobileConversationOpen && mobileContactPanelOpen && conversaAutorizada ? 'mostra-ficha' : ''}`}>
               {/* COLUNA 1: lista única de conversas */}
               <section className="prontuario-lista" aria-label="Lista de conversas">
@@ -2355,6 +2457,8 @@ export default function App() {
                     />
                     <Search size={14} style={{ position: 'absolute', left: 11, top: 12, color: 'var(--tinta-3)', pointerEvents: 'none' }} />
                   </div>
+                  {inboxOrganization.items !== null && <InboxFilters value={inboxFilter} onChange={setInboxFilter} counts={inboxCounts}/>}
+                  {inboxOrganization.failure && !selectedInboxMetadata && <small className="atlas-inbox-error" role="alert">{inboxOrganization.failure} <button className="btn btn-quieto" type="button" onClick={()=>void inboxOrganization.refresh()}>Atualizar</button></small>}
                 </div>
 
                 {showNewContact && (
@@ -2376,6 +2480,7 @@ export default function App() {
                           setNewContactPhone('');
                           setShowNewContact(false);
                           await loadBootstrap();
+                          await inboxOrganization.refresh();
                           setSelectedContactId(created.id);
                           showToast('Contato salvo');
                         }
@@ -2396,6 +2501,7 @@ export default function App() {
                       className={`fio-item ${selectedContactId === c.id ? 'active' : ''}`}
                       onClick={() => {
                         setSelectedContactId(c.id);
+                        setReadIntent({id:c.id});
                         setMobileConversationOpen(true);
                         setMobileContactPanelOpen(false);
                         // No celular, a conversa aberta ocupa a tela: rola até ela para o campo de digitar ficar visível.
@@ -2411,10 +2517,12 @@ export default function App() {
                           <span className="selo" style={{ fontSize: 10.5, padding: '2px 7px', flexShrink: 0 }}>
                             {todasEtapasComerciais.find((s) => s.id === c.stage)?.label || c.stage}
                           </span>
+                          <InboxIndicators metadata={inboxMetadata.get(c.id)}/>
                         </div>
                         <span className="fio-preview">
                           {c.dossier?.pain || c.phone}
                         </span>
+                        {!!inboxMetadata.get(c.id)?.tags.length && <span className="fio-preview atlas-inbox-row-tags">{inboxMetadata.get(c.id)?.tags.join(' · ')}</span>}
                         {c.wa_numero_id && atendimento.numeros.length > 1 && (
                           <span className="fio-atendimento">
                             <span className="fila-cor" style={{ background: atendimento.numeros.find((n) => n.id === c.wa_numero_id)?.cor || 'var(--tinta-3)' }} aria-hidden="true" />
@@ -2437,6 +2545,7 @@ export default function App() {
                         <button className="btn btn-quieto so-celular" type="button" onClick={() => setMobileConversationOpen(false)}>
                           ← Conversas
                         </button>
+                        <div className="atlas-conversation-identity">{renderAgentAvatar(selectedContact.name,0)}<div><strong>{selectedContact.name}</strong><small>{selectedContact.phone}</small></div></div>
                         {(() => {
                           const until = selectedContact.ai_paused_until;
                           const paused = Boolean(until && Date.parse(until) > Date.now());
@@ -2509,6 +2618,8 @@ export default function App() {
                       </div>
                     </div>
 
+                    {selectedInboxMetadata && <InboxActions metadata={selectedInboxMetadata} canEdit={canOrganizeInbox} saving={inboxOrganization.saving} observed={observedInboxCursor} onPatch={body=>void inboxOrganization.patch(selectedContactId,body)}/>}
+                    {selectedInboxMetadata && inboxOrganization.failure && <small className="atlas-inbox-action-error" role="alert">{inboxOrganization.failure}</small>}
                     {showPixBar && (
                       <div className="pix-drawer">
                         <div style={{ flex: '1 1 130px' }}>
@@ -2679,6 +2790,7 @@ export default function App() {
                         }}
                       />
 
+                      {!eu.verComo && <InboxQuickReplies key={inboxScope} canEdit={canOrganizeInbox} canDraft={eu.carregado && podeNoCargo(eu,'conversas','criar') && sendMode!=='nota' && !recordingMic} onInsert={text=>{if(conversaDoCampoRef.current!==selectedContactId)return;setComposerText(prev=>prev.trim()?prev+' '+text:text);requestAnimationFrame(()=>composerRef.current?.focus());}}/>}
                       {recordingMic ? (
                         <div className="rec-bar">
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -2853,6 +2965,8 @@ export default function App() {
                       </div>
                     </div>
 
+                    {selectedInboxMetadata && <InboxTags key={selectedContact.id} metadata={selectedInboxMetadata} canEdit={canOrganizeInbox} saving={inboxOrganization.saving} onPatch={body=>inboxOrganization.patch(selectedContact.id,body)}/>}
+                    <InboxProfileContext key={inboxScope+':'+selectedContact.id} contactId={selectedContact.id}/>
                     <div className="ficha-acoes-row">
                       <button className="btn" type="button" style={{ padding: 0, minHeight: 36 }} title="Cobrar Pix" aria-label="Cobrar Pix" onClick={() => { setMobileContactPanelOpen(false); setShowPixBar((v) => !v); }}>
                         <QrCode size={15} />
@@ -2879,7 +2993,7 @@ export default function App() {
                           {todasEtapasComerciais.find((s) => s.id === selectedContact.stage)?.label || selectedContact.stage}
                         </span>
                       </div>
-                      <div className="ficha-stat-row">
+                      <div className="ficha-stat-row" hidden={!veValoresNoCargo(eu)}>
                         <span className="ficha-stat-left">
                           <span className="ficha-stat-ico" style={{ background: 'var(--pastel-azul-soft)', color: 'var(--pastel-azul-ink)' }}><Wallet size={13} /></span>
                           Negócio
@@ -2985,17 +3099,23 @@ export default function App() {
           </div>
         )}
 
+        {atlasOrders && <div className="atlas-pedido-titulo"><AtlasRiseTitle key={tab} text={meta.title}/>{acoesTopo}</div>}
         {/* TELA 2: FUNIL & PEDIDOS — Kanban transacional com drag/reorder, histórico e sync real */}
         {(tab === 'kanban' || tab === 'pedidos' || tab === 'calendario') && (
           <KanbanModule
             key={tab}
             view={tab}
+            podeEditarLogistica={podeNoCargo(eu,'funil','editar')}
+            podeDuplicarPedido={podeNoCargo(eu,'funil','criar') && veValoresNoCargo(eu)}
+            veValores={veValoresNoCargo(eu)}
             data={data}
             setData={setData}
             funnelMode={funnelMode}
             setFunnelMode={setFunnelMode}
             showNewOrder={showNewOrder}
             setShowNewOrder={setShowNewOrder}
+            ordContactId={ordContactId}
+            setOrdContactId={setOrdContactId}
             ordCustomer={ordCustomer}
             setOrdCustomer={setOrdCustomer}
             ordProdId={ordProdId}
@@ -3016,6 +3136,7 @@ export default function App() {
         )}
 
         {/* TELA 2B: FINANCEIRO 3.0 — Financial Intelligence & AI Cost Control */}
+        {atlasFinance && <div className="atlas-pedido-titulo"><AtlasRiseTitle text="Financeiro"/>{acoesTopo}</div>}
         {tab === 'cash' && (
           <FinanceModule
             bootstrapData={data}
@@ -3786,9 +3907,16 @@ export default function App() {
         })()}
 
         {/* TELA 5: CATÁLOGO 3.0 — Cards do topo preservados + Estoque, Composição, Fornecedores & Reposição */}
+        {atlasCatalog && <div className="atlas-pedido-titulo"><AtlasRiseTitle text="Catálogo"/>{acoesTopo}</div>}
         {tab === 'catalog' && (
           <CatalogModule
             bootstrapData={data}
+            veValores={veValoresNoCargo(eu)}
+            podePropostas={podeAba('proposals')}
+            podeConsulta={podeNoCargo(eu,'consulta')}
+            podeCriar={podeNoCargo(eu,'catalogo','criar')}
+            podeEditar={podeNoCargo(eu,'catalogo','editar')}
+            podeExcluir={podeNoCargo(eu,'catalogo','apagar')}
             reloadBootstrap={loadBootstrap}
             toast={showToast}
             openProposals={() => setTab('proposals')}
@@ -3838,8 +3966,10 @@ export default function App() {
           />
         )}
 
+        {atlasConnections && <div className="atlas-pedido-titulo"><AtlasRiseTitle text={systemSubTab==='construtor'?'Automação':'Integrações'}/>{acoesTopo}</div>}
         {tab === 'connections' && (
           <ConnectionsHub
+            instagram={instagramScope||undefined}
             subTab={systemSubTab}
             onSubTabChange={setSystemSubTab}
             initialGroup={systemGroup}
@@ -3854,8 +3984,13 @@ export default function App() {
           />
         )}
 
+        {atlasCustomers && <div className="atlas-pedido-titulo"><AtlasRiseTitle text="Clientes"/>{acoesTopo}</div>}
         {tab === 'customers' && (
           <CustomersModule
+            veValores={veValoresNoCargo(eu)}
+            podeCriar={podeNoCargo(eu,'clientes','criar')}
+            podeEditar={podeNoCargo(eu,'clientes','editar')}
+            podeExcluir={podeNoCargo(eu,'clientes','apagar')}
             data={data}
             reload={loadBootstrap}
             toast={showToast}
@@ -3863,7 +3998,8 @@ export default function App() {
               setSelectedContactId(id);
               setTab('inbox');
             }}
-            newOrderFor={(name) => {
+            newOrderFor={(name,id) => {
+              setOrdContactId(id || '');
               setOrdCustomer(name);
               setFunnelMode('operacional');
               setShowNewOrder(true);

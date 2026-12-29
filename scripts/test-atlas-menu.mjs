@@ -32,7 +32,7 @@ try{
    const mais=page.locator('#atlas-mais');
    await expect(mais).toBeVisible();
    const menu=page.getByRole('navigation',{name:'Menu principal'});
-   const expected=['Dashboard','Pedidos','Produtos','Clientes',...(role==='owner'?['Financeiro']:[]),'Mais'];
+   const expected=['Dashboard','Pedidos','Catálogo','Clientes',...(role==='owner'?['Financeiro']:[]),'Conversas','Produção','Mais'];
    const labels=await nav.locator('button').evaluateAll(els=>els.map(el=>{const clone=el.cloneNode(true);clone.querySelectorAll('small,svg').forEach(x=>x.remove());return clone.textContent.trim();}));
    const actual=JSON.stringify(labels)===JSON.stringify(expected);
    if(!actual) failures.push({role,width,labels,expected});
@@ -45,25 +45,18 @@ try{
      await expect(nav.getByRole('button',{name:'Dashboard',exact:true})).toHaveAttribute('aria-current','page');
      await nav.getByRole('button',{name:'Dashboard',exact:true}).click();
      await expect(page.getByRole('region',{name:'Painel da unidade'})).toBeVisible();
-     for(const [label,titulo] of [['Pedidos','Pedidos'],['Produtos','Catálogo'],['Clientes','Clientes'],...(role==='owner'?[['Financeiro','Financeiro']]:[])]){
+     for(const [label,titulo] of [['Pedidos','Pedidos'],['Catálogo','Catálogo'],['Clientes','Clientes'],...(role==='owner'?[['Financeiro','Financeiro']]:[]),['Conversas','Conversas'],['Produção','Produção']]){
        await nav.getByRole('button',{name:new RegExp('^'+label+'(?: [0-9]+)?$')}).click();
-       await expect(page.locator('main .titulo-tela')).toHaveText(titulo);
-       await abrir();
+       await expect(page.getByRole('heading',{name:titulo,level:1,exact:true})).toBeVisible();
+       await nav.getByRole('button',{name:'Dashboard',exact:true}).click();
+       await expect(page.getByRole('region',{name:'Painel da unidade'})).toBeVisible();
      }
    }
-   // The old and new navigation must both keep routes available in the full menu.
-   for(const nome of ['Produção','Conversas']){
-     await mais.focus();await mais.press('Enter');
-     await expect(mais).toHaveAttribute('aria-expanded','true');
-     await menu.getByRole('button',{name:new RegExp('^'+nome)}).click();
-     await expect(page.locator('main .titulo-tela')).toHaveText(nome);
-     await abrir();
-   }
-   await mais.click();
-   if(role==='restricted') await expect(menu.getByRole('button',{name:'Financeiro',exact:true})).toHaveCount(0);
-   else await expect(menu.getByRole('button',{name:/^Financeiro/})).toBeVisible();
+   await mais.focus();await mais.press('Enter');
+   await expect(mais).toHaveAttribute('aria-expanded','true');
+   for(const label of ['Clientes','Pedidos','Catálogo','Financeiro','Conversas','Produção']) await expect(menu.getByRole('button',{name:label,exact:true})).toHaveCount(0);
    await expect(menu.getByRole('button',{name:'Calendário',exact:true})).toBeVisible();
-   for(const nome of ['Orçamentos','Agenda','Clientes']) await expect(menu.getByRole('button',{name:new RegExp('^'+nome)})).toBeVisible();
+   for(const nome of ['Orçamentos','Agenda']) await expect(menu.getByRole('button',{name:new RegExp('^'+nome)})).toBeVisible();
    await page.keyboard.press('Escape');
    await expect(mais).toHaveAttribute('aria-expanded','false');
    await expect(mais).toBeFocused();
@@ -71,5 +64,5 @@ try{
    await context.close();
  }
  assert.deepEqual(failures,[],'RED_ATLAS_MENU_ORDER: ordem e rótulos aprovados não correspondem');
- console.log('PASS: ordem Dashboard, Pedidos, Produtos, Clientes, Financeiro, Mais; navegação real, cargos e menu completo em desktop/mobile.');
+ console.log('PASS: ordem Dashboard, Pedidos, Catálogo, Clientes, Financeiro, Conversas, Produção, Mais; navegação real, cargos e menu completo em desktop/mobile.');
 }finally{await browser?.close();t.stop()}

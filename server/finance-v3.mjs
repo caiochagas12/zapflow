@@ -1209,22 +1209,31 @@ function computeFinancialOverviewAgora({ days = 30, period = 'monthly' } = {}) {
   // Série Realizado vs Previsto (últimos 14 dias + próximos 14 dias, ou agrupado)
   const seriesMap = new Map();
   const bucketKey = (d) => (period === 'monthly' && win > 45 ? d.slice(0, 7) : d);
+  const addToSeries = (date, field, cents) => {
+    if (!date || date < sinceDate || date > futureDate || !Number.isFinite(cents) || cents <= 0) return;
+    const k = bucketKey(date);
+    const cur = seriesMap.get(k) || { date: k, realizedIn: 0, realizedOut: 0, forecastIn: 0, forecastOut: 0 };
+    cur[field] += cents;
+    seriesMap.set(k, cur);
+  };
+  const withPayments = new Set();
+  const payments = db.prepare(
+    "SELECT p.entry_id, p.kind, p.amount_cents, p.paid_at, e.entry_type FROM fin_entry_payments p JOIN fin_entries e ON e.id=p.entry_id WHERE e.status != 'canceled' AND e.entry_type IN ('income','expense')"
+  ).all();
+  for (const p of payments) {
+    withPayments.add(p.entry_id);
+    if (!String(p.paid_at || '').trim() || !['payment', 'refund'].includes(p.kind)) continue;
+    const isIn = (p.entry_type === 'income') === (p.kind === 'payment');
+    addToSeries(diaDaOperacao(p.paid_at), isIn ? 'realizedIn' : 'realizedOut', Number(p.amount_cents || 0));
+  }
   for (const e of entries) {
     if (!['income', 'expense'].includes(e.entry_type)) continue;
-    const d = e.paid_at ? diaDaOperacao(e.paid_at) : e.due_date;
-    if (d < sinceDate || d > futureDate) continue;
-    const k = bucketKey(d);
-    const cur = seriesMap.get(k) || { date: k, realizedIn: 0, realizedOut: 0, forecastIn: 0, forecastOut: 0 };
-    const paidNet = Math.max(0, Number(e.paid_cents || 0) - Number(e.refunded_cents || 0));
-    const openNet = Math.max(0, Number(e.amount_cents || 0) - Number(e.discount_cents || 0) - Number(e.paid_cents || 0));
-    if (e.entry_type === 'income') {
-      cur.realizedIn += paidNet;
-      cur.forecastIn += openNet;
-    } else {
-      cur.realizedOut += paidNet;
-      cur.forecastOut += openNet;
+    if (!withPayments.has(e.id) && String(e.paid_at || '').trim()) {
+      const paidNet = Math.max(0, Number(e.paid_cents || 0) - Number(e.refunded_cents || 0));
+      addToSeries(diaDaOperacao(e.paid_at), e.entry_type === 'income' ? 'realizedIn' : 'realizedOut', paidNet);
     }
-    seriesMap.set(k, cur);
+    const openNet = Math.max(0, Number(e.amount_cents || 0) - Number(e.discount_cents || 0) - Number(e.paid_cents || 0));
+    addToSeries(e.due_date, e.entry_type === 'income' ? 'forecastIn' : 'forecastOut', openNet);
   }
   const cashflowSeries = [...seriesMap.values()]
     .sort((a, b) => a.date.localeCompare(b.date))

@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { Button } from './ui/button';
 import { MaisItens } from './ui/AosPoucos';
 import { NewOrderForm } from './NewOrderForm';
+import { AtlasOrderSegments } from './AtlasNavigation';
 import {
   ArrowDown,
   ArrowUp,
@@ -15,6 +16,7 @@ import {
   CalendarDays,
   CircleAlert,
   Clock3,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Dumbbell,
@@ -67,10 +69,15 @@ interface Props {
   data: BootstrapData;
   setData: React.Dispatch<React.SetStateAction<BootstrapData | null>>;
   view: 'kanban' | 'pedidos' | 'calendario';
+  veValores: boolean;
+  podeEditarLogistica: boolean;
+  podeDuplicarPedido: boolean;
   funnelMode: 'comercial' | 'operacional';
   setFunnelMode: (m: 'comercial' | 'operacional') => void;
   showNewOrder: boolean;
   setShowNewOrder: React.Dispatch<React.SetStateAction<boolean>>;
+  ordContactId: string;
+  setOrdContactId: (id:string)=>void;
   ordCustomer: string;
   setOrdCustomer: (v: string) => void;
   ordProdId: string;
@@ -98,12 +105,17 @@ function effectiveOrderStage(order: OrderItem) {
 
 export function KanbanModule({
   view,
+  veValores,
+  podeEditarLogistica,
+  podeDuplicarPedido,
   data,
   setData,
   funnelMode,
   setFunnelMode,
   showNewOrder,
   setShowNewOrder,
+  ordContactId,
+  setOrdContactId,
   ordCustomer,
   setOrdCustomer,
   ordProdId,
@@ -133,7 +145,6 @@ export function KanbanModule({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyItems, setHistoryItems] = useState<KanbanHistoryItem[]>(data.kanbanHistory || []);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [ordContactId, setOrdContactId] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [assetOrder, setAssetOrder] = useState<OrderItem | null>(null);
   const [activeOrderTab, setActiveOrderTab] = useState<'Itens' | 'Produção' | 'Ficha técnica' | 'Financeiro' | 'Arquivos e arte'>('Itens');
@@ -147,13 +158,11 @@ export function KanbanModule({
   const [productionBusyLine, setProductionBusyLine] = useState<string | null>(null);
   const [orderListOpen, setOrderListOpen] = useState(view === 'pedidos');
   const [orderList, setOrderList] = useState<OrderItem[]>([]);
+  const [duplicateDraft, setDuplicateDraft] = useState<OrderItem|null>(null);
   const [orderListTotal, setOrderListTotal] = useState(0);
+  const [orderStageSummary,setOrderStageSummary] = useState<{counts:Record<string,number>;total:number}|null>(null);
   const [orderListPage, setOrderListPage] = useState(1);
   const [orderListPages, setOrderListPages] = useState(0);
-  const [listDeadline, setListDeadline] = useState('');
-  const [listPriority, setListPriority] = useState('');
-  const [listResponsible, setListResponsible] = useState('');
-  const [listPayment, setListPayment] = useState('');
   const [listOperators, setListOperators] = useState<{ id: string; nome: string }[]>([]);
   const orderListRequest = useRef(0);
   const calendarRequest = useRef(0);
@@ -249,16 +258,13 @@ export function KanbanModule({
     if (orderListFilter.startsWith('approval:')) qs.set('approval', orderListFilter.slice(9));
     if (orderListFilter.startsWith('production:')) qs.set('production', orderListFilter.slice(11));
     if (orderListFilter.startsWith('stageSet:')) qs.set('stageSet', orderListFilter.slice(9));
+    if (orderListFilter.startsWith('stage:')) qs.set('stage', orderListFilter.slice(6));
     if (orderListFilter.startsWith('category:')) {
       const filter = new URLSearchParams(orderListFilter.slice(9));
       qs.set('category', filter.get('category') || '');
       qs.set('unit', filter.get('unit') || 'un');
     }
     if (orderListFilter.startsWith('product:')) qs.set('product', orderListFilter.slice(8));
-    if (listDeadline) qs.set('deadline', listDeadline);
-    if (listPriority) qs.set('priority', listPriority);
-    if (listResponsible) qs.set('responsible', listResponsible);
-    if (listPayment) qs.set('payment', listPayment);
     try {
       const response = await fetch(`/api/operations/orders?${qs}`);
       const out = await response.json();
@@ -266,6 +272,9 @@ export function KanbanModule({
       if (requestId !== orderListRequest.current) return;
       setOrderList(out.orders);
       setOrderListTotal(out.total);
+      const counts = out.stageCounts;
+      const total = out.stageTotal;
+      setOrderStageSummary(counts && typeof counts==='object' && !Array.isArray(counts) && Object.values(counts).every(n=>typeof n==='number' && Number.isSafeInteger(n) && n>=0) && Number.isSafeInteger(total) && total>=0 ? {counts,total} : null);
       setOrderListPage(out.page);
       setOrderListPages(out.pages);
     } catch (error) {
@@ -279,13 +288,16 @@ export function KanbanModule({
   }, []);
   useEffect(() => {
     if (!orderListOpen) return;
-    void loadOrderList(1);
-  }, [orderListOpen, orderListFilter]);
+    ++orderListRequest.current;
+    const timer=window.setTimeout(()=>void loadOrderList(1),180);
+    return ()=>{window.clearTimeout(timer);++orderListRequest.current;};
+  }, [orderListOpen, orderListFilter, orderListQuery]);
   useEffect(() => {
-    if (!orderListOpen) return;
-    fetch('/api/rede/pessoas?escopo=unidade').then((response) => response.ok ? response.json() : null)
-      .then((result) => { if (Array.isArray(result?.pessoas)) setListOperators(result.pessoas); }).catch(() => {});
-  }, [orderListOpen]);
+    if (!assetOrder) return;
+    let cancelled=false;
+    fetch('/api/rede/pessoas?escopo=unidade').then(response=>response.ok?response.json():null).then(result=>{if(!cancelled&&Array.isArray(result?.pessoas))setListOperators(result.pessoas);}).catch(()=>{});
+    return ()=>{cancelled=true;};
+  }, [assetOrder?.id]);
   const loadDeliveryCalendar = async (month = deliveryMonth) => {
     const requestId = ++calendarRequest.current;
     const from = new Date(month.getFullYear(), month.getMonth(), 1).toISOString().slice(0, 10);
@@ -424,6 +436,15 @@ export function KanbanModule({
     { title: 'Em produção', filter: 'stageSet:em_producao', count: validOrders.filter((o) => boardLines(o)?.some((line) => line.production_stage === 'em_producao') ?? (o.op_stage === 'em_producao')).length },
     { title: 'Aguardando retirada', filter: 'logistics:retirada', count: productionWorkspace?.awaitingPickup?.length ?? 0 },
   ];
+  const orderDeadlineCards = [
+    {title:'Atrasados',filter:'overdue',count:productionWorkspace?.overdue?.length,meta:'Pedidos com prazo vencido'},
+    {title:'Entregas de hoje',filter:'today',count:productionWorkspace?.dueToday?.length,meta:'Prazo previsto para hoje'},
+    {title:'Próximos prazos',filter:'upcoming',count:productionWorkspace?.upcoming?.length,meta:'Entregas posteriores a hoje'},
+    {title:'Aguardando retirada',filter:'logistics:retirada',count:productionWorkspace?.awaitingPickup?.length,meta:'Prontos para retirada'},
+  ];
+  const orderSegments = [{title:'Todos',filter:'',count:orderStageSummary?.total},...([
+    ['fila_producao','Fila de produção'],['em_producao','Em produção'],['entrega','Pronto'],['concluido','Concluído'],
+  ] as const).map(([id,title])=>({title,filter:`stage:${id}`,count:orderStageSummary ? orderStageSummary.counts[id]??0 : undefined}))];
   const openProductionCard = (filter: string) => {
     setOrderListFilter(filter);
     setOrderListOpen(true);
@@ -690,34 +711,51 @@ export function KanbanModule({
     [data.orders, q, showCanceledOrders]
   );
 
+  const logisticsSelector = (row: OrderItem, detail = false) => {
+    const state = row.logistics_display_state || row.logistics_state || '';
+    const valid = ['preparacao','em_andamento','retirada','entrega','entregue'].includes(state);
+    if (!detail && !valid) return null;
+    return <select className="select kb-order-logistics" aria-label={`Logística do pedido ${row.id}`} value={valid ? state : ''} disabled={!podeEditarLogistica || state==='em_andamento' || (detail && assetBusy)} onChange={async e=>{
+      const next=e.target.value;
+      if(!next || !podeEditarLogistica)return;
+      try {
+        const response=await fetch(`/api/orders/${row.id}/logistics`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:next})});
+        const result=await response.json();
+        if(!response.ok || !result.ok) throw new Error(result.error || 'Falha ao atualizar a logística.');
+        if(detail) await openOrderAssets({...row,...result.order,logistics_display_state:undefined});
+        await reloadBootstrap();
+        await loadOrderList();
+      } catch(err) {toast(err instanceof Error?err.message:'Falha ao atualizar a logística.');}
+    }}>
+      {!valid && <option value="" disabled>Estado não informado</option>}
+      <option value="preparacao">Aguardando preparação</option><option value="em_andamento" disabled>Em andamento</option><option value="retirada">Aguardando retirada</option><option value="entrega">Aguardando entrega</option><option value="entregue">Entregue</option>
+    </select>;
+  };
+
   const populatedCommercialStages = commercialStages.filter((s) => data.contacts.some((c) => c.stage === s.id)).length;
 
   return (
-    <div className={`miolo ${view === 'pedidos' ? 'kb-pedidos-mode' : ''}`} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div className={`miolo ${view === 'pedidos' || view === 'kanban' ? 'atlas-orders' : ''}`} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {(view === 'kanban' || view === 'pedidos') && <section className="atlas-order-figures" aria-label="Resumo da produção">
+        {(view === 'pedidos' ? orderDeadlineCards : productionCards.map((card,index)=>({...card,meta:['Pedidos com prazo vencido','Prazo previsto para hoje','Pedidos na etapa atual','Prontos para retirada'][index]}))).map(card => <button key={card.title} type="button" className="atlas-order-figure" onClick={() => openProductionCard(card.filter)} aria-label={`${card.title}: ${card.count ?? 'indisponível'}. Abrir pedidos`}>
+          <span>{card.title}</span><strong>{card.count ?? '—'}</strong><small>{card.meta}</small>
+        </button>)}
+      </section>}
       {view === 'kanban' && <>
-      <div className="bento-grid-4" aria-label="Resumo da produção">
-        {productionCards.map((card, index) => {
-          const Icon = [CircleAlert, CalendarDays, Package, Truck][index];
-          return <button key={card.title} type="button" className={`dbk-metric is-${['late', 'today', 'pending', 'blocked'][index]}`} onClick={() => openProductionCard(card.filter)} aria-label={`${card.title}: ${card.count}. Abrir pedidos`}>
-          <Icon aria-hidden="true" />
-          <span className="dbk-metric-copy"><strong>{card.count}</strong><span>{card.title}</span></span>
-          </button>;
-        })}
-      </div>
       {/* Barra de controle do Kanban */}
-      <div className="kb-toolbar">
-        <span className="kb-board-label">Pedidos ({validOrders.length})</span>
-        <div className="kb-toolbar-right">
+      <div className="kb-toolbar atlas-prod-toolbar">
+        <span hidden className="kb-board-label">Pedidos ({validOrders.length})</span>
+        <div className="kb-toolbar-right atlas-prod-controls">
           <label className="kb-search">
             <Search size={14} />
             <input
-              type="search"
+              type="search" aria-label="Buscar pedido"
               placeholder="Buscar pedido..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </label>
-          <select
+          <select hidden
             className="trk-assign-select"
             aria-label="Ordenação das colunas"
             value={sortMode}
@@ -729,26 +767,26 @@ export function KanbanModule({
           </select>
           <button
             type="button"
-            className={`btn ${showCanceledOrders ? 'btn-acao' : ''}`}
+            className={`btn ${showCanceledOrders ? 'btn-acao' : ''}`} aria-pressed={showCanceledOrders}
             onClick={() => setShowCanceledOrders((v) => !v)}
           >
             Cancelados ({data.orders.filter((o) => o.op_stage === 'cancelado').length})
           </button>
-          <button
+          <button hidden
             className="btn"
             type="button"
-            onClick={() => setOrderListOpen((v) => !v)}
+            aria-expanded={orderListOpen} onClick={() => setOrderListOpen((v) => !v)}
           >
             Lista ({orderListTotal || validOrders.length})
           </button>
-          <button
+          <button hidden
             className={`btn ${deliveryCalendarOpen ? 'btn-acao' : ''}`}
             type="button"
-            onClick={() => setDeliveryCalendarOpen(v => !v)}
+            aria-expanded={deliveryCalendarOpen} onClick={() => setDeliveryCalendarOpen(v => !v)}
           >
             <CalendarDays size={14} /> Calendário
           </button>
-          <button
+          <button hidden
             className="btn"
             type="button"
             onClick={() => {
@@ -758,10 +796,10 @@ export function KanbanModule({
           >
             <History size={14} /> Histórico
           </button>
-          <button className="btn" type="button" onClick={() => setEditingStages((v) => !v)}>
+          <button className="btn" type="button" aria-expanded={editingStages} onClick={() => setEditingStages((v) => !v)}>
             <Pencil size={14} /> Editar
           </button>
-          <Button type="button" onClick={() => setShowNewOrder((v) => !v)}>
+          <Button hidden className="atlas-prod-register" type="button" onClick={() => setShowNewOrder((v) => !v)}>
             <Plus size={15} /> Registrar pedido
           </Button>
         </div>
@@ -769,23 +807,17 @@ export function KanbanModule({
 
       </>}
       {orderListOpen && (
-        <section className="folha" aria-label="Lista de pedidos">
-          <div className="folha-titulo"><span>Lista de pedidos</span><span className="muted">{orderListTotal} resultado(s)</span></div>
-          <form className="kb-toolbar" onSubmit={(event) => { event.preventDefault(); void loadOrderList(1); }}>
-            <label className="kb-search"><span className="kb-order-search-title">Buscar</span><Search size={14} /><input aria-label="Buscar pedidos" placeholder="Cliente, telefone, produto ou número" value={orderListQuery} onChange={(e) => setOrderListQuery(e.target.value)} /></label>
-            <label>Prazo <select value={listDeadline} onChange={(event) => setListDeadline(event.target.value)}><option value="">Todos</option><option value="overdue">Atrasados</option><option value="today">Hoje</option><option value="upcoming">Próximos</option></select></label>
-            <label>Prioridade <select value={listPriority} onChange={(event) => setListPriority(event.target.value)}><option value="">Todas</option><option value="normal">Normal</option><option value="alta">Alta</option><option value="urgente">Urgente</option></select></label>
-            <label>Responsável <select value={listResponsible} onChange={(event) => setListResponsible(event.target.value)}><option value="">Todos</option>{listOperators.map((person) => <option key={person.id} value={person.id}>{person.nome}</option>)}</select></label>
-            <label>Pagamento <select value={listPayment} onChange={(event) => setListPayment(event.target.value)}><option value="">Todos</option><option value="open">Saldo em aberto</option></select></label>
-            <button type="submit" className="btn">Aplicar filtros</button>
-            {orderListFilter && <button type="button" className="btn" onClick={() => setOrderListFilter('')}>Remover filtro da bancada</button>}
-          </form>
-          <div className="table-wrap"><table><thead><tr><th>Pedido</th><th>Cliente</th><th>Etapa</th><th>Logística</th><th>Prazo</th><th>Ações</th></tr></thead><tbody>{orderList.map((row) => { const stageId = effectiveOrderStage(row); const stageLabel = operationalStages.find((stage) => stage.id === stageId)?.label || stageId.replaceAll('_', ' '); const stageClass = stageId === 'concluido' ? 'is-complete' : stageId === 'em_producao' ? 'is-producing' : ''; const logisticsState = (row as any).logistics_display_state || (row as any).logistics_state || 'preparacao'; const deadline = String((row as any).expected_delivery_at || (row as any).deadline_at || '').slice(0, 10); return <tr key={row.id}><td><code className="kb-order-id">{row.id}</code></td><td className="kb-order-customer">{row.customer_name}</td><td><span className={`kb-order-stage ${stageClass}`}>{stageLabel}</span></td><td><select className="select kb-order-logistics" aria-label={`Logística do pedido ${row.id}`} value={logisticsState} disabled={logisticsState === 'em_andamento'} onChange={async (e) => { try { const response = await fetch(`/api/orders/${row.id}/logistics`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state: e.target.value }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error); await loadOrderList(); } catch (err) { toast(err instanceof Error ? err.message : 'Falha ao atualizar a logística.'); } }}><option value="preparacao">Aguardando preparação</option><option value="em_andamento" disabled>Em andamento</option><option value="retirada">Aguardando retirada</option><option value="entrega">Aguardando entrega</option><option value="entregue">Entregue</option></select></td><td className={`kb-order-deadline ${deadline ? '' : 'is-empty'}`}>{deadline || '—'}</td><td className="kb-order-actions"><button type="button" className="btn" onClick={() => openOrderAssets(row)}>Abrir</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${row.id}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); await reloadBootstrap(); void loadOrderList(); }}>Duplicar</button></td></tr>; })}</tbody></table></div>
-          {orderListPages > 1 && <nav className="kb-toolbar" aria-label="Páginas de pedidos">
-            <button type="button" className="btn" disabled={orderListPage <= 1} onClick={() => void loadOrderList(orderListPage - 1)}>Anterior</button>
-            <span>Página {orderListPage} de {orderListPages}</span>
-            <button type="button" className="btn" disabled={orderListPage >= orderListPages} onClick={() => void loadOrderList(orderListPage + 1)}>Próxima</button>
-          </nav>}
+        <section className="atlas-order-list" data-view={view} aria-label="Lista de pedidos">
+          <div className="atlas-order-list-toolbar"><AtlasOrderSegments items={orderSegments.map(segment=>({id:segment.filter,label:segment.title,count:segment.count}))} selected={orderSegments.some(segment=>segment.filter===orderListFilter)?orderListFilter:null} onSelect={setOrderListFilter}/>
+          <form className="atlas-order-filters" onSubmit={event=>event.preventDefault()}>
+            <div className="atlas-order-filter-left">
+              {orderListFilter && !orderSegments.some(segment=>segment.filter===orderListFilter) && <button type="button" className="atlas-order-filter-btn" onClick={()=>setOrderListFilter('')}>Remover filtro da bancada</button>}
+            </div>
+            <label className="atlas-order-search"><span className="atlas-visually-hidden">Buscar</span><Search size={16} aria-hidden/><input type="search" aria-label="Buscar pedidos" placeholder="Cliente, telefone, produto ou número" value={orderListQuery} onChange={(e)=>setOrderListQuery(e.target.value)}/></label>
+
+          </form></div>
+          <div className="table-wrap atlas-order-table"><table><thead><tr><th scope="col">Pedido</th><th scope="col">Cliente</th>{veValores && <th scope="col">Total</th>}<th scope="col">Etapa</th><th scope="col">Prazo</th><th scope="col">Ações</th></tr></thead><tbody>{orderList.map((row) => { const stageId = effectiveOrderStage(row); const stageLabel = operationalStages.find((stage) => stage.id === stageId)?.label || stageId.replaceAll('_', ' '); const stageClass = stageId === 'concluido' ? 'is-complete' : stageId === 'em_producao' ? 'is-producing' : ''; const deadline = String((row as any).expected_delivery_at || (row as any).deadline_at || '').slice(0, 10); return <tr key={row.id}><td><code className="kb-order-id" title={row.id}>{row.id}</code></td><td className="kb-order-customer"><span className="atlas-order-person"><span className="atlas-order-avatar" aria-hidden>{row.customer_name.split(/\s+/).filter(Boolean).slice(0,2).map(n=>n[0]).join('').toUpperCase()}</span><span><strong>{row.customer_name}</strong><small>{row.item_name || row.items?.[0]?.item_name || ''}</small></span></span></td>{veValores && <td className="atlas-order-number atlas-order-total">{fmtMoney(row.total_amount)}</td>}<td><div className="atlas-order-stage-stack"><span className={`kb-order-stage ${stageClass}`}>{stageLabel}</span>{['entrega','concluido'].includes(stageId) && logisticsSelector(row)}</div></td><td className={`kb-order-deadline ${deadline ? '' : 'is-empty'}`}>{deadline || '—'}</td><td className="kb-order-actions"><button type="button" className="btn" onClick={() => openOrderAssets(row)}>Abrir</button><button type="button" className="btn" disabled={!podeDuplicarPedido} onClick={() => { if(!podeDuplicarPedido)return; if(!row.items?.length){toast('Não foi possível carregar os itens para duplicar.');return;} const contact=data.contacts.find(c=>c.id===row.contact_id);setOrdContactId(contact?.id||'');setOrdCustomer(contact?.name||'');setDuplicateDraft(row);setShowNewOrder(true); }}>Duplicar</button></td></tr>; })}</tbody></table>{orderList.length===0 && <div className="atlas-orders-empty"><strong>Nenhum pedido nesta lista</strong><span>Confira os filtros ou faça uma nova busca.</span></div>}</div>
+          {orderListPages > 1 && <nav className="atlas-order-pagination" aria-label="Páginas de pedidos"><button type="button" className="atlas-order-filter-btn" disabled={orderListPage<=1} onClick={()=>void loadOrderList(orderListPage-1)}>Anterior</button><span>Página {orderListPage} de {orderListPages}</span><button type="button" className="atlas-order-filter-btn" disabled={orderListPage>=orderListPages} onClick={()=>void loadOrderList(orderListPage+1)}>Próxima</button></nav>}
         </section>
       )}
 
@@ -938,13 +970,14 @@ export function KanbanModule({
       {showNewOrder && <NewOrderForm
         data={data}
         initialContactId={ordContactId}
+        duplicateDraft={duplicateDraft}
         initialCustomerName={ordCustomer}
         initialProductId={ordProdId}
         initialQuantity={ordQty}
         initialNotes={ordNotes}
-        onCancel={() => setShowNewOrder(false)}
+        onCancel={() => { setDuplicateDraft(null); setOrdContactId(''); setOrdCustomer(''); setShowNewOrder(false); }}
         onSaved={async () => {
-          setOrdContactId(''); setOrdCustomer(''); setOrdProdId(''); setOrdQty('1'); setOrdNotes('');
+          setDuplicateDraft(null); setOrdContactId(''); setOrdCustomer(''); setOrdProdId(''); setOrdQty('1'); setOrdNotes('');
           setShowNewOrder(false); setFunnelMode('operacional');
           await reloadBootstrap();
           emitZapFlowSync(['kanban', 'finance', 'catalog', 'dashboard']);
@@ -1179,7 +1212,7 @@ export function KanbanModule({
         </div>
       ) : (
         /* QUADRO OPERACIONAL (PEDIDOS) */
-        <div className="funil-op-grade">
+        <div className="funil-op-grade atlas-prod-board" aria-label="Quadro de produção">
           {operationalStages.map((st, stageIdx) => {
             const list = sortOrders(filteredOrders.filter(o =>
               boardLines(o)?.some(line => line.production_stage === st.id) ?? (effectiveOrderStage(o) === st.id)
@@ -1194,7 +1227,7 @@ export function KanbanModule({
             return (
               <section
                 key={st.id}
-                className={`raia raia-editorial cor-${stageIdx % 5} ${isDropTarget ? 'is-drop-target' : ''}`}
+                className={`raia atlas-prod-lane ${isDropTarget ? 'is-drop-target' : ''}`} aria-label={st.label}
                 data-stage-id={st.id}
                 onDragOver={(e) => {
                   if (dragRef.current?.board !== 'operational') return;
@@ -1229,23 +1262,14 @@ export function KanbanModule({
                   }
                 }}
               >
-                <header className="raia-ed-topo">
-                  <div className="raia-ed-linha">
-                    <div className="raia-ed-id">
-                      <span className="raia-ed-nome">{st.label}</span>
-                      <span className="raia-ed-qtd">{list.length}</span>
-                    </div>
-                    <span className="raia-ed-pct">{share}%</span>
-                  </div>
-                  <div className="raia-ed-total">{fmtMoney(total)}</div>
-                  <div className="raia-ed-trilho" aria-hidden="true">
-                    <span style={{ width: `${list.length ? Math.max(share, 4) : 0}%` }} />
-                  </div>
+                <header className="atlas-prod-lane-head">
+                  <div className="atlas-prod-lane-title"><h3>{st.label}</h3><span aria-label={`${list.length} pedidos`}>{list.length}</span></div>
+                  {veValores && <><div className="atlas-prod-lane-meta"><strong>{fmtMoney(total)}</strong><small>{share}%</small></div><div className="atlas-prod-lane-track" aria-hidden="true"><span style={{width:`${share}%`}}/></div></>}
                 </header>
 
-                <div className={st.id === 'concluido' ? 'raia-itens kb-completed-cards' : 'raia-itens'} tabIndex={st.id === 'concluido' && list.length ? 0 : undefined} aria-label={st.id === 'concluido' ? 'Pedidos concluídos' : undefined}>
+                <div className={st.id === 'concluido' ? 'raia-itens atlas-prod-lane-items kb-completed-cards' : 'raia-itens atlas-prod-lane-items'} tabIndex={st.id === 'concluido' && list.length ? 0 : undefined} aria-label={st.id === 'concluido' ? 'Pedidos concluídos' : undefined}>
                   {list.length === 0 ? (
-                    <div className="raia-vazia">Solte um pedido aqui</div>
+                    <div className="raia-vazia atlas-prod-empty">Solte um pedido aqui</div>
                   ) : (
                     list.slice(0, limiteRaia[`op:${st.id}`] || PASSO_RAIA).map((o, cardIdx) => {
                       const lines = boardLines(o)?.filter(line => line.production_stage === st.id);
@@ -1288,7 +1312,7 @@ export function KanbanModule({
                               setDraggingId(null);
                               setDropTarget(null);
                             }}
-                            className={`lead-card ${isDragging ? 'is-dragging' : ''} ${busyId === o.id ? 'is-busy' : ''} ${needsProductionReview ? 'has-production-review' : ''}`}
+                            className={`lead-card atlas-prod-card ${isDragging ? 'is-dragging' : ''} ${busyId === o.id ? 'is-busy' : ''} ${needsProductionReview ? 'has-production-review' : ''}`}
                             tabIndex={0}
                             onClick={() => openOrderAssets(o, lines?.[0]?.id)}
                             onKeyDown={(e) => {
@@ -1298,9 +1322,7 @@ export function KanbanModule({
                             }}
                           >
                             <div className="lead-card-head">
-                              <span className="lead-tile tone-slate" aria-hidden="true">
-                                <Package size={16} strokeWidth={1.9} />
-                              </span>
+                              <span className="atlas-prod-avatar" aria-hidden="true">{o.customer_name.split(/\s+/).filter(Boolean).slice(0,2).map(n=>n[0]).join('').toUpperCase()}</span>
                               <div className="lead-ident">
                                 <strong title={o.customer_name}>{o.customer_name}</strong>
                                 {allItemLines?.length ? (
@@ -1322,6 +1344,7 @@ export function KanbanModule({
                               <div className="kb-production-meta">
                                 <span>Pedido: {o.production.finished_qty}/{o.production.total_qty}</span>
                                 {o.production.blockers.length > 0 && <strong>{o.production.blockers.length} bloqueio(s)</strong>}
+                                {o.production.total_qty>0 && <div className="atlas-prod-progress" role="progressbar" aria-label="Progresso do pedido" aria-valuemin={0} aria-valuemax={o.production.total_qty} aria-valuenow={Math.min(o.production.total_qty,Math.max(0,o.production.finished_qty))}><span style={{width:`${Math.min(100,Math.max(0,o.production.finished_qty/o.production.total_qty*100))}%`}}/></div>}
                               </div>
                             )}
                             {o.financial && (
@@ -1340,7 +1363,7 @@ export function KanbanModule({
                             )}
 
                             <div className="lead-foot">
-                              {valueStage(o) === st.id && <span className="lead-valor">{fmtMoney(o.total_amount || 0)}</span>}
+                              {veValores && valueStage(o) === st.id && <span className="lead-valor">{fmtMoney(o.total_amount || 0)}</span>}
                               <div className="lead-acoes">
                                 <button className="lead-btn" type="button" title="Abrir orçamento para impressão" onClick={(e) => { e.stopPropagation(); window.open(`/api/orders/${o.id}/documents/quotation`, '_blank', 'noopener,noreferrer'); }}>
                                   <FileText size={13} />
@@ -1408,7 +1431,7 @@ export function KanbanModule({
 
       {/* Drawer de Histórico de Movimentações do Kanban */}
       {assetOrder && createPortal((
-        <div className="kb-order-sheet-veil" role="presentation" onClick={() => setAssetOrder(null)}>
+        <div className={`kb-order-sheet-veil ${view === 'pedidos' || view === 'kanban' ? 'atlas-order-sheet-veil' : ''}`} role="presentation" onClick={() => setAssetOrder(null)}>
           <section className="kb-order-sheet" role="dialog" aria-modal="true" aria-label="Arquivos e arte do pedido" onClick={(e) => e.stopPropagation()}>
             <header className="kb-order-sheet-head"><div><span className="kb-order-eyebrow">PEDIDO · {assetOrder.id}</span><h2>{assetOrder.customer_name}</h2><p>Prazo: {assetOrder.expected_delivery_at?.slice(0, 10) || assetOrder.deadline_at?.slice(0, 10) || 'Sem prazo'} · {operationalStages.find((stage) => stage.id === assetOrder.op_stage)?.label || assetOrder.op_stage}</p></div><button type="button" className="kb-order-close" onClick={() => setAssetOrder(null)} aria-label="Fechar">×</button></header>
             <nav className="kb-order-tabs" role="tablist" aria-label="Seções do pedido" style={{ '--tab-index': ['Itens', 'Produção', 'Ficha técnica', 'Financeiro', 'Arquivos e arte'].indexOf(activeOrderTab), '--tab-row': activeOrderTab === 'Financeiro' || activeOrderTab === 'Arquivos e arte' ? 1 : 0 } as React.CSSProperties}>
@@ -1419,6 +1442,7 @@ export function KanbanModule({
             {assetBusy && <p className="muted">Atualizando…</p>}
             <section hidden={activeOrderTab !== 'Itens'} className="kb-item-production-overview" aria-label="Detalhes dos itens do pedido">
               <h3>Itens do pedido</h3>
+              <label className="atlas-order-detail-logistics"><span>Logística</span>{logisticsSelector(assetOrder,true)}</label>
               <OrderExchangePanel order={assetOrder} lines={assetOrder.production?.lines || assetOrder.items || []} products={data.products || []} onSaved={async (updatedOrder) => {
                 const production = await fetch(`/api/production/orders/${assetOrder.id}`).then((r) => r.json());
                 setAssetOrder({ ...assetOrder, ...updatedOrder, production });

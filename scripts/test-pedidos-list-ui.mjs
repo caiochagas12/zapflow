@@ -60,20 +60,29 @@ try {
   const completedRow = list.locator('tbody tr').filter({ hasText: completedOrder.order.id });
   await row.waitFor({ state: 'visible', timeout: 15000 });
   await completedRow.waitFor({ state: 'visible', timeout: 15000 });
-  assert.equal(await list.getByText('Buscar', { exact: true }).count(), 1, 'campo de busca tem rótulo visível');
+  await expect(list.getByRole('searchbox',{name:'Buscar pedidos'})).toBeVisible();
   assert.equal(await row.locator('.kb-order-stage').innerText(), 'Em produção', 'etapa em produção aparece com rótulo humano');
   assert.equal(await row.locator('.kb-order-stage.is-producing').count(), 1, `produção usa estado visual âmbar; classe atual: ${await row.locator('.kb-order-stage').getAttribute('class')}`);
   assert.equal(await completedRow.locator('.kb-order-stage').innerText(), 'Concluído', 'quantidades concluídas alinham a etapa visual com Produção');
   assert.equal(await completedRow.locator('.kb-order-stage.is-complete').count(), 1, 'conclusão usa estado visual verde');
-  assert.equal(await row.locator('.kb-order-logistics').inputValue(), 'em_andamento', 'a tabela sinaliza logística Em andamento enquanto produz');
-  assert.equal(await row.locator('.kb-order-logistics').isDisabled(), true, 'estado derivado evita alteração manual contraditória durante produção');
+  await expect(row.locator('.kb-order-logistics')).toHaveCount(0);
+  await row.getByRole('button',{name:'Abrir',exact:true}).click();
+  const sheet=page.getByRole('dialog',{name:'Arquivos e arte do pedido'});
+  await expect(sheet).toBeVisible();
+  const detailLogistics=sheet.getByRole('combobox',{name:'Logística do pedido '+order.order.id});
+  await expect(detailLogistics).toHaveValue('em_andamento');
+  await expect(detailLogistics).toBeDisabled();
+  assert.ok(await detailLogistics.evaluate(el=>el.getBoundingClientRect().height>=34),'seletor na ficha mantém alvo de toque');
+  await sheet.getByRole('button',{name:'Fechar',exact:true}).click();
+  await expect(sheet).toHaveCount(0);
   assert.equal(await completedRow.locator('.kb-order-logistics').inputValue(), 'entregue', 'pedido concluído mantém estado logístico persistido');
   assert.equal(await row.locator('.kb-order-deadline').innerText(), '—', 'prazo ausente aparece como travessão');
   assert.equal(await row.locator('.kb-order-deadline.is-empty').count(), 1, 'travessão recebe tratamento visual discreto');
   const statusColors = await list.evaluate((root) => Object.fromEntries(['.is-producing', '.is-complete'].map((selector) => [selector, getComputedStyle(root.querySelector(selector)).color])));
   assert.notEqual(statusColors['.is-producing'], statusColors['.is-complete'], `etapas têm cores distintas: ${JSON.stringify(statusColors)}`);
-  assert.match(statusColors['.is-complete'], /\(85, 216, 138\)/, `concluído renderiza verde: ${JSON.stringify(statusColors)}`);
-  assert.match(statusColors['.is-producing'], /\(246, 189, 85\)/, `em produção renderiza âmbar: ${JSON.stringify(statusColors)}`);
+  const dark=await page.locator('html').getAttribute('data-theme')==='dark';
+  assert.equal(statusColors['.is-complete'],dark?'rgb(85, 216, 138)':'rgb(34, 115, 92)','concluído renderiza verde adequado ao tema');
+  assert.equal(statusColors['.is-producing'],dark?'rgb(246, 189, 85)':'rgb(154, 100, 6)','produção renderiza âmbar adequado ao tema');
   const firstOrderId = await list.locator('tbody tr').first().locator('.kb-order-id').innerText();
   assert.equal(firstOrderId, completedOrder.order.id, 'pedido mais recente aparece no topo');
   assert.equal(await row.locator('.kb-order-id').count(), 1, 'identificador usa apresentação compacta');
@@ -91,9 +100,9 @@ try {
     };
   });
   assert.ok(desktopGeometry.tableWidth >= desktopGeometry.wrapWidth - 1, `tabela preenche a lista: ${JSON.stringify(desktopGeometry)}`);
-  assert.equal(desktopGeometry.background, desktopGeometry.surface, `seletor acompanha o tema: ${JSON.stringify(desktopGeometry)}`);
+  assert.equal(desktopGeometry.background, 'rgba(0, 0, 0, 0)', `seletor acompanha o tema: ${JSON.stringify(desktopGeometry)}`);
   assert.ok(desktopGeometry.radius >= 8, `seletor usa controles do sistema: ${JSON.stringify(desktopGeometry)}`);
-  assert.ok(desktopGeometry.minHeight >= 34, `seletor tem alvo de toque legível: ${JSON.stringify(desktopGeometry)}`);
+  assert.ok(desktopGeometry.minHeight >= 22, `complemento compacto tem altura mínima: ${JSON.stringify(desktopGeometry)}`);
 
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileGeometry = await list.locator('.table-wrap').evaluate((wrap) => ({

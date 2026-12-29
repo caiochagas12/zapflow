@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { MaisItens, useAosPoucos } from './ui/AosPoucos';
 import { CarteiraPainel } from './Carteira';
 import { ComissoesPainel } from './Comissoes';
@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { BootstrapData, Contact, OrderItem } from '../types';
 import { CHANNELS, ChannelId, ChannelMark, ChannelTag, brl, channelOf, cleanName, fmtPhone, initials, pct, relTime } from './origin';
+import { AtlasOrderSegments } from './AtlasNavigation';
 import { CustomerSheet360 } from './CustomerSheet360';
 import { telefoneCasaComBusca } from '../lib/busca-telefone';
 
@@ -36,6 +37,10 @@ type Row = {
   channel: ChannelId;
   lastActivity: string;
   ticket: number;
+  orderCount: number;
+  firstPurchaseDate?: string;
+  lastPurchaseDate?: string;
+  daysSincePurchase?: number;
 };
 
 const STATUS_META: Record<Status, { label: string; tone: string }> = {
@@ -58,25 +63,21 @@ const DAY = 86400000;
 
 function buildRows(data: BootstrapData): Row[] {
   const byId = new Map<string, OrderItem[]>();
-  const byName = new Map<string, OrderItem[]>();
   const finByContact = data.unifiedMetrics?.byContactFinancial || {};
   for (const o of data.orders) {
     if (o.op_stage === 'cancelado') continue;
     if (o.contact_id) (byId.get(o.contact_id) || byId.set(o.contact_id, []).get(o.contact_id)!).push(o);
-    else (byName.get(o.customer_name.toLowerCase()) || byName.set(o.customer_name.toLowerCase(), []).get(o.customer_name.toLowerCase())!).push(o);
   }
   return data.contacts.map((c) => {
-    const orders = [...(byId.get(c.id) || []), ...(byName.get(c.name.toLowerCase()) || [])].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const orders = [...(byId.get(c.id) || [])].sort((a, b) => b.created_at.localeCompare(a.created_at));
     const fin = finByContact[c.id];
     const fromOrders = orders.reduce((s, o) => s + (Number(o.total_amount) || 0), 0);
     // Usa faturado/pedidos reais — nunca inventa receita apenas por stage === 'fechado'!
     const revenue = fin ? fin.billedBrl : fromOrders;
-    const bought = orders.length > 0 || (fin?.receivedBrl || 0) > 0;
+    const purchase = data.customerPurchases?.available ? data.customerPurchases.byContact[c.id] : undefined;
     const lastActivity = [c.last_message_at, orders[0]?.created_at, c.created_at].filter(Boolean).sort().pop() as string;
-    const ciclo = (c as Contact & { ciclo?: string }).ciclo;
-    // Sem ciclo ainda (base antiga, antes da 1ª rodada da carteira): quem comprou conta como ativo.
-    const status: Status = ciclo && ciclo in STATUS_META ? (ciclo as Status) : bought ? 'ativo' : 'lead';
-    const purchases = orders.length;
+    const status: Status = purchase?.status || 'lead';
+    const purchases = purchase?.orderCount || 0;
     return {
       c,
       orders,
@@ -85,12 +86,20 @@ function buildRows(data: BootstrapData): Row[] {
       channel: channelOf({ source: c.origin_source, medium: c.origin_medium, gclid: c.origin_gclid }),
       lastActivity,
       ticket: purchases ? revenue / purchases : 0,
+      orderCount: purchases,
+      firstPurchaseDate: purchase?.firstPurchaseDate,
+      lastPurchaseDate: purchase?.lastPurchaseDate,
+      daysSincePurchase: purchase?.daysSincePurchase,
     };
   });
 }
 
 export function CustomersModule({
   data,
+  veValores,
+  podeCriar,
+  podeEditar,
+  podeExcluir,
   reload,
   toast,
   openChat,
@@ -100,17 +109,26 @@ export function CustomersModule({
   onAbriuCliente,
 }: {
   data: BootstrapData;
+  veValores: boolean;
+  podeCriar: boolean;
+  podeEditar: boolean;
+  podeExcluir: boolean;
   reload: () => Promise<void> | void;
   toast: (m: string) => void;
   openChat: (contactId: string) => void;
-  newOrderFor: (name: string) => void;
+  newOrderFor: (name: string, contactId?: string) => void;
   openProposals?: () => void;
   abrirClienteId?: string | null;
   onAbriuCliente?: () => void;
 }) {
   const [sub, setSub] = useState<'carteira' | 'continuidade' | 'comissoes' | 'segmentos'>('carteira');
+  useEffect(()=>{if(sub!=='carteira')setSub('carteira')},[sub]);
   const [filter, setFilter] = useState<Filter>('todos');
   const [channelFilter, setChannelFilter] = useState<ChannelId | 'todos'>('todos');
+  useEffect(() => {
+    if (filter !== 'todos' && filter !== 'ativo' && filter !== 'inativo') setFilter('todos');
+    if (channelFilter !== 'todos') setChannelFilter('todos');
+  }, [filter, channelFilter]);
   const [sort, setSort] = useState<Sort>('recentes');
   const [query, setQuery] = useState('');
   const [openId, setOpenId] = useState<string | null>(abrirClienteId || null);
@@ -122,12 +140,14 @@ export function CustomersModule({
   const [creating, setCreating] = useState(false);
   const [segmentIds, setSegmentIds] = useState<{ label: string; ids: Set<string> } | null>(null);
 
-  const rows = useMemo(() => buildRows(data), [data]);
+  const allRows = useMemo(() => buildRows(data), [data]);
+  const available = data.customerPurchases?.available === true;
+  const rows = useMemo(() => available ? allRows.filter(r=>r.orderCount>0) : [],[allRows,available]);
 
   const stats = useMemo(() => {
     const buyers = rows.filter((r) => r.status !== 'lead');
     const revenue = buyers.reduce((s, r) => s + r.revenue, 0);
-    const recurring = rows.filter((r) => r.orders.length >= 2).length;
+    const recurring = rows.filter((r) => r.orderCount >= 2).length;
     const new30 = rows.filter((r) => Date.now() - new Date(r.c.created_at).getTime() <= 30 * DAY).length;
     const count = (s: Status) => rows.filter((r) => r.status === s).length;
     return {
@@ -141,6 +161,12 @@ export function CustomersModule({
     };
   }, [rows]);
 
+  const kpiRows=rows.filter(r=>filter==='todos'||r.status===filter);
+  const repeatCount=kpiRows.filter(r=>r.orderCount>=2).length;
+  const currentMonth=data.customerPurchases?.asOfDate?.slice(0,7);
+  const hasFirstPurchaseDates=!!currentMonth && kpiRows.every(r=>!!r.firstPurchaseDate);
+  const newBuyers=hasFirstPurchaseDates?kpiRows.filter(r=>r.firstPurchaseDate?.slice(0,7)===currentMonth).length:null;
+  const kpiScope=filter==='ativo'?'Ativos':filter==='inativo'?'Inativos':'Todos';
   const channelsPresent = useMemo(() => {
     const m = new Map<ChannelId, number>();
     for (const r of rows) m.set(r.channel, (m.get(r.channel) || 0) + 1);
@@ -168,7 +194,7 @@ export function CustomersModule({
     const vipCut = Math.max(1, Math.ceil(buyers.length * 0.2));
     const defs = [
       { id: 'vip', label: 'VIP', desc: 'Os 20% que mais compraram', Icon: Crown, tone: 'sol', list: buyers.slice(0, vipCut) },
-      { id: 'rec', label: 'Recorrentes', desc: 'Dois pedidos ou mais', Icon: Repeat, tone: 'azul', list: rows.filter((r) => r.orders.length >= 2) },
+      { id: 'rec', label: 'Recorrentes', desc: 'Dois pedidos ou mais', Icon: Repeat, tone: 'azul', list: rows.filter((r) => r.orderCount >= 2) },
       { id: 'novos', label: 'Novos', desc: 'Entraram nos últimos 30 dias', Icon: Sparkles, tone: 'menta', list: rows.filter((r) => Date.now() - new Date(r.c.created_at).getTime() <= 30 * DAY) },
       { id: 'risco', label: 'Em risco', desc: 'Parcela atrasada, nota baixa, processo atrasado ou recompra passada', Icon: Hourglass, tone: 'coral', list: rows.filter((r) => r.status === 'em_risco') },
       { id: 'sem', label: 'Ainda sem compra', desc: 'Clientes sem pedidos há mais de 7 dias', Icon: Target, tone: 'lilas', list: rows.filter((r) => r.status === 'lead' && Date.now() - new Date(r.c.created_at).getTime() > 7 * DAY) },
@@ -177,12 +203,17 @@ export function CustomersModule({
     return defs.map((d) => ({ ...d, revenue: d.list.reduce((s, r) => s + r.revenue, 0) }));
   }, [rows]);
 
-  const open = openId ? rows.find((r) => r.c.id === openId) || null : null;
+  const open = openId ? allRows.find((r) => r.c.id === openId) || null : null;
 
   if (open) {
     return (
+      <>
+      {available && open.orderCount===0 && <p className="atlas-customers-notice">Contato cadastrado. Ele aparecerá na lista de Clientes após o primeiro pedido válido.</p>}
       <CustomerSheet360
         contact={open.c}
+        veValores={veValores}
+        podeEditar={podeEditar}
+        podeExcluir={podeExcluir}
         orders={open.orders}
         revenue={open.revenue}
         ticket={open.ticket}
@@ -198,120 +229,46 @@ export function CustomersModule({
         newOrderFor={newOrderFor}
         openProposals={openProposals}
       />
+      </>
     );
   }
 
   return (
-    <div className="miolo cli">
-      <div className="trk-toolbar">
-        <div className="segmentado" role="tablist" aria-label="Seções de clientes">
-          <button type="button" className={sub === 'carteira' ? 'active' : ''} onClick={() => setSub('carteira')}>
-            Todos ({rows.length})
-          </button>
-          <button type="button" className={sub === 'continuidade' ? 'active' : ''} onClick={() => setSub('continuidade')}>
-            Carteira e pós-venda
-          </button>
-          <button type="button" className={sub === 'comissoes' ? 'active' : ''} onClick={() => setSub('comissoes')}>
-            Comissões
-          </button>
-          <button type="button" className={sub === 'segmentos' ? 'active' : ''} onClick={() => setSub('segmentos')}>
-            Segmentos
-          </button>
-        </div>
-        <div className="trk-toolbar-right">
-          <label className="cli-search">
-            <Search size={15} />
-            <input placeholder="Nome, telefone, cidade, tag…" value={query} onChange={(e) => setQuery(e.target.value)} />
-            {query && (
-              <button type="button" aria-label="Limpar busca" onClick={() => setQuery('')}>
-                <X size={13} />
+    <div className="atlas-customers">
+      {available ? <div className="atlas-catalog-summary atlas-customers-summary atlas-customers-kpis">
+        <button className="atlas-catalog-stat-action" type="button" onClick={()=>{setFilter('inativo');setQuery('');setSegmentIds(null);}} aria-label={`Inativos ${data.customerPurchases?.inactiveDays}+ dias: ${stats.counts.inativo}. Ver clientes inativos`}>
+          <span>Inativos {data.customerPurchases?.inactiveDays}+</span><strong>{stats.counts.inativo}</strong><small>Base autorizada · Ver inativos</small></button>
+        <div><span>Taxa de recompra</span><strong>{kpiRows.length ? `${pct(repeatCount,kpiRows.length).toLocaleString('pt-BR')}%` : '—'}</strong><small>{kpiScope} · {repeatCount} de {kpiRows.length} compradores</small></div>
+        <div><span>Novos compradores no mês</span><strong>{newBuyers ?? '—'}</strong><small>{kpiScope} · Primeira compra válida no mês</small></div>
+      </div> : <p className="atlas-customers-notice" role="status">Lista de compradores indisponível. É necessário acesso a Clientes e Pedidos.</p>}
+      <section className="atlas-customers-panel">
+        <header className="atlas-customers-head">
+          <h2>{sub==='carteira'?'Lista de clientes':sub==='continuidade'?'Carteira e pós-venda':sub==='comissoes'?'Comissões':'Segmentos'}</h2>
+          <div className="atlas-customers-tools">
+            {sub==='carteira' && <label className="atlas-order-search">
+              <Search size={15} aria-hidden/><input aria-label="Buscar cliente" placeholder="Buscar cliente…" value={query} onChange={e=>setQuery(e.target.value)}/>
+              {query && <button className="atlas-customer-clear" type="button" aria-label="Limpar busca" onClick={()=>setQuery('')}><X size={14}/></button>}
+            </label>}
+            {sub==='carteira' && (
+              <button
+                className="btn btn-quieto cli-sort"
+                type="button"
+                onClick={() => setSort(sort === 'recentes' ? (veValores?'ltv':'nome') : sort === 'ltv' ? 'nome' : 'recentes')}
+                title="Alternar ordenação"
+              >
+                <ArrowDownUp size={14} /> {sort === 'recentes' ? 'Mais recentes' : sort === 'ltv' ? 'Maior valor' : 'A–Z'}
               </button>
             )}
-          </label>
-          <a className="btn" href="/api/customers/export.csv" title="Exportar planilha">
-            <Download size={14} /> Exportar
-          </a>
-          <button className="btn btn-acao" type="button" onClick={() => setCreating(true)}>
-            <Plus size={15} /> Novo cliente
-          </button>
-        </div>
-      </div>
-
-      <div className="bento-grid-4">
-        <div className="bento-card trk-kpi">
-          <div className="bento-head">
-            <div>
-              <div className="bento-title">Base de contatos</div>
-              <div className="bento-sub">+{stats.new30} nos últimos 30 dias</div>
-            </div>
-            <span className="trk-kpi-ico"><UsersRound size={16} /></span>
+            {sub!=='carteira' && veValores && <a className="atlas-order-control" href="/api/customers/export.csv" title="Exportar planilha"><Download size={14}/> Exportar</a>}
+            {podeCriar && <button className="atlas-order-control atlas-order-submit" type="button" onClick={()=>setCreating(true)}><Plus size={15}/> Novo cliente</button>}
           </div>
-          <div className="bento-big">{stats.total}</div>
-          <div className="cli-stack">
-            {rows.slice(0, 6).map((r) => (
-              <span key={r.c.id} className="trk-avatar sm" title={cleanName(r.c.name)}>{initials(r.c.name)}</span>
-            ))}
-            {rows.length > 6 && <span className="trk-avatar sm more" title={`mais ${(rows.length - 6).toLocaleString('pt-BR')} clientes`}>+{new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 }).format(rows.length - 6)}</span>}
-          </div>
-        </div>
-        <div className="bento-card trk-kpi">
-          <div className="bento-head">
-            <div>
-              <div className="bento-title">Clientes</div>
-              <div className="bento-sub">já compraram</div>
-            </div>
-            <span className="trk-kpi-ico"><UserRound size={16} /></span>
-          </div>
-          <div className="bento-big">{stats.buyers}</div>
-          <div className="trk-ratio">
-            <div className="trk-ratio-bar"><span style={{ width: `${pct(stats.buyers, stats.total)}%` }} /></div>
-            <span className="mono">{pct(stats.buyers, stats.total)}% da base</span>
-          </div>
-        </div>
-        <div className="bento-card trk-kpi">
-          <div className="bento-head">
-            <div>
-              <div className="bento-title">Recorrência</div>
-              <div className="bento-sub">clientes com 2+ pedidos</div>
-            </div>
-            <span className="trk-kpi-ico"><Repeat size={16} /></span>
-          </div>
-          <div className="bento-big">{pct(stats.recurring, stats.buyers)}%</div>
-          <div className="cli-dots" aria-hidden="true">
-            {Array.from({ length: 10 }).map((_, i) => (
-              <i key={i} className={i < Math.round(pct(stats.recurring, stats.buyers) / 10) ? 'on' : ''} />
-            ))}
-          </div>
-        </div>
-        <div className="bento-card trk-kpi trk-kpi-ink">
-          <div className="bento-head">
-            <div>
-              <div className="bento-title">Valor por cliente</div>
-              <div className="bento-sub">receita da carteira {brl(stats.revenue, true)}</div>
-            </div>
-            <span className="trk-kpi-ico"><Crown size={16} /></span>
-          </div>
-          <div className="bento-big">{brl(stats.ltv, true)}</div>
-          <div className="trk-roas">
-            <span>LTV médio</span>
-            <strong className="mono">{stats.buyers} compradores</strong>
-          </div>
-        </div>
-      </div>
-
-      {sub === 'carteira' && (
-        <section className="trk-panel cli-panel">
+        </header>
+      {sub === 'carteira' && available && (
+        <div className="atlas-customers-list">
           <div className="cli-filters">
-            <div className="cli-chips">
-              {(['todos', 'ativo', 'lead', 'em_risco', 'inativo', 'perdido'] as Filter[]).map((f) => (
-                <button key={f} type="button" className={`cli-chip ${filter === f ? 'on' : ''}`} onClick={() => setFilter(f)}>
-                  {f === 'todos' ? 'Todos' : STATUS_META[f as Status].label}
-                  <span className="mono">{stats.counts[f]}</span>
-                </button>
-              ))}
-            </div>
+            <AtlasOrderSegments label="Situação do cliente" items={(['todos','ativo','inativo'] as Filter[]).map(f=>({id:f,label:f==='todos'?'Todos':STATUS_META[f as Status].label,count:stats.counts[f]}))} selected={filter} onSelect={id=>setFilter(id as Filter)}/>
             <div className="cli-filters-right">
-              <div className="cli-origins" role="group" aria-label="Filtrar por origem">
+              <div hidden className="cli-origins" role="group" aria-label="Filtrar por origem">
                 <button type="button" className={`cli-origin ${channelFilter === 'todos' ? 'on' : ''}`} onClick={() => setChannelFilter('todos')} title="Todas as origens">
                   Todas
                 </button>
@@ -328,14 +285,7 @@ export function CustomersModule({
                   </button>
                 ))}
               </div>
-              <button
-                className="btn btn-quieto cli-sort"
-                type="button"
-                onClick={() => setSort(sort === 'recentes' ? 'ltv' : sort === 'ltv' ? 'nome' : 'recentes')}
-                title="Alternar ordenação"
-              >
-                <ArrowDownUp size={14} /> {sort === 'recentes' ? 'Mais recentes' : sort === 'ltv' ? 'Maior valor' : 'A–Z'}
-              </button>
+
             </div>
           </div>
 
@@ -346,27 +296,26 @@ export function CustomersModule({
             </div>
           )}
 
-          <div className="cli-table" role="table">
-            <div className="cli-tr cli-th" role="row">
+          <div className={`atlas-customer-table ${veValores?'has-values':''}`} role="table">
+            <div className="atlas-customer-row atlas-customer-labels" role="row">
               <span>Cliente</span>
-              <span>Origem</span>
               <span>Situação</span>
               <span className="r">Pedidos</span>
-              <span className="r">Valor gasto</span>
-              <span className="r">Última interação</span>
+              {veValores && <span className="r">Valor gasto</span>}
+              <span className="r">Última compra</span>
               <span />
             </div>
             {visible.length === 0 && <div className="trk-empty-line">Nenhum contato com esses filtros.</div>}
             {pagina.itens.map((r) => (
-              <button key={r.c.id} type="button" className={`cli-tr ${openId === r.c.id ? 'sel' : ''}`} role="row" onClick={() => setOpenId(r.c.id)}>
+              <button key={r.c.id} type="button" className="atlas-customer-row" role="row" onClick={() => setOpenId(r.c.id)}>
                 <span className="cli-who">
-                  <span className={`trk-avatar st-${r.status}`}>{initials(r.c.name)}</span>
+                  <span className="atlas-customer-avatar">{initials(r.c.name)}</span>
                   <span>
                     <strong>{cleanName(r.c.name)}</strong>
                     <em className="mono">{fmtPhone(r.c.phone)}{r.c.city ? ` · ${r.c.city}` : ''}</em>
                   </span>
                 </span>
-                <span className="cli-origin-cell">
+                <span hidden className="cli-origin-cell">
                   <ChannelTag channel={r.channel} />
                   {r.c.origin_campaign && <em>{r.c.origin_campaign}</em>}
                 </span>
@@ -376,15 +325,15 @@ export function CustomersModule({
                     {STATUS_META[r.status].label}
                   </span>
                 </span>
-                <span className="r mono">{r.orders.length || (r.status === 'lead' ? '—' : 1)}</span>
-                <span className="r mono strong">{r.revenue > 0 ? brl(r.revenue) : '—'}</span>
-                <span className="r cli-when">{relTime(r.lastActivity)}</span>
+                <span className="r mono">{r.orderCount}</span>
+                {veValores && <span className="r mono strong">{r.revenue > 0 ? brl(r.revenue) : '—'}</span>}
+                <span className="r cli-when">{r.lastPurchaseDate?.split('-').reverse().join('/') || '—'}</span>
                 <span className="cli-chev"><ChevronRight size={15} /></span>
               </button>
             ))}
             <MaisItens resta={pagina.resta} total={pagina.total} passo={pagina.passo} onMais={pagina.mais} />
           </div>
-        </section>
+        </div>
       )}
 
       {sub === 'comissoes' && <ComissoesPainel />}
@@ -439,7 +388,8 @@ export function CustomersModule({
         </div>
       )}
 
-      {creating && <NewCustomerDrawer onClose={() => setCreating(false)} reload={reload} toast={toast} onCreated={(id) => setOpenId(id)} />}
+      </section>
+      {creating && podeCriar && <NewCustomerDrawer onClose={() => setCreating(false)} reload={reload} toast={toast} onCreated={(id) => setOpenId(id)} />}
     </div>
   );
 }

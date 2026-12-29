@@ -11,12 +11,10 @@ try {
     assert.equal(response.status,200,response.text);
     return response.json;
   };
-  const livre = await ok('/api/contacts','POST',{name:'EVAL Exclusao Livre',phone:'5511999028201'});
+  let livre;
   const vinculado = await ok('/api/contacts','POST',{name:'EVAL Exclusao Protegida',phone:'5511999028202'});
   const order = (await ok('/api/orders','POST',{contact_id:vinculado.id,customer_name:vinculado.name,items:[{item_name:'Item ficticio',quantity:1,unit_price:25}]})).order;
-  await ok('/api/contacts/'+livre.id,'PATCH',{stage:'proposta'});
   const history = async () => (await ok('/api/kanban/history?board=commercial&entityId='+livre.id)).history;
-  assert.ok((await history()).length > 0);
   const contacts = () => ok('/api/contacts');
 
   browser = await chromium.launch(process.platform==='win32'?{channel:'chrome',headless:true}:{headless:true});
@@ -30,7 +28,11 @@ try {
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto('/?tab=customers',{waitUntil:'domcontentloaded'});
   await dismissOnboarding(page);
-  const row = name => page.getByRole('row',{name:new RegExp(name)});
+  await expect(page.getByRole('button',{name:'Novo cliente',exact:true})).toBeVisible();
+  const buyersUI = await page.locator('.atlas-customers').isVisible();
+  const row = name => buyersUI
+    ? page.locator('.atlas-customers .atlas-customer-row').filter({hasText:name})
+    : page.getByRole('row',{name:new RegExp(name)});
   const abrir = async contact => {
     await row(contact.name).click();
     await expect(page.getByRole('heading',{name:contact.name,exact:true})).toBeVisible();
@@ -51,7 +53,24 @@ try {
   let deletes=0;
   page.on('request',r=>{if(r.method()==='DELETE' && new URL(r.url()).pathname.startsWith('/api/contacts/')) deletes++;});
 
-  await abrir(livre);
+  if(buyersUI){
+  await page.locator('.atlas-customers').getByRole('button',{name:'Novo cliente',exact:true}).click();
+  const cadastro=page.getByRole('dialog',{name:'Novo cliente'});
+  await cadastro.getByLabel('Nome',{exact:true}).fill('EVAL Exclusao Livre');
+  await cadastro.getByLabel('WhatsApp').fill('5511999028201');
+  await cadastro.getByRole('button',{name:'Cadastrar',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'EVAL Exclusao Livre',exact:true})).toBeVisible();
+  livre=(await contacts()).find(c=>c.name==='EVAL Exclusao Livre' && c.phone==='5511999028201');
+  assert.ok(livre);
+  assert.ok(!(await ok('/api/bootstrap')).customerPurchases.byContact[livre.id]);
+  await expect(row(livre.name)).toHaveCount(0);
+  }else{
+    livre=await ok('/api/contacts','POST',{name:'EVAL Exclusao Livre',phone:'5511999028201'});
+    await page.reload({waitUntil:'domcontentloaded'});
+    await abrir(livre);
+  }
+  await ok('/api/contacts/'+livre.id,'PATCH',{stage:'proposta'});
+  assert.ok((await history()).length > 0);
   await confirmarAbertura(livre);
   await page.keyboard.press('Tab');
   await expect(confirmar()).toBeFocused();

@@ -10,7 +10,7 @@ import { escolherUnidadeMiddleware, manterUnidade, conferirAcessoAUnidade, ID_UN
 import { registerRedeRoutes } from './rede-routes.mjs';
 import { registerEquipeRoutes } from './equipe-routes.mjs';
 import { exigirPermissaoMiddleware, filtrarBootstrap, filtrarMetricas, pode } from './permissoes.mjs';
-import { alcanceMiddleware, atendeFila, consultaLiberada, filtroClienteDasMetricas, motivoContraAcaoDaConsulta, midiaNoAlcance, semReais, veValores } from './alcance.mjs';
+import { alcanceMiddleware, clienteNoAlcanceDoModulo, atendeFila, consultaLiberada, filtroClienteDasMetricas, motivoContraAcaoDaConsulta, midiaNoAlcance, semReais, veValores } from './alcance.mjs';
 import { registerPerfilRoutes } from './perfil.mjs';
 import { registerVerComoRoutes, verComoMiddleware } from './ver-como.mjs';
 import { nivelEmpresaMiddleware, registerPadroesRoutes } from './padroes.mjs';
@@ -64,7 +64,8 @@ import { registerNegociacoesRoutes } from './negociacoes.mjs';
 import { registerClienteNoLoopRoutes, iniciarRodadaDoClienteNoLoop } from './cliente-no-loop.mjs';
 import { registerClientePaginaRoutes } from './cliente-pagina.mjs';
 import { registerRecursosRoutes, iniciarRodadaDeRecursos } from './recursos.mjs';
-import { registerCarteiraRoutes, iniciarRodadaDaCarteira } from './carteira.mjs';
+import { registerCarteiraRoutes, iniciarRodadaDaCarteira, customerPurchaseView } from './carteira.mjs';
+import { registerInstagramRoutes } from './instagram-manual.mjs';
 import { registerDesligamentoRoutes } from './desligamento.mjs';
 import { registerRateiosRoutes } from './rateios.mjs';
 import { registerCatalogoEmpresaRoutes, guardaDoCatalogo } from './catalogo-empresa.mjs';
@@ -101,6 +102,7 @@ import { applyOrderStockLifecycle, createCatalogProduct } from './catalog-v3.mjs
 import { insertOrderLines, listOrderLines, normalizeOrderItems, ordersWithLines, syncLegacyOrderAggregate } from './order-lines.mjs';
 import { instantiateProductionChecklists, productionSummary, registerProductionRoutes, validateProductionCompletion } from './production-workflow.mjs';
 import { assertProductionAuthorized, initializeOrderPaymentTerms, refreshOrderPaymentTerms, orderWithFinancialAccess, registerOrderFinancialRoutes } from './order-financial-workflow.mjs';
+import { recheckClaraProductionNotices } from './clara-production-notice.mjs';
 import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { persistOrder } from './persist-order.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
@@ -115,6 +117,7 @@ import { registerOrderLifecycleRoutes } from './order-lifecycle.mjs';
 import { registerOrderExchangeRoutes } from './order-exchanges.mjs';
 import { registerOperationsWorkspaceRoutes } from './operations-workspace.mjs';
 // Por último: os índices precisam de todas as tabelas já criadas pelos módulos acima.
+import { registerInboxOrganizationRoutes } from './inbox-organization.mjs';
 import './indices.mjs';
 import { contatoPorTelefone, telefoneIncompleto, telefoneParaGuardar } from './telefone.mjs';
 
@@ -453,6 +456,9 @@ app.get('/api/bootstrap', async (req, res) => {
   const meetings = listMeetingsDetailed();
   const suppliers = db.prepare('SELECT * FROM suppliers ORDER BY created_at DESC').all();
   const orders = ordersWithLines(db.prepare('SELECT * FROM orders ORDER BY sort_order ASC, created_at DESC').all()).map((order) => orderWithFinancialAccess(req, order, productionSummary(order.id)));
+  const purchaseAccess = req.authType !== 'session' || ehDono(req.authUser) || (pode(req.permissoes, 'clientes', 'ver') && pode(req.permissoes, 'funil', 'ver'));
+  const purchaseContacts = purchaseAccess ? contacts.filter(c => clienteNoAlcanceDoModulo(req, 'clientes', c) && clienteNoAlcanceDoModulo(req, 'funil', c)) : [];
+  const customerPurchases = customerPurchaseView(purchaseAccess, purchaseContacts, orders);
   const expenses = db.prepare('SELECT * FROM expenses ORDER BY created_at DESC').all();
   // Cabeçalhos das ferramentas levam chave (Authorization, X-Api-Key): a tela só precisa dos nomes.
   const customTools = db.prepare('SELECT * FROM custom_tools ORDER BY created_at DESC').all().map(({ headers_json, ...t }) => ({
@@ -477,6 +483,7 @@ app.get('/api/bootstrap', async (req, res) => {
   res.set('X-Contatos-Versao', versaoContatosAntes);
   res.json(filtrarBootstrap({
     contacts,
+    customerPurchases,
     contatosVersao: versaoContatosAntes,
     agents,
     agentRouting: getAgentRouting(),
@@ -590,6 +597,7 @@ registerHumanApprovalRoutes(app, {
 });
 registerSetoresRoutes(app);
 registerNotasInternasRoutes(app);
+registerInboxOrganizationRoutes(app);
 registerRastroRoutes(app);
 registerContratosRoutes(app);
 registerCommercialWorkflowRoutes(app, { autorDaRequisicao });
@@ -608,6 +616,7 @@ registerClientePaginaRoutes(app);
 registerRecursosRoutes(app);
 iniciarRodadaDeRecursos();
 registerCarteiraRoutes(app);
+registerInstagramRoutes(app);
 registerDesligamentoRoutes(app);
 registerRateiosRoutes(app);
 registerCatalogoEmpresaRoutes(app);
@@ -1492,7 +1501,13 @@ app.post('/api/contacts/:id/automation', async (req, res) => {
       return { ...result, sent: Boolean(result.sent ?? result.sentViaWhatsApp) };
     });
   }
-  res.json({ ok: true, aiPausedUntil: db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(contact.id).ai_paused_until, resumedTurn: Boolean(continuation?.resumed), simulated: Boolean(continuation?.simulated), aiFailed: continuation?.aiFailed || null });
+  const pausedUntil = db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(contact.id).ai_paused_until;
+  let productionNoticeError = null;
+  if (!pausedUntil && claraHomologationFor(req) && (!resumed.pendingText || (continuation?.resumed && !continuation.scheduled && !continuation.aiFailed))) {
+    try { recheckClaraProductionNotices(contact.id); }
+    catch { productionNoticeError = 'Não foi possível registrar o aviso interno de produção; a equipe deve conferir o pedido.'; }
+  }
+  res.json({ ok: true, aiPausedUntil: pausedUntil, resumedTurn: Boolean(continuation?.resumed), simulated: Boolean(continuation?.simulated), aiFailed: continuation?.aiFailed || null, ...(productionNoticeError ? { productionNoticeError } : {}) });
 });
 
 app.post('/api/contacts/:id/ai-retry', async (req, res) => {

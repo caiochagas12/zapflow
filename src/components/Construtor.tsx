@@ -4,6 +4,7 @@ import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from
 const RegrasCanvas = lazy(() => import('./RegrasCanvas').then((m) => ({ default: m.RegrasCanvas })));
 import { Archive, ArchiveRestore, Building2, CalendarDays, Check, ChevronDown, ChevronUp, History, Pencil, Play, Plus, SlidersHorizontal, Store, Trash2, Workflow, X, Zap } from 'lucide-react';
 import { chamar, dataBr, type Modelo, type Pessoa } from '../lib/processos';
+import { AtlasOrderSegments } from './AtlasNavigation';
 import type { Campo } from './CamposProprios';
 
 type Aba = 'calendario' | 'campos' | 'regras';
@@ -11,16 +12,13 @@ type Aba = 'calendario' | 'campos' | 'regras';
 export function Construtor({ onToast }: { onToast?: (m: string) => void }) {
   const [aba, setAba] = useState<Aba>('regras');
   return (
-    <div className="rdt ctr">
+    <div className="rdt ctr atlas-automation">
       <div className="cab-cabeca">
         <p className="prc-explica">
           Monte o ZapFlow do jeito da sua empresa: <strong>automações</strong> que agem sozinhas, <strong>campos</strong> com o que vocês precisam anotar e o <strong>calendário</strong> que os prazos respeitam.
         </p>
-        <div className="segmentado" role="tablist" aria-label="Construtor">
-          <button type="button" role="tab" aria-selected={aba === 'regras'} className={aba === 'regras' ? 'active' : ''} onClick={() => setAba('regras')}><Zap size={14} /> Automações</button>
-          <button type="button" role="tab" aria-selected={aba === 'campos'} className={aba === 'campos' ? 'active' : ''} onClick={() => setAba('campos')}><SlidersHorizontal size={14} /> Campos</button>
-          <button type="button" role="tab" aria-selected={aba === 'calendario'} className={aba === 'calendario' ? 'active' : ''} onClick={() => setAba('calendario')}><CalendarDays size={14} /> Calendário</button>
-        </div>
+        <AtlasOrderSegments label="Construtor" tabs selected={aba} onSelect={id=>setAba(id as Aba)} items={[{id:'regras',label:'Automações'},{id:'campos',label:'Campos'},{id:'calendario',label:'Calendário'}]}/>
+
       </div>
       {aba === 'calendario' && <Calendario onToast={onToast} />}
       {aba === 'campos' && <Campos onToast={onToast} />}
@@ -336,6 +334,12 @@ function Regras({ onToast }: { onToast?: (m: string) => void }) {
         <EditorDeRegra r={r} regra={editando} modelos={modelos} pessoas={pessoas} campos={campos} onCancelar={() => setEditando(null)} onSalvar={async (x) => (await salvar(x)) && setEditando(null)} />
       ) : (
         <>
+          <div className="atlas-catalog-summary atlas-automation-kpis">
+            <div><span>Automações</span><strong>{r.regras.length}</strong><small>Regras cadastradas</small></div>
+            <div><span>Ativas</span><strong>{r.regras.filter(x=>x.ativa).length}</strong><small>Ligadas</small></div>
+            <div><span>Inativas</span><strong>{r.regras.filter(x=>!x.ativa).length}</strong><small>Desligadas</small></div>
+            <div><span>Execuções</span><strong>{r.regras.reduce((sum,x)=>sum+(x.execucoes||0),0)}</strong><small>Histórico das regras</small></div>
+          </div>
           <div className="cab-cabeca">
             <span className="cmp-ajuda">Cada automação roda uma vez por acontecimento. Uma automação não dispara outra. As de tempo rodam a cada 30 minutos.</span>
             <div className="pp-acoes-topo">
@@ -356,17 +360,15 @@ function Regras({ onToast }: { onToast?: (m: string) => void }) {
               />
             </Suspense>
           ) : r.regras.length ? (
-            <ul className="ctr-regras">
+            <ul className="ctr-regras atlas-automation-grid">
               {r.regras.map((x) => (
                 <li key={x.id} className={x.ativa ? '' : 'desligada'}>
-                  <div className="ctr-regra-texto">
-                    <strong>{x.nome}</strong>
-                    <span><b>Quando</b> {mi(descrever(x.gatilho))}</span>
-                    <span><b>Então</b> {x.acoes.map((a) => mi(r.acoes[a.tipo]?.nome)).join(' · ')}</span>
-                    <small>{x.execucoes ? `Rodou ${x.execucoes} vez(es) · última ${quando(x.ultimaEm!)}` : 'Ainda não rodou'}</small>
-                  </div>
+                  <header className="atlas-automation-card-head"><span className="atlas-auto-icon"><Zap size={18}/></span><div><strong>{x.nome}</strong><small>{descrever(x.gatilho)}</small></div>
+                    <label className="pp-check atlas-auto-switch"><input type="checkbox" checked={x.ativa} onChange={(e) => salvar({ ...x, ativa: e.target.checked })} /> <span>{x.ativa ? 'Ligada' : 'Desligada'}</span></label>
+                  </header>
+                  <div className="atlas-auto-flow"><span className="atlas-auto-node"><small>Quando</small><b>{mi(descrever(x.gatilho))}</b></span>{x.acoes.map((ac,i)=><React.Fragment key={i}><span className="atlas-auto-link" aria-hidden/><span className="atlas-auto-node"><small>Então</small><b>{mi(r.acoes[ac.tipo]?.nome)}</b></span></React.Fragment>)}</div>
+                  <div className="atlas-auto-meta"><small>{x.execucoes ? `Rodou ${x.execucoes} vez(es) · última ${quando(x.ultimaEm!)}` : 'Ainda não rodou'}</small></div>
                   <div className="rdt-controle">
-                    <label className="pp-check"><input type="checkbox" checked={x.ativa} onChange={(e) => salvar({ ...x, ativa: e.target.checked })} /> {x.ativa ? 'Ligada' : 'Desligada'}</label>
                     <button type="button" className="btn btn-quieto rdt-mini" onClick={async () => setHistorico({ regra: x, itens: (await chamar<{ execucoes: Execucao[] }>(`/api/construtor/regras/${x.id}/execucoes`)).execucoes })}><History size={13} /> o que fez</button>
                     <button type="button" className="btn btn-quieto rdt-mini" onClick={() => setEditando(x)}><Pencil size={13} /> editar</button>
                     {apagar === x.id ? (

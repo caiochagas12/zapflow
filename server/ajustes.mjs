@@ -24,6 +24,7 @@ export const AJUSTES = {
   'validacao.concluir_etapa': { tipo: 'sim_nao', padrao: true, grupo: 'Cliente no loop', nome: 'Cliente aprovou tudo da etapa: concluir a etapa sozinho' },
   'avaliacao.nota_entrega': { tipo: 'sim_nao', padrao: true, grupo: 'Cliente no loop', nome: 'Pedir uma nota (0 a 10) quando o cliente aprova uma entrega' },
   'avaliacao.nps': { tipo: 'sim_nao', padrao: true, grupo: 'Cliente no loop', nome: 'Pedir o NPS quando um processo termina' },
+  'clientes.inativo_dias': { tipo: 'numero', padrao: 60, min: 1, max: 3650, grupo: 'Carteira', nome: 'Clientes: dias desde a última compra para inativo', unidade: 'dias' },
   'carteira.inativo_dias': { tipo: 'numero', padrao: 180, min: 7, max: 3650, grupo: 'Carteira', nome: 'Sem comprar há mais de (e sem processo ou contrato ativo): cliente inativo', unidade: 'dias' },
   'carteira.risco_parcela_dias': { tipo: 'numero', padrao: 7, min: 0, max: 180, grupo: 'Carteira', nome: 'Parcela vencida há mais de: cliente em risco', unidade: 'dias' },
   'carteira.nota_risco': { tipo: 'numero', padrao: 6, min: 0, max: 10, grupo: 'Carteira', nome: 'Nota até (nos últimos 90 dias): cliente em risco', unidade: 'de 0 a 10' },

@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { startLegacyTestServer } from './lib/servidor-legado-teste.mjs';
+const t=await startLegacyTestServer();
+const {localDate}=await import('../server/db.mjs');
+const ok=async(path,init,client=t.api)=>{const r=await client(path,init);assert.ok(r.status<300,`${path}: ${r.status} ${r.text}`);return r.json;};
+const post=(path,body,headers={})=>ok(path,{method:'POST',body,headers});
+try {
+ const rede=await ok('/api/rede'), A=rede.unidadeAtual.id;
+ const today=localDate(), start=today.slice(0,7)+'-01';
+ const priorUtc=start+'T02:30:00.000Z', currentUtc=start+'T03:30:00.000Z';
+ const previous=localDate(priorUtc), current=localDate(currentUtc);
+ assert.notEqual(previous.slice(0,7),today.slice(0,7),'fixture local month boundary');assert.equal(current,start);
+ const empty=(await ok('/api/bootstrap')).customerPurchases;
+ assert.deepEqual(empty.byContact,{});
+ let phone=5511989900010;
+ const contact=async(name)=>post('/api/contacts',{name:'EVAL KPI '+name,phone:String(phone++)});
+ const order=async(c,date,cancel=false)=>{const o=(await post('/api/orders',{contact_id:c.id,customer_name:c.name,items:[{item_name:'Fixture KPI',quantity:2,unit_price:12}]})).order;t.legado(A,db=>{db.prepare('UPDATE orders SET created_at=? WHERE id=?').run(date,o.id);if(cancel)db.prepare("UPDATE orders SET op_stage='cancelado' WHERE id=?").run(o.id);});return o;};
+ const prior=await contact('anterior'), fresh=await contact('novo'), firstCancelled=await contact('primeiro cancelado'), repeat=await contact('recompra'), lead=await contact('lead');
+ await order(prior,priorUtc);await order(prior,currentUtc);
+ await order(fresh,currentUtc);await order(firstCancelled,priorUtc,true);await order(firstCancelled,currentUtc);await order(repeat,currentUtc);await order(repeat,currentUtc);
+ const view=(await ok('/api/bootstrap')).customerPurchases;
+ assert.equal(view.asOfDate,today,'RED_CUSTOMER_KPI_MONTH_BASIS');
+ assert.equal(empty.asOfDate,today);assert.equal(empty.available,true);
+ assert.equal(view.byContact[prior.id].firstPurchaseDate,previous);assert.equal(view.byContact[prior.id].lastPurchaseDate,current);assert.equal(view.byContact[prior.id].orderCount,2);
+ assert.equal(view.byContact[fresh.id].firstPurchaseDate,current);assert.equal(view.byContact[firstCancelled.id].firstPurchaseDate,current);assert.equal(view.byContact[firstCancelled.id].orderCount,1);assert.equal(view.byContact[repeat.id].orderCount,2);assert.ok(!view.byContact[lead.id]);
+ const buyers=Object.values(view.byContact);assert.equal(buyers.length,4);assert.equal(buyers.filter(b=>b.orderCount>=2).length/buyers.length,0.5);assert.equal(buyers.filter(b=>b.firstPurchaseDate.slice(0,7)===view.asOfDate.slice(0,7)).length,3);
+ console.log('PASS_CUSTOMER_KPI_MONTH_AND_REPURCHASE');
+ const cargos=(await ok('/api/rede/cargos')).cargos;const role=(await post('/api/rede/cargos',{nome:'EVAL KPI restrito',icone:'package',cor:'#2563eb',permissoes:{...cargos.find(c=>c.nome==='Vendedor').permissoes,alcance:{clientes:'meus',funil:'meus'}}})).cargo;
+ await post('/api/rede/pessoas',{nome:'EVAL KPI',email:'kpi@fixture.test',senha:'SenhaForte123',acessos:[{tipo:'unidade',alvoId:A,cargoId:role.id}]});const cli=t.novoCliente();assert.equal((await cli.entrar('kpi@fixture.test','SenhaForte123')).status,200);const usr=(await ok('/api/auth/status',undefined,cli)).user;
+ await post(`/api/contacts/${prior.id}/vendedor`,{vendedor_id:usr.id,motivo:'fixture'});const scoped=(await ok('/api/bootstrap',undefined,cli)).customerPurchases;
+ assert.equal(scoped.asOfDate,today);assert.deepEqual(Object.keys(scoped.byContact),[prior.id]);assert.equal(scoped.byContact[prior.id].firstPurchaseDate,previous);assert.equal(scoped.byContact[prior.id].orderCount,2);
+ console.log('PASS_CUSTOMER_KPI_AUTHORIZED_UNIVERSE');console.log('PASS_CUSTOMER_PURCHASE_KPIS 2/2');
+} finally{t.stop();}

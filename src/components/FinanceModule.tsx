@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AtlasOrderSegments } from './AtlasNavigation';
 import { BuscaCliente } from './ui/BuscaCliente';
 import { useAosPoucos, MaisItens } from './ui/AosPoucos';
 import {
@@ -512,7 +513,7 @@ export function FinanceModule({
 
   if (loading && !ov) {
     return (
-      <div className="miolo trk fin3">
+      <div className="atlas-finance trk fin3">
         <div className="bento-grid-4">
           {[1, 2, 3, 4].map((i) => (
             <div key={i} className="bento-card fin-skeleton" />
@@ -573,35 +574,16 @@ export function FinanceModule({
   })();
 
   return (
-    <div className="miolo trk fin3">
+    <div className="atlas-finance trk fin3">
       {/* Toolbar limpa e estável com 7 sub-abas + período + CTA principal */}
       <div className="trk-toolbar">
-        <div className="segmentado" role="tablist" aria-label="Seções do Financeiro">
-          {(
-            [
-              ['visao', 'Visão geral'],
-              ['fluxo', 'Fluxo de caixa'],
-              ['lancamentos', 'Receitas & Despesas'],
-              ['contratos', `Contratos${(ov?.contracts || []).length ? ` (${ov.contracts.length})` : ''}`],
-              ['ia', 'Consumo de IA'],
-              ['rentabilidade', 'Rentabilidade'],
-              ['fechamento', 'Fechamento'],
-            ] as [FinSubTab, string][]
-          ).map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={sub === id} className={sub === id ? 'active' : ''} onClick={() => setSub(id)}>
-              {label}
-            </button>
-          ))}
-        </div>
-
+        <AtlasOrderSegments label="Seções do Financeiro" tabs selected={sub} onSelect={id=>setSub(id as FinSubTab)} items={[
+          {id:'visao',label:'Visão geral'},{id:'fluxo',label:'Fluxo de caixa'},{id:'lancamentos',label:'Receitas & Despesas'},
+          {id:'contratos',label:'Contratos',count:(ov?.contracts || []).length || undefined},{id:'ia',label:'Consumo de IA'},
+          {id:'rentabilidade',label:'Rentabilidade'},{id:'fechamento',label:'Fechamento'}
+        ]}/>
         <div className="trk-toolbar-right">
-          <div className="trk-period" role="group" aria-label="Janela financeira">
-            {[7, 30, 90].map((d) => (
-              <button key={d} type="button" className={days === d ? 'on' : ''} onClick={() => setDays(d)}>
-                {d}d
-              </button>
-            ))}
-          </div>
+          <AtlasOrderSegments label="Janela financeira" selected={String(days)} onSelect={id=>setDays(Number(id))} items={[7,30,90].map(d=>({id:String(d),label:`${d}d`}))}/>
           <button
             type="button"
             className="btn btn-acao"
@@ -620,7 +602,7 @@ export function FinanceModule({
       {/* ================================================================ */}
       {sub === 'visao' && (
         <>
-          <div className="bento-grid-4">
+          <div className="atlas-fin-summary bento-grid-4">
             {/* 1. Saldo Disponível (Protagonista) */}
             <article className="bento-card trk-kpi trk-kpi-ink">
               <div className="bento-head">

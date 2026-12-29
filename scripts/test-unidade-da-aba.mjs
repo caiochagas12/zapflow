@@ -109,6 +109,11 @@ try {
     const a = await context.newPage(), b = await context.newPage();
     const principalName = rede.unidadeAtual.nome;
     const filialName = 'Filial Teste';
+    async function openInbox(page) {
+      const button = page.locator('nav[aria-label="Navegação do painel"] button[data-atlas-tab="inbox"]:visible, button[title="Conversas"]:visible').first();
+      await expect(button).toBeVisible();
+      await button.click();
+    }
     async function enter(page, name) {
       await page.goto('/',{waitUntil:'domcontentloaded'});
       await dismissOnboarding(page);
@@ -117,7 +122,7 @@ try {
       await nav.click();
       await direct.click();
       await dismissOnboarding(page);
-      await page.getByTitle('Conversas',{exact:true}).click();
+      await openInbox(page);
     }
     async function check(page, unit, visible, absent) {
       await expect(page.locator('.rede-switch-unidade')).toContainText(unit);
@@ -126,9 +131,13 @@ try {
       await expect(list.getByText(absent,{exact:true})).toHaveCount(0);
     }
     async function switchTo(page, name) {
-      await page.locator('.rede-switch-btn').click();
+      const more = page.getByRole('navigation',{name:'Navegação do painel'}).getByRole('button',{name:'Mais',exact:true});
+      if (await more.isVisible() && await more.getAttribute('aria-expanded') !== 'true') await more.click();
+      const switcher = page.locator('.rede-switch-btn');
+      await expect(switcher).toBeVisible();
+      await switcher.click();
       await page.getByRole('dialog',{name:'Trocar de unidade'}).getByRole('button').filter({hasText:name}).click();
-      await page.getByTitle('Conversas',{exact:true}).click();
+      await openInbox(page);
     }
 
     await enter(a,principalName);
