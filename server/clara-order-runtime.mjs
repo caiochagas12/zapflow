@@ -80,7 +80,7 @@ export function updateClaraOrderRuntime(contactId, { product, customerMessages =
   const replace = !existing || existing.phase === 'confirmed' || existing.productId !== product.id || (currentOtherProduct && /\b(?:quero|preciso|pedido|comprar)\b/.test(normalized));
   const state = replace ? { messageRefs: (customerMessages || []).filter((m) => m?.messageId).map((m) => m.messageId), quantity: null, payment: null, artwork: null, phase: 'collecting' } : { ...existing };
   const qty = normalized.match(/\b([1-9]\d{0,2})\s*(?:unidades?\s+de\s+)?canecas?\b/) || normalized.match(/\b([1-9]\d{0,2})\s+caneca\b/);
-  const correctingSummary = /^confirmando:.*esta correto\?$/is.test(normalize(priorAi));
+  const correctingSummary = awaitingConfirmation || /^confirmando:.*esta correto\?$/is.test(normalize(priorAi));
   const revisedQty = correctingSummary && normalized.match(/^(?:nao[, ]+)?(?:mude para|troque para|quero|sao|na verdade|serao)[,\s]+([1-9]\d{0,2})[.! ]*$/i);
   const confirmedArtQty = (currentImage || (customerMessages || []).some(m=>m?.hasImage)) && normalized.match(/^(?:essa mesma|e essa|isso mesmo|e isso|sim)[, ]+(?:sao|serao)\s+([1-9]\d{0,2})(?: unidades?)?[.! ]*$/i);
   if (qty || revisedQty || confirmedArtQty) state.quantity = Number((qty || revisedQty || confirmedArtQty)[1]);
@@ -97,7 +97,7 @@ export function updateClaraOrderRuntime(contactId, { product, customerMessages =
   }
   if (currentMessageId && !state.messageRefs.includes(currentMessageId)) state.messageRefs.push(currentMessageId);
   if (state.messageRefs.length > 80) state.messageRefs = state.messageRefs.slice(-80);
-  if ((awaitingConfirmation || /^confirmando:.*esta correto\?$/is.test(normalize(priorAi))) && state.quantity && state.payment && state.artwork?.received) state.phase = 'awaiting_confirmation';
+  if (correctingSummary && state.quantity && state.payment && state.artwork?.received) state.phase = 'awaiting_confirmation';
   if (/^\s*(?:sim(?:,? confirmo)?|isso (?:mesmo|msm)|confirmo|correto|pode confirmar)[.!\s]*$/i.test(body) && state.phase === 'awaiting_confirmation') state.phase = 'confirmed';
   if (/^\s*n(?:ão|ao)\b/i.test(body) && state.phase === 'awaiting_confirmation') state.phase = 'collecting';
   const updatedAt = new Date().toISOString();

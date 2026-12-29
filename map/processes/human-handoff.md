@@ -17,7 +17,7 @@ Fontes: `server/scope-review.mjs` (`pauseForScopeReview`); `server/inbound.mjs` 
 
 **Impacto previsto.** Single-agent deve respeitar a pausa, sem reabrir o fluxo. Aprovação autoriza termos comerciais e não altera `ai_paused_until`; retomar automação também não aprova desconto, prazo, disponibilidade, pagamento ou item.
 
-Ao concluir o checklist de um pedido novo, a Clara envia total, sinal e condição PIX e pausa o contato sem expiração para atendimento humano. Uma nota interna marca o repasse. A equipe retoma pela ação normal de retomar IA. O EVAL confirma que o resumo foi enviado e que a próxima mensagem não gera resposta automática. [Teste](../../scripts/test-ai-order-closing-checklist.mjs)
+Ao concluir o checklist de um pedido novo, a Clara envia total, sinal e condição PIX e pausa o contato sem expiração para atendimento humano. Uma nota interna marca o repasse ou, quando autorizado o fechamento autônomo, o pedido registrado. Sem pedido persistido, a mensagem ao cliente acusa recebimento do aceite e encaminhamento à equipe, sem declarar confirmação do pedido. A equipe retoma pela ação normal de retomar IA. O EVAL confirma que o resumo foi enviado e que a próxima mensagem não gera resposta automática. [Teste](../../scripts/test-ai-order-closing-checklist.mjs)
 
 Retomada e retry automático/manual passam pelas travas operacionais antes de gerar IA e antes do transporte. Se a trava bloquear, o aviso fica com envio falso e motivo interno; simulação segue sem cota real. [EVAL](../../scripts/test-operational-guardrails.mjs)
 

@@ -67,6 +67,6 @@ const paymentReply = await processIncomingMessage(simulated.contactId, 'No PIX')
 assert.match(paymentReply?.replyText || '', /Confirmando: 30 unidades/);
 simulated.add('client', 'isso msm', { simulated: true });
 const confirmed = await processIncomingMessage(simulated.contactId, 'isso msm');
-assert.equal(confirmed?.replyText, 'Pedido confirmado. Vou passar para a equipe continuar.');
+assert.equal(confirmed?.replyText, 'Recebi sua confirmação. A equipe vai conferir e registrar o pedido.');
 assert.equal(confirmed?.handoffToHuman, true);
 console.log('OK: follow-up único após 12s, checklist em ordem, cancelamento por nova mensagem/pausa e simulação sem envio real.');

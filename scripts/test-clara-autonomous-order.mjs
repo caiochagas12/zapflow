@@ -75,8 +75,10 @@ try {
   const offSummary = db.prepare("SELECT meta_json FROM messages WHERE contact_id=? AND sender='ai' ORDER BY rowid DESC LIMIT 1").get(offStart.contactId);
   assert.equal(JSON.parse(offSummary.meta_json).claraQuote, undefined, 'default-off cannot prepare an operational quote');
   await off('Sim, confirmo.', 'default-off-confirm');
-  assert.equal(offSent.at(-1), 'Pedido confirmado. Vou passar para a equipe continuar.');
+  assert.equal(offSent.at(-1), 'Recebi sua confirmação. A equipe vai conferir e registrar o pedido.', 'repasse não pode declarar pedido registrado');
   assert.deepEqual(snapshot(), beforeOff, 'default-off leaves all business tables unchanged');
+  const offHandoff=JSON.parse(db.prepare("SELECT meta_json FROM messages WHERE contact_id=? AND sender='ai' ORDER BY rowid DESC LIMIT 1").get(offStart.contactId).meta_json);
+  assert.equal(offHandoff.orderId,undefined,'sem pedido nem referência de pedido');
   assert.ok(db.prepare("SELECT id FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.orderClosingHandoff')=1").get(offStart.contactId));
   setSetting('clara_autonomous_order_enabled', true);
   const cancellationCases = ['Quero cancelar e receber o sinal de volta.', 'Desisti do pedido.', 'Quero reembolso.', 'Pode estornar o sinal?', 'Nao quero mais a caneca.', 'Desisto.', 'Cancele meu pedido.', 'Devolva meu dinheiro.'];

@@ -61,7 +61,7 @@ try {
 
   addCustomerMessage('Sim, confirmo.');
   result = await processIncomingMessage(contactId, 'Sim, confirmo.');
-  assert.equal(result?.replyText, 'Pedido confirmado. Vou passar para a equipe continuar.');
+  assert.equal(result?.replyText, 'Recebi sua confirmação. A equipe vai conferir e registrar o pedido.');
   assert.equal(result?.handoffToHuman, true, 'a confirmação explícita é repassada para a equipe');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders WHERE contact_id=?').get(contactId).n, 0, 'a simulação não cria pedido operacional');
   const finalReply = db.prepare("SELECT body FROM messages WHERE contact_id = ? AND sender = 'ai' ORDER BY rowid DESC LIMIT 1").get(contactId);
