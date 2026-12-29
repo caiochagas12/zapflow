@@ -69,13 +69,11 @@ try {
   await row.getByRole('button',{name:'Abrir',exact:true}).click();
   const sheet=page.getByRole('dialog',{name:'Arquivos e arte do pedido'});
   await expect(sheet).toBeVisible();
-  const detailLogistics=sheet.getByRole('combobox',{name:'Logística do pedido '+order.order.id});
-  await expect(detailLogistics).toHaveValue('em_andamento');
-  await expect(detailLogistics).toBeDisabled();
-  assert.ok(await detailLogistics.evaluate(el=>el.getBoundingClientRect().height>=34),'seletor na ficha mantém alvo de toque');
+  await expect(sheet.getByRole('combobox',{name:'Logística do pedido '+order.order.id})).toHaveCount(0);
+  await expect(sheet.locator('.kb-order-logistics-status')).toHaveText('Em andamento');
   await sheet.getByRole('button',{name:'Fechar',exact:true}).click();
   await expect(sheet).toHaveCount(0);
-  assert.equal(await completedRow.locator('.kb-order-logistics').inputValue(), 'entregue', 'pedido concluído mantém estado logístico persistido');
+  assert.equal(await completedRow.locator('.kb-order-logistics-status').innerText(), 'Entregue', 'pedido concluído mantém estado logístico persistido');
   assert.equal(await row.locator('.kb-order-deadline').innerText(), '—', 'prazo ausente aparece como travessão');
   assert.equal(await row.locator('.kb-order-deadline.is-empty').count(), 1, 'travessão recebe tratamento visual discreto');
   const statusColors = await list.evaluate((root) => Object.fromEntries(['.is-producing', '.is-complete'].map((selector) => [selector, getComputedStyle(root.querySelector(selector)).color])));
@@ -89,20 +87,20 @@ try {
 
   const desktopGeometry = await list.locator('.table-wrap').evaluate((wrap) => {
     const table = wrap.querySelector('table');
-    const select = wrap.querySelector('tbody select');
+    const status = wrap.querySelector('tbody .atlas-order-stage-stack');
     return {
       wrapWidth: wrap.clientWidth,
       tableWidth: table.getBoundingClientRect().width,
-      background: getComputedStyle(select).backgroundColor,
+      display: getComputedStyle(status).display,
       surface: getComputedStyle(wrap).backgroundColor,
-      radius: parseFloat(getComputedStyle(select).borderTopLeftRadius),
-      minHeight: parseFloat(getComputedStyle(select).minHeight),
+      align: getComputedStyle(status).alignItems,
+      selectors: wrap.querySelectorAll('tbody select').length,
     };
   });
   assert.ok(desktopGeometry.tableWidth >= desktopGeometry.wrapWidth - 1, `tabela preenche a lista: ${JSON.stringify(desktopGeometry)}`);
-  assert.equal(desktopGeometry.background, 'rgba(0, 0, 0, 0)', `seletor acompanha o tema: ${JSON.stringify(desktopGeometry)}`);
-  assert.ok(desktopGeometry.radius >= 8, `seletor usa controles do sistema: ${JSON.stringify(desktopGeometry)}`);
-  assert.ok(desktopGeometry.minHeight >= 22, `complemento compacto tem altura mínima: ${JSON.stringify(desktopGeometry)}`);
+  assert.equal(desktopGeometry.display, 'flex', `status ocupa linha única: ${JSON.stringify(desktopGeometry)}`);
+  assert.equal(desktopGeometry.align, 'center', `status e logística alinhados: ${JSON.stringify(desktopGeometry)}`);
+  assert.equal(desktopGeometry.selectors,0, `lista sem seleção de status: ${JSON.stringify(desktopGeometry)}`);
 
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileGeometry = await list.locator('.table-wrap').evaluate((wrap) => ({
