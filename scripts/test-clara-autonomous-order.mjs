@@ -71,9 +71,11 @@ try {
   const offStart = await off('Quero 3 canecas personalizadas.', 'default-off-start');
   await off('Segue a arte.', 'default-off-art', true);
   await off('PIX', 'default-off-payment');
-  assert.match(offSent.at(-1), /Confirmando: 3 unidades/);
+  assert.match(offSent.at(-1), /retirar na loja ou receber/);
+  await off('Retirada', 'default-off-pickup');
+  assert.match(offSent.at(-1), /Confirmando: 3 unidades.*24h/);
   const offSummary = db.prepare("SELECT meta_json FROM messages WHERE contact_id=? AND sender='ai' ORDER BY rowid DESC LIMIT 1").get(offStart.contactId);
-  assert.equal(JSON.parse(offSummary.meta_json).claraQuote, undefined, 'default-off cannot prepare an operational quote');
+  assert.equal(JSON.parse(offSummary.meta_json).claraQuote.logistics, 'retirada', 'default-off shares the validated quote, not persistence permission');
   await off('Sim, confirmo.', 'default-off-confirm');
   assert.equal(offSent.at(-1), 'Recebi sua confirmação. A equipe vai conferir e registrar o pedido.', 'repasse não pode declarar pedido registrado');
   assert.deepEqual(snapshot(), beforeOff, 'default-off leaves all business tables unchanged');
