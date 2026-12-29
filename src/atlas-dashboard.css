@@ -650,36 +650,12 @@ html.atlas-theme-transition::view-transition-old(root),html.atlas-theme-transiti
 .atlas-finance .fin-health-panel .fin-gauge-sub{fill:#bbbbba;}.atlas-finance .fin-health-panel .fin-gauge-caption{color:#c1c1be;}.atlas-finance .fin-health-panel .fin-ops-row strong,.atlas-finance .fin-health-panel .fin-ops-row b{color:#f4f4f3;}.atlas-finance .fin-health-panel .fin-ops-row span{color:#ababaa;}
 
 .atlas-connections-shell .miolo.sys-hub{width:100%;max-width:none;margin:0;min-width:0;color:var(--atlas-text);}
-.atlas-connections-shell .atlas-automation{width:100%;padding:18px;border:1px solid var(--atlas-rim);border-radius:24px;background:var(--atlas-glass);box-shadow:var(--atlas-shadow);color:var(--atlas-text);}
-.atlas-automation .cab-cabeca{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;}
-.atlas-automation .prc-explica,.atlas-automation .cmp-ajuda{font-family:Urbanist,sans-serif;color:var(--atlas-muted);}
-.atlas-automation .atlas-automation-kpis{margin:12px 0 16px;}
-.atlas-automation .atlas-automation-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:0;margin:14px 0;list-style:none;}
-.atlas-automation .atlas-automation-grid>li{display:flex;flex-direction:column;gap:14px;min-width:0;padding:17px;border:1px solid var(--atlas-rim);border-radius:21px;background:var(--atlas-glass-2);color:var(--atlas-text);box-shadow:var(--atlas-shadow);animation:atlas-orders-row .5s cubic-bezier(.22,1,.36,1) backwards;}
-.atlas-automation .atlas-automation-grid>li.desligada{opacity:1;}
-.atlas-automation-card-head{display:flex;align-items:flex-start;gap:10px;min-width:0;}
-.atlas-auto-icon{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:13px;background:var(--atlas-well);color:var(--atlas-text);}
-.atlas-automation-card-head>div{flex:1;min-width:0;}
-.atlas-automation-card-head strong{font:650 15px/1.3 Urbanist,sans-serif;display:block;color:var(--atlas-text);overflow-wrap:anywhere;}
-.atlas-automation-card-head small,.atlas-auto-meta{display:block;font:500 12px/1.4 Urbanist,sans-serif;color:var(--atlas-faint);}
-.atlas-auto-switch{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--atlas-muted);white-space:nowrap;}
-.atlas-automation .atlas-auto-switch input{appearance:none;width:34px;height:20px;border-radius:999px;background:var(--atlas-well);border:1px solid var(--atlas-line-2);position:relative;cursor:pointer;flex:none;}
-.atlas-auto-switch input:checked{background:var(--atlas-pill);}
-.atlas-auto-switch input::after{content:'';position:absolute;top:3px;left:3px;width:12px;height:12px;background:var(--atlas-faint);border-radius:50%;transition:transform .25s cubic-bezier(.22,1,.36,1);}
-.atlas-auto-switch input:checked::after{background:var(--atlas-on-pill);transform:translateX(14px);}
-.atlas-auto-switch input:focus-visible{outline:2px solid var(--atlas-text);outline-offset:3px;}
-.atlas-auto-flow{display:flex;align-items:center;gap:4px;overflow-x:auto;padding:9px 7px;background:var(--atlas-well);border-radius:14px;min-width:0;}
-.atlas-auto-node{display:grid;gap:5px;min-width:102px;max-width:180px;flex:1 0 auto;padding:9px 10px;border:1px solid var(--atlas-line);border-radius:12px;background:var(--atlas-float);}
-.atlas-auto-node small{font:500 11px/1.3 Urbanist,sans-serif;color:var(--atlas-faint);}
-.atlas-auto-node b{font:650 12px/1.3 Urbanist,sans-serif;color:var(--atlas-text);overflow-wrap:anywhere;}
-.atlas-auto-link{height:1px;min-width:16px;flex:1;background:var(--atlas-line-2);}
-.atlas-automation .atlas-automation-grid .rdt-controle{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;border-top:1px solid var(--atlas-line);padding-top:10px;}
-.atlas-automation .btn{border-radius:999px;border-color:var(--atlas-line);background:var(--atlas-glass-2);color:var(--atlas-text);box-shadow:none;font-family:Urbanist,sans-serif;}
-.atlas-automation .btn-acao{background:var(--atlas-pill);color:var(--atlas-on-pill);border-color:transparent;}
-.atlas-automation .prc-modelos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;}
-.atlas-automation .prc-modelo{background:var(--atlas-glass-2);border:1px solid var(--atlas-line);border-radius:18px;padding:15px;color:var(--atlas-text);}
-@media(max-width:700px){.atlas-automation .atlas-automation-grid,.atlas-automation .prc-modelos{grid-template-columns:minmax(0,1fr);}.atlas-connections-shell .atlas-automation{padding:12px;}.atlas-automation-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}.atlas-automation .atlas-automation-grid>li{padding:13px;}}
-@media(prefers-reduced-motion:reduce){.atlas-automation .atlas-automation-grid>li{animation:none;}.atlas-auto-switch input::after{transition:none;}}
+.atlas-connections-shell .atlas-calendar-fields{width:100%;padding:18px;border:1px solid var(--atlas-rim);border-radius:24px;background:var(--atlas-glass);box-shadow:var(--atlas-shadow);color:var(--atlas-text);}
+.atlas-calendar-fields .cab-cabeca{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;}
+.atlas-calendar-fields .prc-explica,.atlas-calendar-fields .cmp-ajuda{font-family:Urbanist,sans-serif;color:var(--atlas-muted);}
+.atlas-calendar-fields .btn{border-radius:999px;border-color:var(--atlas-line);background:var(--atlas-glass-2);color:var(--atlas-text);box-shadow:none;font-family:Urbanist,sans-serif;}
+.atlas-calendar-fields .btn-acao{background:var(--atlas-pill);color:var(--atlas-on-pill);border-color:transparent;}
+@media(max-width:700px){.atlas-connections-shell .atlas-calendar-fields{padding:12px;}}
 .atlas-finance.fin3 .trk-panel-head.trk-jr-toolbar>.trk-inline-actions{flex-shrink:1;min-width:0;max-width:100%;flex-wrap:wrap;}
 .atlas-finance .cli-filters,.atlas-finance .cli-filters-right,.atlas-finance .trk-inline-actions{min-width:0;max-width:100%;flex-wrap:wrap;}
 @media(max-width:600px){.atlas-finance.fin3 .trk-panel-head.trk-jr-toolbar>.trk-inline-actions{flex:1 1 100%;justify-content:flex-start;}.atlas-finance .trk-inline-actions>select{max-width:100%;min-width:0;}.atlas-finance .trk-inline-actions>.trk-period{flex-wrap:wrap;}}
