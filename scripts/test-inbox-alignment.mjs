@@ -16,10 +16,11 @@ try {
   for (const [i,c] of contacts.entries()) {
     if(i!==1)t.legado(unit,db=>db.prepare("INSERT INTO messages(id,contact_id,sender,body,created_at) VALUES (?,?,'client',?,?)").run('alignment_'+i,c.id,'Mensagem ficticia '+i,new Date().toISOString()));
   }
-  await api('/api/conversas/'+contacts[2].id+'/organizacao','PATCH',{starred:true});
   browser=await chromium.launch(process.platform==='win32'?{channel:'chrome',headless:true}:{headless:true});
   const failures=[];
   for(const [width,theme] of [[1440,'light'],[1024,'light'],[390,'light'],[320,'dark']]){
+    const state=(await api('/api/conversas/'+contacts[2].id+'/organizacao','PATCH',{starred:true,read:false})).conversation;
+    assert.equal(state.unread,true);assert.equal(state.starred,true);
     const context=await browser.newContext({baseURL:t.base,viewport:{width,height:900}});
     await context.route('**/*',r=>new URL(r.request().url()).origin===t.base?r.continue():r.abort());
     await context.addCookies(t.api.cookies().split('; ').filter(Boolean).map(p=>{const i=p.indexOf('=');return {name:p.slice(0,i),value:p.slice(i+1),url:t.base}}));
@@ -52,6 +53,7 @@ try {
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'no page overflow');
     await list.locator('.fio-item').filter({hasText:names[2]}).click();
     await expect(page.getByRole('region',{name:'Mensagens'}).getByText('Mensagem ficticia 2')).toBeVisible();
+    await expect.poll(async()=>(await api('/api/conversas/organizacao')).conversations.find(c=>c.contactId===contacts[2].id).unread).toBe(false);
     assert.deepEqual(errors,[]);
     await context.close();
   }
