@@ -31,15 +31,22 @@ editarNumero(one,{claraPilotMode:'assisted'});
 setSettingDaUnidade('auto_reply_rules',{enabled:true,aiFallback:true,aiDebounceSec:1,welcome:{enabled:false},away:{enabled:false},keywords:[]});
 await turn(one,'Ola','556600001004');editarNumero(one,{claraPilotMode:'off'});
 await new Promise(resolve=>setTimeout(resolve,1400));assert.equal(sent.length,2,'disabled debounce cannot send');
+editarNumero(one,{claraPilotMode:'assisted'});await turn(one,'Ola','556600001005');
+editarNumero(one,{claraPilotMode:'off'});db.prepare('UPDATE contacts SET wa_numero_id=? WHERE phone=?').run(two,'556600001005');
+await new Promise(resolve=>setTimeout(resolve,1400));assert.equal(sent.length,2,'captured A stays off even if contact now points to B');
+editarNumero(one,{claraPilotMode:'assisted'});await turn(one,'Ola','556600001006');editarNumero(one,{claraPilotMode:'off'});
+await turn(two,'Ola','556600001006');await new Promise(resolve=>setTimeout(resolve,1400));assert.equal(sent.length,2,'mixed pending origin requires human review');
+assert.ok(db.prepare("SELECT ai_paused_until FROM contacts WHERE phone=?").get('556600001006').ai_paused_until);
 model.desligar();
 console.log('PASS Clara pilot off, unrelated number, opt-in, kill during generation, no order');
 
 const {startTestServer}=await import('./lib/servidor-de-teste.mjs');
-const t=await startTestServer({env:{ZAPFLOW_SEED_EXAMPLES:'0'}});
+const {fileURLToPath}=await import('node:url');
+const t=await startTestServer({env:{ZAPFLOW_SEED_EXAMPLES:'0',ZAPFLOW_WA_WORKER:fileURLToPath(new URL('./lib/wa-worker-falso.mjs',import.meta.url))}});
 try {
   const primary=(await t.api('/api/rede')).json.unidadeAtual.id;
   const other=(await t.api('/api/rede/empresas',{method:'POST',body:{nome:'Fixture outra',unidade:{nome:'Outra'}}})).json.unidade.id;
-  const create=(await t.api('/api/whatsapp/numeros',{method:'POST',headers:{'x-zapflow-unidade':primary},body:{nome:'Piloto',cor:'#123456',provedor:'baileys'}})).json.numero;
+  const create=(await t.api('/api/whatsapp/numeros',{method:'POST',headers:{'x-zapflow-unidade':primary},body:{nome:'Piloto',cor:'#123456',provedor:'baileys',claraPilotMode:'assisted'}})).json.numero;
   assert.equal(create.claraPilotMode,null);
   const patch=(api,unit,mode)=>api('/api/whatsapp/numeros/'+create.id,{method:'PATCH',headers:{'x-zapflow-unidade':unit},body:{claraPilotMode:mode}});
   assert.equal((await patch(t.api,primary,'off')).json.numero.claraPilotMode,'off');
@@ -51,6 +58,18 @@ try {
   assert.equal((await patch(restricted,primary,'assisted')).status,403);
   assert.equal((await patch(t.api,primary,'assisted')).json.numero.claraPilotMode,'assisted');
   assert.equal((await patch(t.api,primary,'invalid')).status,400);
+  assert.equal((await patch(t.api,primary,'off')).status,200);
+  const headers={'x-zapflow-unidade':primary};
+  assert.equal((await t.api('/api/whatsapp/numeros/'+create.id+'/conectar',{method:'POST',headers})).status,200);
+  const poll=async fn=>{ for(let i=0;i<100;i++){const x=await fn(); if(x)return x;await new Promise(r=>setTimeout(r,60));} assert.fail('fixture timeout');};
+  await poll(async()=> (await t.api('/api/whatsapp/numeros',{headers})).json.numeros.find(n=>n.id===create.id)?.status==='connected');
+  const cmd=body=>t.api('/api/_teste/wa/'+create.id,{method:'POST',headers,body});
+  await cmd({tipo:'teste_receber',telefone:'5531911110111',texto:'Ola',nome:'Fixture Manual'});
+  const contact=await poll(async()=> (await t.api('/api/contacts',{headers})).json.find(c=>c.phone==='5531911110111'));
+  assert.equal((await cmd({tipo:'teste_envios'})).json.envios.length,0);
+  const manual=await t.api('/api/contacts/'+contact.id+'/send',{method:'POST',headers,body:{text:'Atendimento humano fixture'}});
+  assert.equal(manual.json.sent,true);
+  assert.ok((await cmd({tipo:'teste_envios'})).json.envios.some(e=>e.texto==='Atendimento humano fixture'));
   console.log('PASS Clara pilot authenticated configuration, restricted operator and other unit refused');
 } finally {t.stop();}
 

@@ -4,14 +4,14 @@ import { scheduleBackground, runBackground } from './shutdown.mjs';
 // (palavra-chave, boas-vindas, fora do horário) e, se nada bater, a IA.
 import { db, getSetting, setSetting, uid, unidadeAtualId, naUnidade } from './db.mjs';
 import { processIncomingMessage } from './ai.mjs';
-import { numberAutomationAllowed } from './clara-pilot.mjs';
+import { claraPilotMode, numberAutomationAllowed } from './clara-pilot.mjs';
 import { classifyScopeReview, reviewInbound, scopeReviewContinuation, isScopeReviewPause, pauseForScopeReview } from './scope-review.mjs';
 import { contatoPorTelefone } from './telefone.mjs';
 import { claimApprovalContinuation, consumeApproval, getApproval, markContinuation, requireApprovalRecovery } from './human-approval.mjs';
 import { finishOperationalSend, operationalGuardrailBlock, reserveOperationalSend, waitOperationalSpacing } from './operational-guardrails.mjs';
 import { listCatalogProducts } from './catalog-v3.mjs';
 import { nextOrderChecklistReply, pickupAddressInquiry } from './ai-order-checklist.mjs';
-import { claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraCancellationForReview } from './clara-order-runtime.mjs';
+import { claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraCancellationForReview, pauseClaraReview } from './clara-order-runtime.mjs';
 
 const FUSO = 'America/Sao_Paulo';
 
@@ -226,9 +226,17 @@ function lastAnsweredRow(contactId, fromRowid = 0) {
 }
 
 /** Devolve a conversa para a automação. */
+function lastClientNumero(contactId) {
+  return db.prepare("SELECT json_extract(meta_json,'$.numeroId') id FROM messages WHERE contact_id=? AND sender='client' ORDER BY rowid DESC LIMIT 1").get(contactId)?.id || null;
+}
+function mixedPilotOrigins(contactId) {
+  const rows=db.prepare(`SELECT DISTINCT json_extract(meta_json,'$.numeroId') id FROM messages WHERE contact_id=? AND sender='client'
+    AND COALESCE(json_extract(meta_json,'$.simulated'),0)=0 AND rowid>COALESCE((SELECT MAX(rowid) FROM messages WHERE contact_id=? AND sender IN ('ai','human') AND json_extract(meta_json,'$.sent')=1),0)`).all(contactId,contactId);
+  return rows.length>1 && rows.some(r=>claraPilotMode(r.id)!==null);
+}
 export function resumeAutomation(contactId) {
   const lastClient = db.prepare("SELECT json_extract(meta_json,'$.simulated') simulated FROM messages WHERE contact_id=? AND sender='client' ORDER BY rowid DESC LIMIT 1").get(contactId);
-  if (!lastClient?.simulated && !claraHomologationUnitSelected() && !numberAutomationAllowed(contactId)) return {scopeReviewBlocked:true,reason:'Automacao desligada neste numero.'};
+  if (!lastClient?.simulated && !claraHomologationUnitSelected() && (mixedPilotOrigins(contactId) || !numberAutomationAllowed(contactId,lastClientNumero(contactId)))) return {scopeReviewBlocked:true,reason:'Automacao desligada neste numero.'};
   const resumedAt = new Date().toISOString();
   const pendingCancellation = db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND sender='note'
     AND json_extract(meta_json,'$.claraCancellationReview')=1 AND rowid > COALESCE((SELECT MAX(rowid) FROM messages
@@ -347,7 +355,7 @@ const aiGenerationInFlight = new Set();
 const aiPending = new Map();
 const checklistFollowups = new Map();
 
-export function scheduleChecklistFollowup(contactId, send, { simulated = false } = {}) {
+export function scheduleChecklistFollowup(contactId, send, { simulated = false, numeroId = lastClientNumero(contactId) } = {}) {
   const key = `${unidadeAtualId()}:${contactId}`;
   clearTimeout(checklistFollowups.get(key)?.timer);
   const clients = db.prepare("SELECT rowid, body, meta_json FROM messages WHERE contact_id = ? AND sender = 'client' ORDER BY rowid").all(contactId);
@@ -369,7 +377,7 @@ export function scheduleChecklistFollowup(contactId, send, { simulated = false }
     if (checklistFollowups.get(key)?.anchor !== anchor) return;
     checklistFollowups.delete(key);
     const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
-    if (!contact || latestMessageRow(contactId) !== anchor || isAutomationPaused(contact) || (!simulated && !numberAutomationAllowed(contactId))) return;
+    if (!contact || latestMessageRow(contactId) !== anchor || isAutomationPaused(contact) || (!simulated && !numberAutomationAllowed(contactId,numeroId))) return;
     if (db.prepare("SELECT 1 FROM messages WHERE contact_id = ? AND rowid > ? AND sender IN ('client', 'human', 'ai') LIMIT 1").get(contactId, anchor)) return;
     const id = uid('msg');
     const now = new Date().toISOString();
@@ -382,7 +390,7 @@ export function scheduleChecklistFollowup(contactId, send, { simulated = false }
       const refreshed = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
       if (delayedBlock) result = (recordGuardrailBlock(contactId, delayedBlock, id), { sent: false, reason: delayedBlock.message, blockedBy: delayedBlock.id });
       else if (latestMessageRow(contactId) !== followupRow || isAutomationPaused(refreshed)) result = { sent: false, reason: 'Follow-up cancelado: a conversa mudou ou foi pausada.', blockedBy: 'stale' };
-      else result = await sendSafely(send, question, refreshed, { ai: true, messageId: id });
+      else result = await sendSafely(send, question, refreshed, { ai: true, messageId: id, numeroId });
     }
     if (!simulated) recordSendResult(id, result);
   }, 12_000);
@@ -405,7 +413,9 @@ async function replyWithAi(contactId, text, send, options = {}) {
     return { scheduled: true, replyText: null };
   }
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
-  if (isAutomationPaused(contact) || (!options.simulated && !numberAutomationAllowed(contactId))) return null;
+  const numeroId = options.numeroId || lastClientNumero(contactId) || contact?.wa_numero_id;
+  if (isAutomationPaused(contact) || (!options.simulated && !numberAutomationAllowed(contactId,numeroId))) return null;
+  if (!options.simulated && mixedPilotOrigins(contactId)) return pauseClaraReview(contactId,'Mensagens em numeros diferentes exigem revisao da equipe.');
   const initialBlock = operationalGuardrailBlock(contact, { ai: true, simulated: options.simulated === true });
   if (initialBlock) { recordGuardrailBlock(contactId, initialBlock); return { blocked: true, reason: initialBlock.message, blockedBy: initialBlock.id }; }
   const ticket = aiTurn.get(key) || 0;
@@ -435,9 +445,9 @@ async function replyWithAi(contactId, text, send, options = {}) {
         ? (recordGuardrailBlock(contactId, delayedBlock, reply.messageId), { sent: false, reason: delayedBlock.message, blockedBy: delayedBlock.id })
         : !current() && !finalHandoffIsCurrent()
           ? (recordGuardrailBlock(contactId, { id: 'stale', message: 'Resposta descartada: conversa atualizada antes do envio.' }, reply.messageId), { sent: false, reason: 'Resposta obsoleta.', blockedBy: 'stale' })
-          : await sendSafely(send, reply.replyText, contact, { ai: true, simulated: options.simulated === true, messageId: reply.messageId });
+          : await sendSafely(send, reply.replyText, contact, { ai: true, simulated: options.simulated === true, messageId: reply.messageId, numeroId });
       recordSendResult(reply.messageId, sent);
-      if (Boolean(sent.sent ?? sent.sentViaWhatsApp) && !reply?.handoffToHuman) scheduleChecklistFollowup(contactId, send, { simulated: options.simulated === true });
+      if (Boolean(sent.sent ?? sent.sentViaWhatsApp) && !reply?.handoffToHuman) scheduleChecklistFollowup(contactId, send, { simulated: options.simulated === true, numeroId });
       if (approvalId) {
         if (Boolean(sent.sent ?? sent.sentViaWhatsApp)) consumeApproval(approvalId, reply.messageId);
         else if (sent.ambiguous) {
@@ -474,7 +484,9 @@ export async function resumePendingAutomation(contactId, resumed, send) {
       : await processIncomingMessage(contactId, resumed.pendingText, { homologation, contextFromRowid: resumed.contextFromRowid, excludeMessageIds: resumed.excludeMessageIds });
     return { resumed: Boolean(reply?.replyText || reply?.scheduled), simulated: true, scheduled: Boolean(reply?.scheduled), messageId: reply?.messageId || null, aiFailed: reply?.aiFailed || null };
   }
-  const reply = await replyWithAi(contactId, resumed.pendingText, send, {
+  const numeroId = lastClientNumero(contactId);
+  const reply = await replyWithAi(contactId, resumed.pendingText, text=>send(text,numeroId), {
+    numeroId,
     resumeText: resumed.pendingText,
     contextFromRowid: resumed.contextFromRowid,
     excludeMessageIds: resumed.excludeMessageIds,
@@ -538,7 +550,8 @@ export async function retryFailedAiTurn(contactId, failureMessageId, send, { aut
   const simulated = clientMeta.simulated === true || claraHomologationUnitSelected();
   const homologation = claraHomologationUnitSelected();
   if (homologation && !claraHomologationAllowed()) return {ok:false,blocked:true,error:'Revisão do atendimento necessária.'};
-  if (!simulated && !numberAutomationAllowed(contactId,clientMeta.numeroId)) return {ok:false,blocked:true,error:'Automacao desligada neste numero.'};
+  const numeroId = clientMeta.numeroId || lastClientNumero(contactId) || contact.wa_numero_id;
+  if (!simulated && (mixedPilotOrigins(contactId) || !numberAutomationAllowed(contactId,numeroId))) return {ok:false,blocked:true,error:'Automacao desligada neste numero.'};
   if (automatic && !simulated && (!getAutoReplyConfig().aiFallback || !clientMeta.numeroId)) {
     db.prepare("UPDATE messages SET meta_json = json_remove(meta_json, '$.retryAt') WHERE id = ?").run(failure.id);
     return { ok: false, error: 'A equipe precisa revisar este canal antes de retomar.' };
@@ -564,7 +577,7 @@ export async function retryFailedAiTurn(contactId, failureMessageId, send, { aut
         recordGuardrailBlock(contactId, blocked, failure.id);
         return { ok: false, blocked: Boolean(delayedBlock), stale: !delayedBlock, error: blocked.message };
       }
-      const resent = await sendSafely(send, failure.body, contact, { ai: true, messageId: failure.id });
+      const resent = await sendSafely(text=>send(text,contact,numeroId), failure.body, contact, { ai: true, messageId: failure.id, numeroId });
       recordSendResult(failure.id, resent);
       if (Boolean(resent.sent ?? resent.sentViaWhatsApp)) {
         consumeApproval(approvalId, failure.id);
@@ -593,7 +606,7 @@ export async function retryFailedAiTurn(contactId, failureMessageId, send, { aut
       recordGuardrailBlock(contactId, blocked, reply.messageId);
       return { ok: false, blocked: Boolean(delayedBlock), stale: !delayedBlock, error: blocked.message };
     }
-    const sent = await sendSafely(text => send(text, contact, clientMeta.numeroId), reply.replyText, contact, { ai: true, messageId: reply.messageId, numeroId:clientMeta.numeroId });
+    const sent = await sendSafely(text => send(text, contact, numeroId), reply.replyText, contact, { ai: true, messageId: reply.messageId, numeroId });
     recordSendResult(reply.messageId, sent);
     if (approvalId && Boolean(sent.sent ?? sent.sentViaWhatsApp)) consumeApproval(approvalId, reply.messageId);
     if (approvalId && sent.ambiguous) { requireApprovalRecovery(approvalId, reply.messageId); return { ok: false, ambiguous: true, error: 'A entrega ficou incerta; confirme a conversa antes de tentar novamente.' }; }
@@ -630,7 +643,9 @@ export async function continueAfterHumanApproval(approvalId, send) {
   const homologation = claraHomologationUnitSelected();
   if (homologation && !claraHomologationAllowed()) return {ok:false,blocked:true};
   if (!claimApprovalContinuation(approval.id)) return { ok: false, stale: true, error: 'A autorização já foi usada ou está sendo processada.' };
-  const reply = await replyWithAi(approval.contactId, '', send, { approvalId: approval.id, homologation, simulated:homologation });
+  const numeroId = lastClientNumero(approval.contactId) || contact.wa_numero_id;
+  if (!homologation && (mixedPilotOrigins(approval.contactId) || !numberAutomationAllowed(approval.contactId,numeroId))) {markContinuation(approval.id,'blocked');return {ok:false,blocked:true};}
+  const reply = await replyWithAi(approval.contactId, '', text=>send(text,numeroId), { numeroId, approvalId: approval.id, homologation, simulated:homologation });
   return { ok: Boolean(reply?.replyText), scheduled: Boolean(reply?.scheduled), messageId: reply?.messageId || null, aiFailed: reply?.aiFailed || null };
 }
 
@@ -780,6 +795,8 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   if (scopeReview?.alreadyPaused) return { contactId: contact.id, paused: true };
   if (pauseClaraCancellationForReview(contact.id, inboundId, body, homologation)) return { contactId: contact.id, paused: true, cancellationReview: true };
 
+  if (!homologation && mixedPilotOrigins(contact.id)) return pauseClaraReview(contact.id,'Mensagens em numeros diferentes exigem revisao da equipe.');
+
   // O cliente respondeu algo que o sistema perguntou (aprovação, aceite, nota): registra antes de qualquer automação.
   // Vale mesmo com um atendente na conversa: é a decisão do cliente, não uma conversa.
   for (const fn of interpretes) {
@@ -795,7 +812,7 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
       db.prepare("INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'ai', 'ZapFlow', ?, ?, ?)").run(
         mid, contact.id, r.resposta, JSON.stringify({ automatica: true, resposta: r.tipo, ...(homologation ? {simulated:true} : {}) }), new Date().toISOString()
       );
-      if (!homologation) recordSendResult(mid, await sendSafely(send, r.resposta, contact, { messageId: mid }));
+      if (!homologation) recordSendResult(mid, await sendSafely(send, r.resposta, contact, { messageId: mid, numeroId }));
     }
     return { contactId: contact.id, respostaAoSistema: r.tipo };
   }
@@ -819,7 +836,7 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
     db.prepare(
       "INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'ai', 'Resposta automática', ?, ?, ?)"
     ).run(ruleMsgId, contact.id, rule.text, JSON.stringify({ automatica: true, regra: rule.kind, ...(homologation ? {simulated:true} : {}) }), new Date().toISOString());
-    if (!homologation) recordSendResult(ruleMsgId, await sendSafely(send, rule.text, contact, { messageId: ruleMsgId }));
+    if (!homologation) recordSendResult(ruleMsgId, await sendSafely(send, rule.text, contact, { messageId: ruleMsgId, numeroId }));
     // Boas-vindas não bloqueia a IA; palavra-chave e fora do horário sim.
     if (rule.kind !== 'boas-vindas') return { contactId: contact.id, rule };
   }
@@ -827,10 +844,10 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   if (cfg.aiFallback && aiCfg.autoReply !== false) {
     const waitMs = Math.max(0, Number(cfg.aiDebounceSec) || 0) * 1000;
     if (waitMs > 0) {
-      scheduleAiReply(contact.id, body, send, waitMs, { imageDataUrl,homologation,simulated:homologation });
+      scheduleAiReply(contact.id, body, send, waitMs, { imageDataUrl,numeroId,homologation,simulated:homologation });
       return { contactId: contact.id, rule, aiScheduled: true };
     }
-    const reply = await replyWithAi(contact.id, body, send, { imageDataUrl,homologation,simulated:homologation });
+    const reply = await replyWithAi(contact.id, body, send, { imageDataUrl,numeroId,homologation,simulated:homologation });
     return { contactId: contact.id, rule, ai: Boolean(reply?.replyText), ...(homologation ? {aiReply:reply} : {}), ...(reply?.reviewRequired || reply?.handoffToHuman && homologation ? {paused:true,reviewRequired:Boolean(reply?.reviewRequired)} : {}) };
   }
   return { contactId: contact.id, rule };

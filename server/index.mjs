@@ -589,10 +589,10 @@ registerWhatsAppWebhookRoutes(app, {
 registerNumerosRoutes(app);
 registerAtendimentoRoutes(app);
 registerHumanApprovalRoutes(app, {
-  continueApproval: (approval) => continueAfterHumanApproval(approval.id, (text) => {
+  continueApproval: (approval) => continueAfterHumanApproval(approval.id, (text, numeroId) => {
     const contact = db.prepare('SELECT phone, wa_numero_id FROM contacts WHERE id = ?').get(approval.contactId);
     if (!contact) return { sent: false, reason: 'Contato não encontrado.' };
-    return sendWhatsAppText(contact.phone, text, { typing: false, numeroId:contact.wa_numero_id });
+    return sendWhatsAppText(contact.phone, text, { typing: false, numeroId:numeroId || contact.wa_numero_id });
   }),
 });
 registerSetoresRoutes(app);
@@ -1496,8 +1496,8 @@ app.post('/api/contacts/:id/automation', async (req, res) => {
   }
   let continuation = null;
   if (resumed.pendingText) {
-    continuation = await resumePendingAutomation(contact.id, resumed, async (text) => {
-      const result = await sendWhatsAppText(contact.phone, text, { typing: false, numeroId:contact.wa_numero_id });
+    continuation = await resumePendingAutomation(contact.id, resumed, async (text, numeroId) => {
+      const result = await sendWhatsAppText(contact.phone, text, { typing: false, numeroId:numeroId || contact.wa_numero_id });
       return { ...result, sent: Boolean(result.sent ?? result.sentViaWhatsApp) };
     });
   }
@@ -2303,10 +2303,10 @@ const mainServer = app.listen(PORT, HOST, () => {
         retomarNumerosDaUnidade(unidadeId);
         runBackground(() => naUnidade(unidadeId, async () => {
           for (const approval of recoverInterruptedApprovals()) {
-            await continueAfterHumanApproval(approval.id, (text) => {
+            await continueAfterHumanApproval(approval.id, (text, numeroId) => {
               const contact = db.prepare('SELECT phone, wa_numero_id FROM contacts WHERE id = ?').get(approval.contactId);
               if (!contact) return { sent: false, reason: 'Contato não encontrado.' };
-              return sendWhatsAppText(contact.phone, text, { typing: false, numeroId:contact.wa_numero_id });
+              return sendWhatsAppText(contact.phone, text, { typing: false, numeroId:numeroId || contact.wa_numero_id });
             });
           }
         }));
