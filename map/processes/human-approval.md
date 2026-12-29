@@ -15,6 +15,6 @@ Após decisão válida, `continueAfterHumanApproval` reivindica uma única conti
 
 ## Limites e dependências
 
-Não há resolução aproximada por nome: IDs inventados, inexistentes ou ausentes na base da unidade são rejeitados. IDs internos são filtrados da saída antes do envio ao cliente. Os locks de geração/retry continuam locais ao processo, conforme documentado no mapa de LLM Resilience; a persistência de aprovações reduz riscos após reinício, mas não substitui coordenação distribuída.
+Não há resolução aproximada por nome: IDs inventados, inexistentes ou ausentes na base da unidade são rejeitados. IDs internos são filtrados da saída antes do envio ao cliente. Na entrada, somente referências estruturais de aprovação da unidade e do contato, e produto de desconto confirmado no catálogo ativo, preservam seus IDs exatos; texto livre e referências não verificadas continuam mascarados. Os locks de geração/retry continuam locais ao processo, conforme documentado no mapa de LLM Resilience; a persistência de aprovações reduz riscos após reinício, mas não substitui coordenação distribuída.
 
 **Arquivos principais.** `server/human-approval.mjs`, `server/ai.mjs`, `server/inbound.mjs`, `server/index.mjs`, `server/permissoes.mjs`, `server/alcance.mjs`, `src/App.tsx`, `src/types.ts`, `src/styles.css` e os testes `scripts/test-human-approval.mjs`/`scripts/test-human-approval-adversarial.mjs`.
