@@ -246,6 +246,33 @@ export function claraCardState(orderId) {
   catch { return {cardCaptured:false,cardReview:true}; }
 }
 
+export function claraSignalConfirmed(orderId, card = claraCardState(orderId)) {
+  const intent = intentFor(orderId);
+  if (!intent) return null;
+  if (card.cardReview) return false;
+  if (card.cardCaptured) return Boolean(intent.provider_payment_id);
+  const settledProvider = intent.provider === 'simulated'
+    ? intent.billing_type === 'PIX' && intent.payment_reference === 'simulated:' + intent.reference
+    : intent.provider === 'asaas_sandbox' && Boolean(intent.provider_payment_id)
+      && intent.provider_status === 'RECEIVED' && intent.payment_reference === 'asaas_sandbox:' + intent.provider_payment_id;
+  if (intent.status !== 'confirmed' || !intent.confirmed_at || !intent.confirmed_by || !settledProvider) return false;
+  const order = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+  const entry = db.prepare("SELECT * FROM fin_entries WHERE id=? AND order_id=? AND origin_type='order' AND origin_ref_id=?").get(intent.entry_id,orderId,orderId);
+  let terms = {}; try { terms = JSON.parse(order?.payment_terms_json || '{}'); } catch { return false; }
+  if (!order || order.customer_origin !== 'Homologação Clara' || !order.client_request_id?.startsWith('clara_') ||
+      !entry || !['partial','paid','overdue'].includes(entry.status) || entry.currency !== 'BRL' || entry.refunded_cents !== 0 ||
+      Math.round(Number(order.total_amount)*100) !== intent.total_cents || entry.amount_cents-entry.discount_cents !== intent.total_cents ||
+      terms?.kind !== 'upfront_50' || order.deposit_required_cents !== intent.amount_cents ||
+      intent.amount_cents !== Math.ceil(intent.total_cents/2) || entry.paid_cents < intent.amount_cents) return false;
+  if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND created_at>=? AND json_extract(meta_json,'$.claraCancellationReview')=1").get(order.contact_id,intent.created_at)) return false;
+  const source = intent.provider === 'asaas_sandbox' ? 'Asaas Sandbox' : 'Pix simulado';
+  const receipts = db.prepare("SELECT * FROM fin_entry_payments WHERE entry_id=? AND kind='payment' AND note=?")
+    .all(intent.entry_id,'[TESTE] '+source+': '+intent.payment_reference);
+  return receipts.length === 1 && receipts[0].amount_cents === intent.amount_cents &&
+    receipts[0].method === (intent.billing_type === 'CREDIT_CARD' ? 'credito' : 'pix') &&
+    receipts[0].paid_at === intent.confirmed_at && receipts[0].created_by === 'clara-pix-' + intent.provider + ':' + intent.confirmed_by;
+}
+
 const sandboxPending = new Set(['PENDING','OVERDUE','CONFIRMED']);
 
 function acceptSandboxPayment(orderId, payment, actor) {

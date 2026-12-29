@@ -1,6 +1,6 @@
 import { db, aoAbrirUnidade, uid } from './db.mjs';
 import { registerEntryPayment, registerEntryRefund } from './finance-v3.mjs';
-import { claraCardState, claraPixRequestAllowed, readClaraPixIntent, confirmClaraPixSimulation, syncClaraAsaasSandbox, readClaraAsaasSandboxQr, confirmClaraAsaasSandboxTest } from './clara-pix-homologation.mjs';
+import { claraCardState, claraSignalConfirmed, claraPixRequestAllowed, readClaraPixIntent, confirmClaraPixSimulation, syncClaraAsaasSandbox, readClaraAsaasSandboxQr, confirmClaraAsaasSandboxTest } from './clara-pix-homologation.mjs';
 const toCents = (value) => Math.round(Number(value || 0) * 100);
 
 const TERMS = new Set(['upfront_50', 'upfront_100', 'delivery_100', 'custom']);
@@ -104,6 +104,9 @@ export function assertProductionAuthorized(orderId, toStage) {
   let terms = {}; try { terms = JSON.parse(order?.payment_terms_json || '{}') || {}; } catch {}
   const card = claraCardState(orderId);
   if (card.cardReview) throw Object.assign(new Error('Produção bloqueada: cartão em revisão humana.'), {statusCode:409,code:'CARD_REVIEW'});
+  const claraSignal = claraSignalConfirmed(orderId, card);
+  if (claraSignal === false) throw Object.assign(new Error('Produção bloqueada: o sinal automático exige confirmação do pagamento ou revisão humana.'), { statusCode: 409, code: 'DEPOSIT_REQUIRED' });
+  if (claraSignal === true) return orderFinancialSummary(orderId);
   if (terms.kind === 'delivery_100') return orderFinancialSummary(orderId);
   const governed = Number(order?.payment_policy_enforced || 0) === 1 || TERMS.has(terms.kind);
   if (!governed) return orderFinancialSummary(orderId);
@@ -118,6 +121,7 @@ export function authorizeProductionException(orderId, { actor = 'owner', actorRo
   if (!['owner', 'gestor', 'admin'].includes(String(actorRole).toLowerCase())) throw Object.assign(new Error('Apenas gestor ou dono pode autorizar a produção.'), { statusCode: 403 });
   const text = String(reason || '').trim(); if (!text) throw Object.assign(new Error('Motivo da exceção é obrigatório.'), { statusCode: 400 });
   if (!db.prepare('SELECT 1 FROM orders WHERE id=?').get(orderId)) throw Object.assign(new Error('Pedido não encontrado.'), { statusCode: 404 });
+  if (claraSignalConfirmed(orderId) === false) throw Object.assign(new Error('Produção bloqueada: o sinal automático exige confirmação do pagamento ou revisão humana.'), { statusCode: 409, code: 'DEPOSIT_REQUIRED' });
   const id = uid('opex');
   db.prepare('INSERT INTO order_production_exceptions (id, order_id, actor, reason, created_at, active) VALUES (?, ?, ?, ?, ?, 1)').run(id, orderId, actor, text, new Date().toISOString());
   return orderFinancialSummary(orderId);

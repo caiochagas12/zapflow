@@ -982,7 +982,15 @@ export async function processIncomingMessage(contactId, text, { live = false, op
 
   const products = listCatalogProducts();
   const agents = db.prepare('SELECT * FROM agents WHERE active = 1').all();
-  const excluded = Array.isArray(excludeMessageIds) ? excludeMessageIds.filter(Boolean).map(String) : [];
+  const reviewedExclusions = db.prepare(`
+    SELECT skipped.value AS id FROM messages review, json_each(review.meta_json,'$.scopeReviewExcludedMessageIds') skipped
+      WHERE review.contact_id=? AND review.sender='note' AND json_extract(review.meta_json,'$.scopeReviewResolved')=1
+    UNION
+    SELECT source.id FROM messages review JOIN messages source ON source.rowid=json_extract(review.meta_json,'$.contextFromRowid')
+      WHERE review.contact_id=? AND review.sender='note' AND json_extract(review.meta_json,'$.scopeReviewResolved')=1
+        AND source.contact_id=review.contact_id AND source.sender='client'
+  `).all(contactId,contactId).map(row=>row.id);
+  const excluded = [...new Set([...(Array.isArray(excludeMessageIds) ? excludeMessageIds.filter(Boolean).map(String) : []),...reviewedExclusions])];
   const exclusionSql = excluded.length ? ` AND id NOT IN (${excluded.map(() => '?').join(',')})` : '';
   const rawHistory = Number.isSafeInteger(Number(contextFromRowid)) && Number(contextFromRowid) > 0
     ? [

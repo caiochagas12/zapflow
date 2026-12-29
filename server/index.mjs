@@ -101,6 +101,7 @@ import { applyOrderStockLifecycle, createCatalogProduct } from './catalog-v3.mjs
 import { insertOrderLines, listOrderLines, normalizeOrderItems, ordersWithLines, syncLegacyOrderAggregate } from './order-lines.mjs';
 import { instantiateProductionChecklists, productionSummary, registerProductionRoutes, validateProductionCompletion } from './production-workflow.mjs';
 import { assertProductionAuthorized, initializeOrderPaymentTerms, refreshOrderPaymentTerms, orderWithFinancialAccess, registerOrderFinancialRoutes } from './order-financial-workflow.mjs';
+import { recheckClaraProductionNotices } from './clara-production-notice.mjs';
 import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { persistOrder } from './persist-order.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
@@ -1492,7 +1493,13 @@ app.post('/api/contacts/:id/automation', async (req, res) => {
       return { ...result, sent: Boolean(result.sent ?? result.sentViaWhatsApp) };
     });
   }
-  res.json({ ok: true, aiPausedUntil: db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(contact.id).ai_paused_until, resumedTurn: Boolean(continuation?.resumed), simulated: Boolean(continuation?.simulated), aiFailed: continuation?.aiFailed || null });
+  const pausedUntil = db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(contact.id).ai_paused_until;
+  let productionNoticeError = null;
+  if (!pausedUntil && claraHomologationFor(req) && (!resumed.pendingText || (continuation?.resumed && !continuation.scheduled && !continuation.aiFailed))) {
+    try { recheckClaraProductionNotices(contact.id); }
+    catch { productionNoticeError = 'Não foi possível registrar o aviso interno de produção; a equipe deve conferir o pedido.'; }
+  }
+  res.json({ ok: true, aiPausedUntil: pausedUntil, resumedTurn: Boolean(continuation?.resumed), simulated: Boolean(continuation?.simulated), aiFailed: continuation?.aiFailed || null, ...(productionNoticeError ? { productionNoticeError } : {}) });
 });
 
 app.post('/api/contacts/:id/ai-retry', async (req, res) => {

@@ -134,6 +134,32 @@ try {
   assert.doesNotMatch(a.reply,/\[TESTE\]|simulad|Sandbox/i);
   const { assertProductionAuthorized }=await import('../server/order-financial-workflow.mjs');
   assert.throws(()=>naUnidade(unit,()=>assertProductionAuthorized(a.order.id,'em_producao')),/sinal/);
+  const { authorizeProductionException, setOrderPaymentTerms }=await import('../server/order-financial-workflow.mjs');
+  const gateCase=process.argv.find(arg=>arg.startsWith('--gate-case='))?.split('=')[1];
+  const assertSignalBlocked=(orderId)=>assert.throws(()=>naUnidade(unit,()=>assertProductionAuthorized(orderId,'em_producao')),/sinal|revisão/i);
+  if(!gateCase || gateCase==='exception') {
+    assert.throws(()=>naUnidade(unit,()=>authorizeProductionException(a.order.id,{actor:'fixture',actorRole:'owner',reason:'Justificativa do operador EVAL'})),/sinal|revisão/i);
+    naUnidade(unit,()=>db.prepare('INSERT INTO order_production_exceptions(id,order_id,actor,reason,created_at,active) VALUES(?,?,?,?,?,1)').run('legacy_fixture',a.order.id,'fixture','Exceção histórica',now));
+    assertSignalBlocked(a.order.id);
+    if(gateCase) process.exit(0);
+  }
+  if(!gateCase || gateCase==='terms') {
+    const altered=await createOrder('Termos alterados antes da confirmação');
+    naUnidade(unit,()=>setOrderPaymentTerms(altered.order.id,{kind:'delivery_100'}));
+    assertSignalBlocked(altered.order.id);
+    if(gateCase) process.exit(0);
+  }
+  if(!gateCase || gateCase==='ledger') {
+    const entered=await createOrder('Baixa manual antes da confirmação');
+    const { registerEntryPayment }=await import('../server/finance-v3.mjs');
+    naUnidade(unit,()=>registerEntryPayment(db.prepare("SELECT id FROM fin_entries WHERE origin_type='order' AND origin_ref_id=?").get(entered.order.id).id,{amount_cents:13750,actor:'fixture'}));
+    assert.equal((await financial(entered.order.id)).json.depositOutstandingCents,0);
+    assertSignalBlocked(entered.order.id);
+    naUnidade(unit,()=>registerEntryPayment(db.prepare("SELECT id FROM fin_entries WHERE origin_type='order' AND origin_ref_id=?").get(off.order.id).id,{amount_cents:13750,actor:'fixture'}));
+    assert.doesNotThrow(()=>naUnidade(unit,()=>assertProductionAuthorized(off.order.id,'em_producao')));
+    if(gateCase) process.exit(0);
+    console.log('PASS sinal automático: exceção manual, termos e baixa manual não substituem confirmação.');
+  }
   await textTurn(unit,a.contact,'Já paguei, confira o comprovante.');
   assert.equal((await financial(a.order.id)).json.depositOutstandingCents,13750);
   assert.equal((await simulate(a.order.id,principal)).status,403);
@@ -184,7 +210,25 @@ try {
   naUnidade(unit,()=>pauseClaraReview(a.contact,'Conferência humana do EVAL.'));
   assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);
   assert.deepEqual(ready(a.order.id),[],'revisão pendente não libera aviso');
-  assert.equal((await api('/api/contacts/'+a.contact+'/automation',{unit,method:'POST',body:{paused:false}})).json.aiPausedUntil,null);
+  const paymentProof=naUnidade(unit,()=>db.prepare("SELECT p.id,p.note FROM fin_entry_payments p JOIN clara_pix_intents i ON i.entry_id=p.entry_id WHERE i.order_id=?").get(a.order.id));
+  naUnidade(unit,()=>db.prepare('UPDATE fin_entry_payments SET note=? WHERE id=?').run('Fixture: recibo divergente',paymentProof.id));
+  try {
+    assertSignalBlocked(a.order.id);
+    assert.equal((await api('/api/contacts/'+a.contact+'/automation',{unit,method:'POST',body:{paused:false}})).status,200);
+    assert.deepEqual(ready(a.order.id),[],'retomada não libera aviso com recibo financeiro divergente');
+  } finally {
+    naUnidade(unit,()=>db.prepare('UPDATE fin_entry_payments SET note=? WHERE id=?').run(paymentProof.note,paymentProof.id));
+  }
+  if(gateCase==='notice-receipt') process.exit(0);
+  const resumedNotice=await api('/api/contacts/'+a.contact+'/automation',{unit,method:'POST',body:{paused:false}});
+  assert.equal(resumedNotice.status,200);
+  assert.equal(resumedNotice.json.aiPausedUntil,null);
+  assert.equal(resumedNotice.json.productionNoticeError,undefined);
+  const expectedReady=[{responsavel_id:operator,status:'simulado',user_id:operator}];
+  assert.deepEqual(ready(a.order.id),expectedReady,'retomada reavalia prontidão sem repetir aprovação da arte');
+  assert.equal((await api('/api/contacts/'+a.contact+'/automation',{unit,method:'POST',body:{paused:false}})).status,200);
+  assert.deepEqual(ready(a.order.id),expectedReady,'nova retomada não duplica aviso');
+  if(gateCase==='notice') process.exit(0);
   assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);
   assert.deepEqual(ready(a.order.id),[{responsavel_id:operator,status:'simulado',user_id:operator}],'aviso único simulado ao operador após ambos aprovados');
   assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);

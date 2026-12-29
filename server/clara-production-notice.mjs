@@ -3,6 +3,7 @@ import { redeDb } from './rede.mjs';
 import { alcanceNoModulo, pode, permissoesNaUnidade } from './permissoes.mjs';
 import { criarAviso } from './avisos.mjs';
 import { claraHomologationAllowed } from './clara-order-runtime.mjs';
+import { claraSignalConfirmed } from './clara-pix-homologation.mjs';
 import { artworkTasks, assertProductionAssetsReady } from './order-assets.mjs';
 
 export function recordClaraProductionNotice(orderId) {
@@ -22,7 +23,7 @@ export function recordClaraProductionNotice(orderId) {
   if (card && (provider !== 'asaas_sandbox' || getSettingDaUnidade('clara_card_homologation_enabled',false) !== true)) return false;
   const paid = intent.status === 'confirmed' && Boolean(intent.confirmed_at && intent.payment_reference);
   const captured = card && intent.status === 'pending' && Boolean(intent.captured_at && intent.provider_payment_id) && intent.provider_status === 'CONFIRMED';
-  if (!paid && !captured) return false;
+  if ((!paid && !captured) || claraSignalConfirmed(orderId) !== true) return false;
   const entry = db.prepare("SELECT * FROM fin_entries WHERE id=? AND origin_type='order' AND origin_ref_id=? AND order_id=?").get(intent.entry_id,orderId,orderId);
   const total = Math.round(Number(order.total_amount)*100);
   if (!entry || !['pending','partial','paid','overdue'].includes(entry.status) || entry.currency !== 'BRL' || entry.refunded_cents !== 0 || entry.amount_cents-entry.discount_cents !== total || entry.paid_cents !== (paid ? intent.amount_cents : 0) || intent.total_cents !== total || intent.amount_cents !== Math.ceil(total/2) || order.deposit_required_cents !== intent.amount_cents || JSON.parse(order.payment_terms_json || '{}').kind !== 'upfront_50') return false;
@@ -43,4 +44,21 @@ export function recordClaraProductionNotice(orderId) {
   const notice = db.prepare('SELECT id FROM avisos WHERE chave=?').get(key);
   db.prepare('INSERT INTO avisos_whats(id,aviso_id,user_id,status,motivo,criado_em) VALUES(?,?,?,?,?,?)').run(uid('avw'),notice.id,operator,'simulado','Homologação isolada; nenhum WhatsApp enviado.',new Date().toISOString());
   return true;
+}
+
+export function recheckClaraProductionNotices(contactId) {
+  if (!claraHomologationAllowed()) return 0;
+  const orders = db.prepare("SELECT id FROM orders WHERE contact_id=? AND customer_origin='Homologação Clara' AND op_stage IN ('recebido','preparo','aprovacao','fila_producao')").all(contactId);
+  if (!orders.length) return 0;
+  db.exec('SAVEPOINT clara_production_notice_resume');
+  try {
+    let recorded = 0;
+    for (const order of orders) if (recordClaraProductionNotice(order.id)) recorded++;
+    db.exec('RELEASE clara_production_notice_resume');
+    return recorded;
+  } catch (error) {
+    db.exec('ROLLBACK TO clara_production_notice_resume');
+    db.exec('RELEASE clara_production_notice_resume');
+    throw error;
+  }
 }

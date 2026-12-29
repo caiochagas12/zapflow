@@ -9,7 +9,7 @@ const { pauseForScopeReview } = await import('../server/scope-review.mjs');
 const { classifyScopeReview, scopeReviewContinuation } = await import('../server/scope-review.mjs');
 const { resumeAutomation, resumePendingAutomation } = await import('../server/inbound.mjs');
 const { ligarIaSimulada } = await import('./lib/ia-simulada.mjs');
-ligarIaSimulada();
+const { chamadas: modelRequests } = ligarIaSimulada();
 
 for (const [text, expected] of [
   ['Me explica sobre bitcoin?', /fora do escopo/i],
@@ -166,3 +166,151 @@ assert.ok(db.prepare('SELECT ai_paused_until FROM contacts WHERE id = ?').get(mu
 assert.equal(db.prepare("SELECT COUNT(*) AS count FROM messages WHERE contact_id = ? AND sender = 'ai'").get(mugsAttackId).count, 0);
 
 console.log('Scope review filters flagged messages, resumes only later business turns, and stays paused without a safe continuation.');
+
+const resumeFixture = (id, phone) => {
+  db.prepare("INSERT INTO contacts (id, name, phone, stage, niche, deal_value, dossier_json, last_message_at, created_at) VALUES (?, 'Fixture', ?, 'novo', 'geral', 0, '{}', ?, ?)").run(id,phone,now,now);
+  return (sender, body, meta = {}) => {
+    const messageId = id+'_'+db.prepare('SELECT count(*) n FROM messages WHERE contact_id=?').get(id).n;
+    db.prepare('INSERT INTO messages(id,contact_id,sender,body,meta_json,created_at) VALUES(?,?,?,?,?,?)').run(messageId,id,sender,body,JSON.stringify(meta),now);
+    return messageId;
+  };
+};
+const { pauseAutomation } = await import('../server/inbound.mjs');
+const only = process.argv.find(arg => arg.startsWith('--resume-case='))?.split('=')[1];
+if (!only || only === 'ordinary') for (const simulated of [true,false]) {
+  const id = 'fixture_pending_failed_'+simulated;
+  const add = resumeFixture(id,'55660000001'+Number(simulated));
+  add('client','Quero 15 canecas personalizadas.',{simulated});
+  add('ai','Qual quantidade?',{});
+  add('client','Já tenho a arte pronta.',{simulated});
+  add('ai','Aviso interno: geração falhou.',{aiFailed:true,sent:false});
+  pauseAutomation(id,1);
+  const resumed = resumeAutomation(id);
+  assert.equal(resumed.pendingText,'Já tenho a arte pronta.','aviso técnico não responde ao cliente');
+  const delivered = [];
+  const response = await resumePendingAutomation(id,resumed,async text=>{delivered.push(text);return {sent:true};});
+  assert.equal(response.resumed,true);
+  assert.equal(delivered.length,simulated?0:1);
+  assert.equal(resumeAutomation(id).pendingText,'','uma resposta concluída não deve ser repetida');
+}
+if (!only || only === 'scope') {
+  const scopedId = 'fixture_review_after_failure';
+  const addScoped = resumeFixture(scopedId,'556600000012');
+  addScoped('client','Qual a capital da Austrália?',{simulated:true});
+  assert.equal(pauseForScopeReview(scopedId,'Qual a capital da Austrália?')?.scopeReview,true);
+  addScoped('client','E quanto custa 3 canecas?',{simulated:true});
+  addScoped('ai','Aviso interno: geração falhou.',{aiFailed:true,sent:false});
+  const pendingScoped = resumeAutomation(scopedId);
+  assert.equal(pendingScoped.pendingText,'E quanto custa 3 canecas?','revisão não perde pergunta comercial após aviso técnico');
+  assert.equal((await resumePendingAutomation(scopedId,pendingScoped,async()=>assert.fail('simulação sem envio'))).resumed,true);
+
+}
+if (!only || only === 'mixed') {
+  const mixedId = 'fixture_review_mixed_channel';
+  const addMixed = resumeFixture(mixedId,'556600000013');
+  addMixed('client','Qual a capital da Austrália?',{simulated:true});
+  assert.equal(pauseForScopeReview(mixedId,'Qual a capital da Austrália?')?.scopeReview,true);
+  addMixed('client','Quero 3 canecas.',{simulated:true});
+  addMixed('client','Qual o prazo?',{});
+  const mixedPending = resumeAutomation(mixedId);
+  assert.equal(mixedPending.scopeReviewBlocked,true,'retomada mantém canais separados');
+  assert.equal((await resumePendingAutomation(mixedId,mixedPending,async()=>assert.fail('canais mistos não enviam'))).resumed,false);
+  assert.ok(db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(mixedId).ai_paused_until);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM messages WHERE contact_id=? AND sender='ai'").get(mixedId).n,0);
+}
+if (!only || only === 'ordinary') {
+  const id = 'fixture_delivery_uncertain';
+  const add = resumeFixture(id,'556600000014');
+  add('client','Quero 15 canecas personalizadas.');
+  add('ai','Aviso de entrega incerta.',{aiFailed:true,sent:false,deliveryAmbiguous:true});
+  pauseAutomation(id,1);
+  const resumed = resumeAutomation(id);
+  assert.equal(resumed.pendingText,'','entrega incerta não deve provocar reenvio');
+}
+if (!only || only === 'human') {
+  const id = 'fixture_human_send_failed';
+  const add = resumeFixture(id,'556600000015');
+  add('client','Vocês fazem banner?');
+  add('human','Sim, fazemos.',{sent:false,ambiguous:false});
+  pauseAutomation(id,1);
+  const resumed = resumeAutomation(id);
+  assert.equal(resumed.pendingText,'Vocês fazem banner?','envio humano definitivamente malsucedido não encerra o turno');
+  const delivered = [];
+  assert.equal((await resumePendingAutomation(id,resumed,async text=>{delivered.push(text);return {sent:true};})).resumed,true);
+  assert.equal(delivered.length,1);
+  const ambiguousId = 'fixture_human_send_uncertain';
+  const ambiguous = resumeFixture(ambiguousId,'556600000018');
+  ambiguous('client','Vocês fazem banner?');
+  ambiguous('human','Sim, fazemos.',{sent:false,ambiguous:true});
+  pauseAutomation(ambiguousId,1);
+  assert.equal(resumeAutomation(ambiguousId).pendingText,'','envio humano incerto não autoriza duplicação');
+}
+if (!only || only === 'delivery') for (const uncertain of [false,true]) {
+  const id = 'fixture_resume_delivery_'+uncertain;
+  const add = resumeFixture(id,'55660000001'+(6+Number(uncertain)));
+  add('client','Vocês fazem banner?');
+  pauseAutomation(id,1);
+  const resumed = resumeAutomation(id);
+  let attempts = 0;
+  const response = await resumePendingAutomation(id,resumed,async()=>{attempts++;return {sent:false,ambiguous:uncertain,reason:'Transporte EVAL indisponível'};});
+  assert.equal(attempts,1);
+  assert.equal(response.resumed,false,'texto gerado mas não entregue não pode indicar retomada respondida');
+  const meta = JSON.parse(db.prepare('SELECT meta_json FROM messages WHERE id=?').get(response.messageId).meta_json);
+  assert.equal(meta.sent,false);
+  assert.equal(meta.ambiguous,uncertain);
+  assert.ok(response.aiFailed,'a equipe recebe aviso da entrega não confirmada');
+}
+if (!only || only === 'history') {
+  const id = 'fixture_review_resolved_history';
+  const add = resumeFixture(id,'556600000019');
+  const reviewed = 'Qual a capital da Austrália?';
+  add('client',reviewed,{simulated:true});
+  assert.equal(pauseForScopeReview(id,reviewed)?.scopeReview,true);
+  const eligible = 'Gostaria de informações sobre personalizados.';
+  add('client',eligible,{simulated:true});
+  const resumed = resumeAutomation(id);
+  assert.equal(resumed.pendingText,eligible);
+  assert.equal((await resumePendingAutomation(id,resumed,async()=>assert.fail('simulação sem envio'))).resumed,true);
+  const before = modelRequests.length;
+  const { processIncomingMessage } = await import('../server/ai.mjs');
+  const next = 'Como costuma funcionar a personalização?';
+  add('client',next,{simulated:true});
+  assert.ok((await processIncomingMessage(id,next)).replyText);
+  assert.ok(modelRequests.length>before,'o fixture deve observar contexto real da chamada simulada');
+  const prompt = JSON.stringify(modelRequests.at(-1));
+  assert.ok(prompt.includes(eligible),'contexto comercial anterior preservado');
+  assert.ok(!prompt.includes(reviewed),'mensagem já retida não retorna ao contexto nos turnos seguintes');
+}
+if (!only || only === 'reviewed') {
+  const id = 'fixture_review_human_answered_context';
+  const add = resumeFixture(id,'556600000020');
+  const reviewed = 'Qual a capital da Austrália?';
+  add('client',reviewed,{simulated:true});
+  assert.equal(pauseForScopeReview(id,reviewed)?.scopeReview,true);
+  add('human','Vamos seguir com o atendimento de personalizados.',{sent:true});
+  const eligible = 'Gostaria de informações sobre personalizados.';
+  add('client',eligible,{simulated:true});
+  const before = modelRequests.length;
+  const resumed = resumeAutomation(id);
+  assert.equal((await resumePendingAutomation(id,resumed,async()=>assert.fail('simulação sem envio'))).resumed,true);
+  assert.ok(modelRequests.length>before);
+  const prompt = JSON.stringify(modelRequests.at(-1));
+  assert.ok(prompt.includes(eligible));
+  assert.ok(!prompt.includes(reviewed),'resolução humana anterior não reintroduz mensagem retida');
+}
+if (!only || only === 'long') {
+  const id = 'fixture_review_long_pending';
+  const add = resumeFixture(id,'556600000021');
+  add('client','Gostaria de informações sobre personalizados.',{simulated:true});
+  pauseAutomation(id,1);
+  const pending = Array.from({length:30},(_,n)=>'Característica adicional '+(n+1)+'.');
+  pending.forEach(body=>add('client',body,{simulated:true}));
+  const resumed = resumeAutomation(id);
+  assert.equal(resumed.pendingText.split('\n').length,31);
+  const before=modelRequests.length;
+  assert.equal((await resumePendingAutomation(id,resumed,async()=>assert.fail('simulação sem envio'))).resumed,true);
+  assert.ok(modelRequests.length>before);
+  const prompt=JSON.stringify(modelRequests.at(-1));
+  assert.ok(prompt.includes(pending[0]) && prompt.includes(pending.at(-1)),'nenhuma parte pendente é removida pelo limite dos 24 turnos anteriores');
+}
+console.log('PASS resume',only || 'all',': contexto, isolamento, entrega e retomada.');

@@ -24,3 +24,5 @@ Retomada e retry automático/manual passam pelas travas operacionais antes de ge
 ## Filtro de segurança local
 
 Conteúdo suspeito ou falha de inspeção aciona pauseForSecurityReview. A mensagem recebe meta_json.securityBlocked e fica fora do histórico do modelo. Retomar sem nova intenção comercial mantém a revisão. Uma nova mensagem comercial permite a retomada humana sem reenviar o conteúdo bloqueado. EVALs: scripts/test-security-inbound.mjs e scripts/test-scope-review-resume.mjs.
+
+A retomada reutiliza o histórico comercial persistido sem tratar avisos técnicos nem envios humanos definitivamente malsucedidos como resposta ao cliente. Entrega incerta e continuação de aprovação não são reenviadas automaticamente. Mensagens pendentes simuladas e reais no mesmo turno preservam a pausa para a equipe. O cursor e os IDs excluídos nas notas resolvidas mantêm mensagens retidas fora do contexto dos turnos seguintes, mesmo após uma resposta humana. Na retomada por WhatsApp, texto gerado sem entrega confirmada não é sucesso de resposta; a equipe recebe aviso. [EVAL](../../scripts/test-scope-review-resume.mjs).
