@@ -24,6 +24,8 @@ db.exec(`
 
 const sessionOnly = (req, res, next) => req.authType === 'session' && req.authUser
   ? next() : res.status(403).json({ error: 'Disponivel apenas para a equipe logada.' });
+const personalSessionOnly = (req, res, next) => req.verComoPor
+  ? res.status(403).json({ error: 'Respostas pessoais indisponiveis no modo ver como.' }) : sessionOnly(req,res,next);
 const contactsWithState = `
   SELECT c.id, c.atendente_id, c.vendedor_id, c.setor_id,
     (SELECT m.id FROM messages m WHERE m.contact_id=c.id AND m.sender='client'
@@ -102,8 +104,8 @@ export function registerInboxOrganizationRoutes(app) {
     `).run(c.id, readId, manualUnread, resolved, resolvedAtId, starred, JSON.stringify(tags));
     res.json({ conversation: view(db.prepare(contactsWithState + ' WHERE c.id=?').get(c.id)) });
   });
-  app.get('/api/conversas/respostas-rapidas', sessionOnly, (req, res) => res.json(quickReplies(req.authUser.id)));
-  app.put('/api/conversas/respostas-rapidas', sessionOnly, (req, res) => {
+  app.get('/api/conversas/respostas-rapidas', personalSessionOnly, (req, res) => res.json(quickReplies(req.authUser.id)));
+  app.put('/api/conversas/respostas-rapidas', personalSessionOnly, (req, res) => {
     const body = req.body;
     if (!validObject(body) || Object.keys(body).some(k => !['items','revision'].includes(k)) ||
         !Number.isSafeInteger(body.revision) || body.revision < 0 || !Array.isArray(body.items) || body.items.length > 30) return badInput(res);
