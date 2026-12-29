@@ -68,7 +68,7 @@ try{
   const row=id=>page.locator('section[aria-label="Lista de pedidos"] tbody tr').filter({hasText:id});
   await expect(row(delivered.order.id).locator('.kb-order-stage')).toHaveText(/Pronto|Envio/);
   await expect(row(itemized.order.id).locator('.kb-order-stage')).toHaveText('Em produção');
-  await expect(row(delivered.order.id).locator('.kb-order-logistics')).not.toHaveValue('entregue');
+  await expect(row(delivered.order.id).locator('.kb-order-logistics-status')).not.toHaveText('Entregue');
   const current=await api(`/api/production/orders/${itemized.order.id}`);
   const reconcluded=await api(`/api/production/orders/${itemized.order.id}/stage-group`,{method:'PATCH',body:{fromStage:'em_producao',toStage:'concluido',expectedVersion:current.aggregate_version,override:true}});
   assert.equal(reconcluded.order_stage,'concluido','item cancelado não impede nova conclusão do grupo ativo');
