@@ -40,7 +40,7 @@ import {
 } from 'lucide-react';
 import { RegrasDeTrabalho } from './RegrasDeTrabalho';
 import { AjustesDaUnidade } from './AjustesDaUnidade';
-import { Construtor } from './Construtor';
+import { CalendarioECampos } from './CalendarioECampos';
 import type { BootstrapData } from '../types';
 import { AudioWave, EnergyBar, RingGauge } from './BentoWidgets';
 import { GoogleCalendarConnectionPanel } from './GoogleCalendarConnectionPanel';
@@ -48,7 +48,7 @@ import { emitZapFlowSync } from '../lib/liveSync';
 import { InstagramConnectionCard } from './InstagramManual';
 import { copyToClipboard } from '../lib/clipboard';
 
-export type SystemSubTab = 'provedores' | 'unidade' | 'chaves' | 'configuracoes' | 'regras' | 'construtor' | 'travas';
+export type SystemSubTab = 'provedores' | 'unidade' | 'chaves' | 'configuracoes' | 'regras' | 'calendario-campos' | 'travas';
 
 type FieldDef = {
   id: string;
@@ -789,12 +789,12 @@ export function ConnectionsHub({
   const isCurrentActive = Boolean(activeGroup && activeProvider && groupSummary.ativo === activeProvider.id);
 
   return (
-    <div className={`miolo sys-hub ${nivelEmpresa ? 'sys-hub-empresa' : subTab === 'construtor' ? '' : 'atlas-settings'} ${!nivelEmpresa && subTab !== 'provedores' && subTab !== 'construtor' ? 'atlas-settings-polish' : ''}`}>
+    <div className={`miolo sys-hub ${nivelEmpresa ? 'sys-hub-empresa' : subTab === 'calendario-campos' ? '' : 'atlas-settings'} ${!nivelEmpresa && subTab !== 'provedores' && subTab !== 'calendario-campos' ? 'atlas-settings-polish' : ''}`}>
       {!nivelEmpresa && (
       <div className="toolbar-linha sys-toolbar">
         <AtlasOrderSegments label="Módulos do sistema" tabs selected={subTab} onSelect={id=>onSubTabChange(id as SystemSubTab)} items={[
           {id:'provedores',label:'Conexões'},{id:'unidade',label:'Esta unidade'},{id:'chaves',label:'API e chaves'},{id:'configuracoes',label:'Conta e sistema'},
-          {id:'regras',label:'Regras de trabalho'},{id:'construtor',label:'Construtor'},{id:'travas',label:'Travas',count:activeGuardCount}
+          {id:'regras',label:'Regras de trabalho'},{id:'calendario-campos',label:'Calendário e campos'},{id:'travas',label:'Travas',count:activeGuardCount}
         ]}/>
         <div className="sys-top-actions">
           <button type="button" className="btn" onClick={onOpenOnboarding}>
@@ -1565,7 +1565,7 @@ export function ConnectionsHub({
         />
       )}
       {subTab === 'regras' && <RegrasDeTrabalho onToast={onToast} />}
-      {subTab === 'construtor' && <Construtor onToast={onToast} />}
+      {subTab === 'calendario-campos' && <CalendarioECampos onToast={onToast} />}
 
       {/* === SUB-ABA 4: TRAVAS (Bento Energy + Garimpo /travas) === */}
       {subTab === 'travas' && guardrails && (

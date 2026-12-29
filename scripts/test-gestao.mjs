@@ -125,11 +125,11 @@ const diasDe = (iso, n) => {
     assert.ok((await tool('listar_campos', { entidade: 'processo' })).campos.some((c) => c.id === campoId));
     const vals = await tool('preencher_campos', { entidade: 'processo', id: pa.id, valores: { [campoId]: 120 } });
     assert.ok(JSON.stringify(vals).includes('120'));
-    const regra = await tool('criar_regra', { nome: 'Avisar ao concluir', gatilho: { tipo: 'processo.concluido' }, acoes: [{ tipo: 'avisar', para: 'responsavel', texto: 'Terminou {processo}' }] });
-    assert.equal(regra.nome, 'Avisar ao concluir');
-    assert.ok((await tool('listar_regras', {})).regras.some((r) => r.id === regra.id));
-    const ruim = await mcp('tools/call', { name: 'criar_regra', arguments: { nome: 'x', gatilho: { tipo: 'nao_existe' }, acoes: [] } });
-    assert.ok(ruim.error || ruim.result?.isError, 'regra inválida é recusada');
+    for(const name of ['listar_regras','criar_regra']){
+      assert.ok(!lista.result.tools.some(t=>t.name===name));
+      const removed=await mcp('tools/call',{name,arguments:{}});
+      assert.ok(removed.error || removed.result?.isError);
+    }
     const dep = await tool('criar_dependencia', { processo_id: pa.id, etapa_id: (await ok(`/api/processos/${pa.id}`)).etapas.at(-1).id, depende_processo_id: pb.id });
     assert.equal(dep.espera.length, 1);
     console.log('  regras: visões, origem, gargalo, cargo, perguntar, resumo, MCP ok');

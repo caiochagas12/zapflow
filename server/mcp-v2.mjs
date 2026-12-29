@@ -2,7 +2,7 @@
 //
 // Consultar: a Central, atrasados, o que vence na semana, o que espera o cliente, o dinheiro do processo.
 // Operar: abrir processo, concluir etapa, mudar a data prevista (com motivo), criar a compra do processo.
-// Montar: criar modelo de processo (com o pós-venda), campos próprios e regras "quando → então".
+// Montar: criar modelo de processo (com o pós-venda), campos próprios.
 // As regras são as mesmas da tela: a data prometida ao cliente não muda por aqui (só por negociação
 // aceita ou por quem tem a permissão), mudar prazo exige motivo e tudo fica no rastro como "MCP".
 import { unidadeAtualId } from './db.mjs';
@@ -11,7 +11,6 @@ import { criarCompraDoProcesso, dinheiroDoProcesso, sugestaoDeCompra } from './r
 import { salvarPosVendaDoModelo } from './carteira.mjs';
 import { centralPara } from './central-gestao.mjs';
 import { listarCampos, criarCampo, salvarValores, ENTIDADES as ENTIDADES_DE_CAMPO, TIPOS as TIPOS_DE_CAMPO } from './campos.mjs';
-import { listarRegras, salvarRegra, GATILHOS, ACOES } from './regras.mjs';
 import { criarDependencia } from './dependencias.mjs';
 import { lancarHoras } from './horas.mjs';
 
@@ -33,8 +32,6 @@ export const FERRAMENTAS_V2 = [
   { name: 'listar_campos', description: 'Lista os campos próprios da empresa (cliente, processo, contrato) com tipo e opções.', inputSchema: obj({ entidade: { type: 'string', enum: ['cliente', 'processo', 'contrato'] } }) },
   { name: 'criar_campo', description: 'Cria um campo próprio (ex.: "Tamanho do imóvel" no processo). Tipos: texto, numero, data, lista (com opcoes), sim_nao.', inputSchema: obj({ entidade: { type: 'string', enum: ['cliente', 'processo', 'contrato'] }, nome: S, tipo: { type: 'string', enum: ['texto', 'numero', 'data', 'lista', 'sim_nao'] }, opcoes: { type: 'array', items: S }, obrigatorio: { type: 'boolean' } }, ['entidade', 'nome', 'tipo']) },
   { name: 'preencher_campos', description: 'Preenche campos próprios de um cliente, processo ou contrato. valores: { campo_id: valor }.', inputSchema: obj({ entidade: { type: 'string', enum: ['cliente', 'processo', 'contrato'] }, id: S, valores: { type: 'object' } }, ['entidade', 'id', 'valores']) },
-  { name: 'listar_regras', description: 'Lista as regras "quando → então" da unidade e o que cada gatilho e ação aceita.', inputSchema: obj({}) },
-  { name: 'criar_regra', description: 'Cria uma regra "quando → então". gatilho: { tipo, modelo_id?, etapa?, trava?, campo_id?, valor?, dias? }. acoes (até 5): { tipo: avisar|mensagem|atividade|funil|processo, para?, texto?, etapa?, modelo_id? }. Use listar_regras para ver os tipos.', inputSchema: obj({ nome: S, ativa: { type: 'boolean' }, gatilho: { type: 'object' }, acoes: { type: 'array', items: { type: 'object' } } }, ['nome', 'gatilho', 'acoes']) },
   { name: 'criar_dependencia', description: 'Faz uma etapa de um processo esperar outro processo (de qualquer cliente), inteiro ou uma etapa dele. A etapa trava e destrava sozinha.', inputSchema: obj({ processo_id: S, etapa_id: S, depende_processo_id: S, depende_etapa_id: S }, ['processo_id', 'etapa_id', 'depende_processo_id']) },
   { name: 'lancar_horas', description: 'Lança horas trabalhadas de uma pessoa (user id) num dia, ligadas ou não a um processo. As extras são calculadas sozinhas.', inputSchema: obj({ pessoa_id: S, data: { type: 'string', description: 'AAAA-MM-DD' }, minutos: { type: 'number' }, processo_id: S, etapa_id: S, descricao: S }, ['pessoa_id', 'data', 'minutos']) },
   { name: 'criar_modelo_processo', description: 'Cria um modelo de processo (etapas com duração em dias e entregáveis) e, se vier, o pós-venda.', inputSchema: obj({ nome: S, descricao: S, dias_uteis: { type: 'boolean' }, etapas: { type: 'array', items: obj({ nome: S, duracao_dias: { type: 'number' }, entregaveis: { type: 'array', items: S } }, ['nome']) }, pos_venda: { type: 'array', items: obj({ tipo: S, titulo: S, dias: { type: 'number' }, mensagem: S }, ['titulo', 'dias']) } }, ['nome', 'etapas']) },
@@ -99,10 +96,6 @@ export async function executarFerramentaV2(nome, a = {}) {
       return criarCampo({ entidade: a.entidade, nome: a.nome, tipo: a.tipo, opcoes: a.opcoes, obrigatorio: Boolean(a.obrigatorio) });
     case 'preencher_campos':
       return salvarValores(exigir(a.entidade, 'entidade'), exigir(a.id, 'id'), a.valores || {}, { authType: 'bearer', authUser: null });
-    case 'listar_regras':
-      return { regras: listarRegras(), gatilhos: GATILHOS, acoes: ACOES };
-    case 'criar_regra':
-      return salvarRegra(null, { nome: a.nome, ativa: a.ativa !== false, gatilho: a.gatilho || {}, acoes: a.acoes || [] });
     case 'criar_dependencia':
       return emTransacao(() => criarDependencia(exigir(a.processo_id, 'processo_id'), exigir(a.etapa_id, 'etapa_id'), { depende_processo_id: exigir(a.depende_processo_id, 'depende_processo_id'), depende_etapa_id: a.depende_etapa_id || null }, AUTOR));
     case 'lancar_horas':

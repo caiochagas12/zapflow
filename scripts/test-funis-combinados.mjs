@@ -65,15 +65,10 @@ try {
   // O Principal não acusa as etapas dos outros funis como "órfãs".
   await ok('/api/settings/stages', { method: 'POST', body: { kind: 'commercial', stages: (await ok('/api/bootstrap')).commercialStages } });
 
-  // Regra que manda para uma etapa de outro funil.
-  const regras = await ok('/api/construtor/regras');
-  assert.ok(regras.funil.some((f) => f.nome === 'Corporativo › Jurídico'));
-  const regra = await ok('/api/construtor/regras', { method: 'POST', body: { nome: 'Campo → Corporativo', gatilho: { tipo: 'processo.criado' }, acoes: [{ tipo: 'funil', etapa: corp.etapas[3].id }] } });
-  await ok('/api/processos', { method: 'POST', body: { cliente_id: bia.id, titulo: 'Teste' } });
-  await ok('/api/construtor/regras-rodar', { method: 'POST', body: {} });
+  await ok('/api/kanban/move', { method: 'POST', body: { board:'commercial', entityId:bia.id, toStage:corp.etapas[3].id } });
   const b = (await ok('/api/bootstrap')).contacts.find((c) => c.id === bia.id);
-  assert.equal(b.funil_id, corp.id, 'a regra levou para o outro funil');
-  assert.match((await ok(`/api/construtor/regras/${regra.id}/execucoes`)).execucoes[0].resultado[0].detalhe, /funil Corporativo/);
+  assert.equal(b.funil_id, corp.id);
+  assert.equal(b.stage,corp.etapas[3].id);
   // Esvazia e arquiva.
   await ok(`/api/contacts/${ana.id}/funil`, { method: 'POST', body: { funil_id: 'principal' } });
   await ok(`/api/contacts/${bia.id}/funil`, { method: 'POST', body: { funil_id: 'principal' } });

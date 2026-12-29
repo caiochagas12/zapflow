@@ -1987,7 +1987,6 @@ export default function App() {
             ))}
             {!sidebarMini && <p className="sb-secao">Mais</p>}
             {podeAba('connections') && <>
-              <button type="button" className="nav-item" title="Automação" aria-label="Automação" onClick={()=>{setAtlasSettingsFromDock(false);setSystemSubTab('construtor');setTab('connections');}}><span className="nav-item-left"><GitBranch size={17}/>{!sidebarMini && 'Automação'}</span></button>
               <button type="button" className="nav-item" title="Integrações" aria-label="Integrações" onClick={()=>{setAtlasSettingsFromDock(false);setSystemSubTab('provedores');setTab('connections');}}><span className="nav-item-left"><Wrench size={17}/>{!sidebarMini && 'Integrações'}</span></button>
             </>}
 
@@ -3974,7 +3973,7 @@ export default function App() {
           />
         )}
 
-        {atlasConnections && <div className="atlas-pedido-titulo"><AtlasRiseTitle text={systemSubTab==='construtor'?'Automação':systemSubTab==='provedores'?'Integrações':'Configurações'}/>{acoesTopo}</div>}
+        {atlasConnections && <div className="atlas-pedido-titulo"><AtlasRiseTitle text={systemSubTab==='provedores'?'Integrações':'Configurações'}/>{acoesTopo}</div>}
         {tab === 'connections' && (
           <ConnectionsHub
             instagram={instagramScope||undefined}
