@@ -193,6 +193,14 @@ export function aplicarBackup(b, { integracoes = false } = {}) {
       }
       resumo[t] = n;
     }
+    if (Object.hasOwn(resumo, 'contacts')) {
+      for (const t of ['inbox_organization', 'inbox_quick_replies']) {
+        if (atuais.has(t) && !Object.hasOwn(b.tabelas, t)) {
+          db.exec(`DELETE FROM "${t}"`);
+          resumo[t] = 0;
+        }
+      }
+    }
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');
