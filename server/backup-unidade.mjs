@@ -14,7 +14,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { db, BANCO_EM_MEMORIA, unidadeAtualId } from './db.mjs';
+import { db, BANCO_EM_MEMORIA, unidadeAtualId, uid } from './db.mjs';
+import { semVinculoWhatsApp, lidLegadoDaIdentidade } from './telefone.mjs';
 import { ehDono, obterUnidade, redeDb, manterUnidade } from './rede.mjs';
 import crypto from 'node:crypto';
 import { permissoesNaUnidade, temAcessoTotal, temEspecial } from './permissoes.mjs';
@@ -31,7 +32,7 @@ const SEGREDO = /(api_?key|apikey|token|secret|segredo|senha|password|client_sec
 // token do webhook e chaves dos números de WhatsApp, chaves da API pública. No arquivo vão sem o
 // segredo; na restauração as de hoje ficam como estão (e quem não tem acesso total nem acrescenta).
 const INTEGRACOES = new Set(['custom_tools', 'wa_numeros', 'api_keys']);
-const FORA_SEMPRE = new Set(['api_keys']); // só o hash da chave: não serve fora daqui e vira porta se voltar
+const FORA_SEMPRE = new Set(['api_keys','wa_jids']); // chaves e cache de endereços WhatsApp não são portáveis
 
 function semSegredoNoJson(json, apagar) {
   let v;
@@ -104,6 +105,15 @@ export function montarBackup(autor = null) {
     if (t === 'settings') {
       out.foraDoBackup.push(...linhas.filter(configComSegredo).map((r) => r.key));
       linhas = linhas.filter((r) => !configComSegredo(r));
+    }
+    if(t==='messages'){
+      linhas=linhas.map(r=>({...r,meta_json:semVinculoWhatsApp(r.meta_json)}));
+      const marcados=new Set(linhas.filter(r=>{try{return JSON.parse(r.meta_json).waOpaqueIdentity===true;}catch{return false;}}).map(r=>r.contact_id));
+      if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wa_jids'").get()){
+        for(const c of db.prepare("SELECT c.id,c.phone,w.jid FROM contacts c JOIN wa_jids w ON w.phone=c.phone").all()){
+          if(lidLegadoDaIdentidade(c.phone,c.jid)&&!marcados.has(c.id))linhas.push({id:uid('msg'),contact_id:c.id,sender:'note',agent_name:null,body:'Identidade WhatsApp opaca exige revisão.',meta_json:JSON.stringify({waOpaqueIdentity:true}),created_at:out.criadoEm});
+        }
+      }
     }
     if (INTEGRACOES.has(t)) linhas = linhas.map((r) => linhaSemSegredo(t, r));
     out.tabelas[t] = { colunas, linhas: linhas.map((r) => colunas.map((c) => valorParaJson(r[c]))) };
@@ -191,13 +201,24 @@ export function aplicarBackup(b, { integracoes = false } = {}) {
           const row = { key: String(linha[iKey] ?? ''), value: iVal !== undefined ? linha[iVal] : null };
           if (segredosDeHoje.has(row.key) || configComSegredo(row)) continue;
         }
-        ins.run(...usar.map(([, i]) => valorDoJson(linha[i] ?? null)));
+        ins.run(...usar.map(([c, i]) => t==='messages' && c==='meta_json' ? semVinculoWhatsApp(linha[i]) : valorDoJson(linha[i] ?? null)));
         n++;
       }
       resumo[t] = n;
     }
     if (atuais.has('catalog_product_photos')) db.exec('DELETE FROM catalog_product_photos WHERE NOT EXISTS (SELECT 1 FROM products WHERE products.id = catalog_product_photos.product_id)');
     if (Object.hasOwn(resumo, 'contacts')) {
+      const legado=b.tabelas.wa_jids;
+      if(Array.isArray(legado?.colunas)&&Array.isArray(legado?.linhas)){
+        const iPhone=legado.colunas.indexOf('phone'),iJid=legado.colunas.indexOf('jid');
+        if(iPhone>=0&&iJid>=0)for(const linha of legado.linhas){
+          const phone=linha[iPhone];
+          if(typeof phone!=='string'||!lidLegadoDaIdentidade(phone,linha[iJid]))continue;
+          const c=db.prepare('SELECT id,phone FROM contacts WHERE phone=?').get(phone);
+          if(!c||db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.waOpaqueIdentity')=1 LIMIT 1`).get(c.id))continue;
+          db.prepare("INSERT INTO messages(id,contact_id,sender,body,meta_json,created_at) VALUES (?,?,'note',?,?,?)").run(uid('msg'),c.id,'Identidade WhatsApp opaca exige revisão.',JSON.stringify({waOpaqueIdentity:true}),new Date().toISOString());
+        }
+      }
       for (const t of ['inbox_organization', 'inbox_quick_replies']) {
         if (atuais.has(t) && !Object.hasOwn(b.tabelas, t)) {
           db.exec(`DELETE FROM "${t}"`);

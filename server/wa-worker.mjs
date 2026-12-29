@@ -6,7 +6,7 @@
 //
 // Este processo não abre banco nenhum. Ele só fala com o servidor pelo canal
 // do processo (process.send / process.on('message')):
-//   servidor → número: { tipo: 'enviar', id, jid, conteudo, digitacao, presenca } | { tipo: 'sair', apagarSessao }
+//   servidor → número: { tipo: 'enviar', id, jid, conta, conteudo, digitacao, presenca } | { tipo: 'sair', apagarSessao }
 //   número → servidor: { tipo: 'status', ... } | { tipo: 'entrada', ... } | { tipo: 'minha', ... } | { tipo: 'resposta', id, ... }
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,18 +39,21 @@ function lembrarEnviada(r) {
 }
 
 /** Digita (ou grava) por um tempo proporcional à mensagem antes de mandar, como uma pessoa. */
-function enviarComoGente(jid, conteudo, tamanho = 0, presenca = 'composing') {
+function enviarComoGente(jid, conteudo, tamanho = 0, presenca = 'composing', contaEsperada) {
+  const socket=sock;
+  const vigente=()=>socket && socket===sock && conectado && contaEsperada && String(socket.user?.id||'').replace(/:\d+@/,'@')===contaEsperada;
   return enfileirar(jid, async () => {
-    if (!sock || !conectado) throw new Error('WhatsApp não conectado.');
+    if (!vigente()) throw new Error('Sessão WhatsApp mudou antes do envio.');
     if (tamanho >= 0) {
       try {
-        await sock.presenceSubscribe(jid);
-        await sock.sendPresenceUpdate(presenca, jid);
+        await socket.presenceSubscribe(jid);
+        if(vigente())await socket.sendPresenceUpdate(presenca,jid);
         await sleep(Math.min(TYPING_MAX_MS, 600 + tamanho * TYPING_MS_PER_CHAR));
-        await sock.sendPresenceUpdate('paused', jid);
+        if(vigente())await socket.sendPresenceUpdate('paused',jid);
       } catch {}
     }
-    return sock.sendMessage(jid, conteudo);
+    if(!vigente())throw new Error('Sessão WhatsApp mudou antes do envio.');
+    return socket.sendMessage(jid, conteudo);
   });
 }
 
@@ -105,7 +108,7 @@ async function conectar() {
     for (const m of messages) {
       if (!m.message) continue;
       const remoteJid = m.key.remoteJid || '';
-      if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast') continue;
+      if (!/^\d+(?::\d+)?@(s\.whatsapp\.net|lid)$/.test(remoteJid)) continue;
       if (m.key.fromMe) {
         // Resposta digitada no celular: o servidor registra na conversa como do atendente.
         const texto = m.message.conversation || m.message.extendedTextMessage?.text || '';
@@ -123,9 +126,15 @@ async function conectar() {
         }
         if (!midia) continue;
       }
-      // Contas novas chegam como @lid: o número real vem em senderPn.
-      const pnJid = remoteJid.endsWith('@lid') ? m.key.senderPn || remoteJid : remoteJid;
-      avisar({ tipo: 'entrada', remoteJid, telefone: pnJid.replace(/[:@].+$/, ''), lid: pnJid.endsWith('@lid'), nome: m.pushName, texto, waId: m.key.id, midia });
+      const senderPn = m.key.senderPn;
+      const senderLid = m.key.senderLid;
+      const pn = senderPn && /^\d+(?::\d+)?(?:@s\.whatsapp\.net)?$/.test(senderPn) ? senderPn : null;
+      const lid = senderLid && /^\d+(?::\d+)?(?:@lid)?$/.test(senderLid) ? senderLid : null;
+      const opaco=remoteJid.endsWith('@lid');
+      const digits=value=>value.replace(/[:@].+$/, '');
+      const identity=opaco && pn ? pn : remoteJid;
+      const identidadeInvalida=Boolean((senderPn&&!pn)||(senderLid&&!lid)||(opaco&&lid&&digits(lid)!==digits(remoteJid))||(!opaco&&pn&&digits(pn)!==digits(remoteJid)));
+      avisar({ tipo: 'entrada', remoteJid, telefone: digits(identity), lid: opaco&&!pn, identidadeInvalida, nome: m.pushName, texto, waId: m.key.id, midia });
     }
   });
 }
@@ -140,7 +149,7 @@ process.on('message', async (cmd) => {
     try {
       // O áudio atravessa o canal entre processos como bytes: volta a ser Buffer aqui.
       const conteudo = cmd.conteudo?.audio ? { ...cmd.conteudo, audio: Buffer.from(cmd.conteudo.audio) } : cmd.conteudo;
-      const r = await enviarComoGente(cmd.jid, conteudo, cmd.digitacao ?? 0, cmd.presenca || 'composing');
+      const r = await enviarComoGente(cmd.jid, conteudo, cmd.digitacao ?? 0, cmd.presenca || 'composing',cmd.conta);
       lembrarEnviada(r);
       avisar({ tipo: 'resposta', id: cmd.id, ok: true, waId: r?.key?.id || null });
     } catch (err) {

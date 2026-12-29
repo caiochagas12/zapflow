@@ -17,14 +17,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { aoAbrirUnidade, comUnidade, db, ehUnidadePrincipal, getSetting, naUnidade, uid, unidadeAtualId } from './db.mjs';
+import { aoAbrirUnidade, comUnidade, db, ehUnidadePrincipal, getSetting, getSettingDaUnidade, setSettingDaUnidade, naUnidade, uid, unidadeAtualId } from './db.mjs';
 import { ID_UNIDADE_PRINCIPAL } from './rede.mjs';
 import { CONNECTION_GROUPS, decryptSecret, encryptSecret } from './garimpo-system.mjs';
 import { handleInboundMessage, recordOutgoingFromPhone } from './inbound.mjs';
 import { claraPilotMode, setClaraPilotMode } from './clara-pilot.mjs';
 import { mensagemDaMidia } from './midia-recebida.mjs';
 import { transcribeAudio } from './transcribe.mjs';
-import { contatoPorTelefone } from './telefone.mjs';
+import { contatoPorTelefone, contatoWhatsAppOpaco } from './telefone.mjs';
 import { dataUrlDaMidia, pastaDeMidia } from './media-storage.mjs';
 
 export { pastaDeMidia };
@@ -74,6 +74,64 @@ export function rememberJid(phone, jid) {
 export function jidForPhone(phone) {
   const clean = digitos(phone);
   return db.prepare('SELECT jid FROM wa_jids WHERE phone = ?').get(clean)?.jid || `${clean}@s.whatsapp.net`;
+}
+
+const jidDireto = value => /^(\d+)(?::\d+)?@(s\.whatsapp\.net|lid)$/.exec(String(value || ''));
+const peerJid = value => { const m = jidDireto(value); return m ? `${m[1]}@${m[2]}` : null; };
+const contaDoNumero = est => peerJid(est?.usuario?.id);
+const chaveGeracao = numeroId => `wa_private_session_generation:${numeroId}`;
+const geracaoDaSessao = numeroId => getSettingDaUnidade(chaveGeracao(numeroId),null);
+const invalidarSessao = numeroId => setSettingDaUnidade(chaveGeracao(numeroId),crypto.randomUUID());
+const rotaDaMensagem = meta => JSON.parse(meta || '{}').waRoute;
+const motivoRota = 'Endereço WhatsApp sem vínculo confirmado neste número. Confira a conversa no WhatsApp original ou aguarde nova mensagem do cliente.';
+function rotaObservada(contactId, numero, conta) {
+  const row = db.prepare(`SELECT meta_json FROM messages WHERE contact_id=? AND sender='client'
+    AND json_extract(meta_json,'$.numeroId')=? AND json_extract(meta_json,'$.waId') IS NOT NULL
+    ORDER BY rowid DESC LIMIT 1`).get(contactId, numero.id);
+  const route = rotaDaMensagem(row?.meta_json);
+  return route?.unitId===unidadeAtualId() && route?.numeroId===numero.id && route?.account===conta && route?.generation===geracaoDaSessao(numero.id) ? route : null;
+}
+const contatoLid = contact => contatoWhatsAppOpaco(db,contact);
+export const telefoneWhatsAppOpaco = phone => contatoLid(contatoPorTelefone(db,phone));
+function bloqueioRota(contactId, numero, conta) {
+  return Boolean(db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND sender='note'
+    AND json_extract(meta_json,'$.waRoute.blocked')=1 AND json_extract(meta_json,'$.waRoute.numeroId')=?
+    AND json_extract(meta_json,'$.waRoute.account')=? AND json_extract(meta_json,'$.waRoute.generation')=? LIMIT 1`).get(contactId, numero.id, conta,geracaoDaSessao(numero.id)));
+}
+function contatosDoPeer(numero, conta, peer, generation=geracaoDaSessao(numero.id)) {
+  return db.prepare(`SELECT DISTINCT c.id,c.phone FROM messages m JOIN contacts c ON c.id=m.contact_id
+    WHERE m.sender='client' AND json_extract(m.meta_json,'$.waRoute.unitId')=?
+    AND json_extract(m.meta_json,'$.waRoute.numeroId')=? AND json_extract(m.meta_json,'$.waRoute.account')=?
+    AND json_extract(m.meta_json,'$.waRoute.peer')=? AND (? IS NULL OR json_extract(m.meta_json,'$.waRoute.generation')=?)`).all(unidadeAtualId(),numero.id,conta,peer,generation,generation);
+}
+function jidDoNumero(numero, phone, conta) {
+  const clean=digitos(phone);
+  const contact=contatoPorTelefone(db,clean);
+  if (!conta || (contact && bloqueioRota(contact.id,numero,conta))) return null;
+  const route=contact && rotaObservada(contact.id,numero,conta);
+  if (route) {
+    const parsed=jidDireto(route.jid);
+    if (!parsed || route.identity!==clean || contact.phone!==clean || route.peer!==peerJid(route.jid)
+      || (route.kind==='lid' ? parsed[2]!=='lid' || parsed[1]!==clean : route.kind!=='phone' || (parsed[2]==='s.whatsapp.net' && parsed[1]!==clean))) return null;
+    if (contatosDoPeer(numero,conta,route.peer).some(c=>c.id!==contact.id)) return null;
+    return route.jid;
+  }
+  const historico = contact && db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND sender='client'
+    AND (json_extract(meta_json,'$.waId') IS NOT NULL OR json_extract(meta_json,'$.waIdOrigem') IS NOT NULL
+      OR json_extract(meta_json,'$.numeroId') IS NOT NULL OR json_extract(meta_json,'$.transferida')=1) LIMIT 1`).get(contact.id);
+  const legado=db.prepare('SELECT 1 FROM wa_jids WHERE phone IN (?,?)').get(clean,contact?.phone || clean);
+  if (historico || legado || contatoLid(contact) || contact?.wa_numero_id || !/^\d{10,15}$/.test(clean)) return null;
+  return `${clean}@s.whatsapp.net`;
+}
+async function avisoRota(numero, conta, contactIds = [], motivo = 'Identidade de destinatário ambígua.') {
+  const generation=geracaoDaSessao(numero.id);
+  const meta = JSON.stringify({waRoute:{blocked:true,numeroId:numero.id,account:conta,generation}});
+  const texto='Destinatário WhatsApp ambíguo. Confira manualmente no WhatsApp original; o envio por este vínculo está bloqueado.';
+  for (const id of new Set(contactIds)) {
+    if (!bloqueioRota(id,numero,conta)) db.prepare("INSERT INTO messages(id,contact_id,sender,body,meta_json,created_at) VALUES (?,?,'note',?,?,?)").run(uid('msg'),id,texto,meta,agora());
+  }
+  const {criarAviso} = await import('./avisos.mjs');
+  criarAviso({chave:`wa-route-review:${numero.id}:${crypto.createHash('sha256').update(JSON.stringify([conta,generation,contactIds,motivo])).digest('hex')}`,tipo:'whatsapp',titulo:'Revisão de destinatário WhatsApp',texto:`${motivo} Confira no WhatsApp original; a entrada ambígua não foi associada nem respondida.`,somenteInterno:true});
 }
 
 // ─── Provedores e configuração ──────────────────────────────────────────────
@@ -138,13 +196,10 @@ export function numeroPadrao() {
 
 /** Por qual número falar com este telefone: o da conversa, senão o padrão. */
 export function numeroDoTelefone(phone, numeroId = null) {
-  if (numeroId) {
-    const n = lerNumero(numeroId);
-    if (n?.ativo) return n;
-  }
   const c = contatoPorTelefone(db, phone, 'wa_numero_id');
-  const daConversa = c?.wa_numero_id ? lerNumero(c.wa_numero_id) : null;
-  return daConversa?.ativo ? daConversa : numeroPadrao();
+  const escolhido=numeroId || c?.wa_numero_id;
+  const n=escolhido ? lerNumero(escolhido) : numeroPadrao();
+  return n?.ativo ? n : null;
 }
 
 /** O número como a tela vê: sem nenhum segredo. */
@@ -232,6 +287,7 @@ export function editarNumero(id, entrada = {}) {
   if (v.erro) return v;
   if (entrada.claraPilotMode !== undefined && !['off','assisted','order_review'].includes(entrada.claraPilotMode)) return { erro: 'Modo de piloto invalido.' };
   const mudouProvedor = v.prov !== atual.provedor;
+  if(mudouProvedor) invalidarSessao(id);
   const config = montarConfig(v.prov, entrada.config, mudouProvedor ? {} : configCrua(atual));
   db.prepare('UPDATE wa_numeros SET nome = ?, cor = ?, provedor = ?, config_json = ?, resposta_automatica = ?, assinar = ?, atualizado_em = ? WHERE id = ?').run(
     v.nome,
@@ -311,7 +367,7 @@ function abrirProcesso(est) {
   est.proc = proc;
   est.status = 'connecting';
   proc.on('message', (m) =>
-    naUnidade(est.unidadeId, () => tratarMensagemDoProcesso(est, m)).catch?.((err) => console.error('[whatsapp] erro no número', est.numeroId, err?.message || err))
+    naUnidade(est.unidadeId, () => est.proc===proc && !est.parado && !est.saiu ? tratarMensagemDoProcesso(est, m) : Promise.resolve()).catch?.((err) => console.error('[whatsapp] erro no número', est.numeroId, err?.message || err))
   );
   proc.on('exit', () => {
     if (est.proc !== proc) return;
@@ -343,11 +399,13 @@ async function tratarMensagemDoProcesso(est, m) {
       est.usuario = m.usuario || null;
       est.erro = null;
       est.reinicios = 0;
+      if(!geracaoDaSessao(est.numeroId))invalidarSessao(est.numeroId);
       const tel = digitos(String(m.usuario?.id || '').split(':')[0].split('@')[0]);
       if (tel) db.prepare('UPDATE wa_numeros SET telefone = ? WHERE id = ?').run(tel, est.numeroId);
     }
     if (m.saiu) {
       // Sessão encerrada no celular ou número recusado: a sessão velha não serve mais.
+      invalidarSessao(est.numeroId);
       est.saiu = true;
       est.usuario = null;
       fs.rmSync(pastaDaSessao(est.unidadeId, est.numeroId), { recursive: true, force: true });
@@ -363,17 +421,27 @@ async function tratarMensagemDoProcesso(est, m) {
     return;
   }
   const numero = lerNumero(est.numeroId);
-  if (!numero?.ativo) return;
+  const conta=contaDoNumero(est);
+  if (!numero?.ativo || numero.provedor!=='baileys' || est.status!=='connected' || !conta) return;
   if (m?.tipo === 'minha') {
-    const phone = m.remoteJid.endsWith('@lid') ? db.prepare('SELECT phone FROM wa_jids WHERE jid = ?').get(m.remoteJid)?.phone : m.remoteJid.replace(/[:@].+$/, '');
-    if (phone) recordOutgoingFromPhone({ phone, text: m.texto, waId: m.waId, numeroId: numero.id });
+    const parsed=jidDireto(m.remoteJid);
+    if(!parsed) return;
+    const candidatos=(parsed[2]==='lid' ? contatosDoPeer(numero,conta,peerJid(m.remoteJid)) : [contatoPorTelefone(db,parsed[1])].filter(Boolean)).filter(c=>peerJid(jidDoNumero(numero,c.phone,conta))===peerJid(m.remoteJid));
+    if(candidatos.length===1) recordOutgoingFromPhone({phone:candidatos[0].phone,text:m.texto,waId:m.waId,numeroId:numero.id});
     return;
   }
-  if (m?.tipo === 'entrada') await receberDoQr(numero, m);
+  if (m?.tipo === 'entrada') await receberDoQr(numero, m, conta, est);
 }
 
-async function receberDoQr(numero, m) {
-  if (m.lid) rememberJid(m.telefone, m.remoteJid);
+async function receberDoQr(numero, m, conta, est) {
+  const proc=est.proc;
+  const generation=geracaoDaSessao(numero.id);
+  const parsed=jidDireto(m.remoteJid);
+  const identity=String(m.telefone || '');
+  if(!parsed || m.identidadeInvalida || !/^\d+$/.test(identity) || !m.waId){
+    await avisoRota(numero,conta,[]);
+    return;
+  }
   let texto = String(m.texto || '');
   let meta = {};
   let imageDataUrl = '';
@@ -396,12 +464,38 @@ async function receberDoQr(numero, m) {
     }
     semTexto = !r.hasText && !imageDataUrl;
   }
+  const atual=lerNumero(numero.id);
+  if(est.proc!==proc || est.parado || est.status!=='connected' || contaDoNumero(est)!==conta || geracaoDaSessao(numero.id)!==generation || !atual?.ativo || atual.provedor!=='baileys'){
+    await avisoRota(numero,conta,[],'Sessão ou número mudou antes do registro da entrada.');
+    return;
+  }
+  numero=atual;
+  const kind=parsed?.[2]==='lid' && m.lid ? 'lid' : 'phone';
+  const contact=kind==='lid' ? db.prepare('SELECT * FROM contacts WHERE phone=?').get(identity) : contatoPorTelefone(db,identity);
+  const ids=contact ? [contact.id] : [];
+  const peer=peerJid(m.remoteJid);
+  const anteriores=peer ? contatosDoPeer(numero,conta,peer) : [];
+  if((kind==='lid' ? parsed[1]!==identity || (contact && !contatosDoPeer(numero,conta,peer,null).some(c=>c.id===contact.id)) : (parsed[2]==='s.whatsapp.net' && parsed[1]!==identity) || contatoLid(contact))) {
+    await avisoRota(numero,conta,ids);
+    return;
+  }
+  const outraIdentidade=anteriores.filter(c=>c.id!==contact?.id);
+  const outrasRotas=contact && parsed[2]==='lid' && db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND sender='client'
+    AND json_extract(meta_json,'$.waRoute.unitId')=? AND json_extract(meta_json,'$.waRoute.numeroId')=? AND json_extract(meta_json,'$.waRoute.account')=?
+    AND json_extract(meta_json,'$.waRoute.generation')=?
+    AND json_extract(meta_json,'$.waRoute.peer') LIKE '%@lid' AND json_extract(meta_json,'$.waRoute.peer')<>? LIMIT 1`).get(contact.id,unidadeAtualId(),numero.id,conta,geracaoDaSessao(numero.id),peer);
+  if(outraIdentidade.length || outrasRotas){
+    await avisoRota(numero,conta,[...ids,...outraIdentidade.map(c=>c.id)]);
+    return;
+  }
+  const waRoute={jid:m.remoteJid,peer,identity,kind,unitId:unidadeAtualId(),numeroId:numero.id,account:conta,generation};
   await handleInboundMessage({
     phone: m.telefone,
     name: m.nome,
     text: texto,
     waId: m.waId,
     meta,
+    waRoute,
     imageDataUrl,
     skipAutomation: semTexto,
     numeroId: numero.id,
@@ -435,6 +529,7 @@ function pedirAoProcesso(est, cmd, prazoMs = 90_000) {
 
 /** Para o processo do número. Com apagarSessao, sai do WhatsApp e apaga a sessão salva. */
 export async function pararNumero(unidadeId, numeroId, { apagarSessao = false } = {}) {
+  if(apagarSessao) naUnidade(unidadeId,()=>{if(lerNumero(numeroId)?.provedor==='baileys') invalidarSessao(numeroId);});
   const k = chave(unidadeId, numeroId);
   const est = processos.get(k);
   if (est) {
@@ -533,21 +628,41 @@ export async function enviarPorApi(prov, cfg, phone, text) {
 
 /** Manda texto por um número. Nunca lança: devolve { sent, reason }. */
 export async function enviarTexto(numero, phone, text, { typing = true, jid = null } = {}) {
-  if (!numero) return { sent: false, reason: 'Nenhum número de WhatsApp cadastrado nesta unidade.' };
-  if (numero.provedor !== 'baileys') return { ...(await enviarPorApi(numero.provedor, configAberta(numero), phone, text)), numeroId: numero.id };
+  numero=numero?.id ? lerNumero(numero.id) : null;
+  if (!numero?.ativo) return { sent: false, reason: 'Número WhatsApp indisponível nesta unidade. Confira a origem da conversa antes de enviar.' };
+  if (numero.provedor !== 'baileys') {
+    const contact=contatoPorTelefone(db,phone);
+    const latest=contact && db.prepare(`SELECT meta_json FROM messages WHERE contact_id=? AND sender='client'
+      AND json_extract(meta_json,'$.numeroId')=? AND json_extract(meta_json,'$.waId') IS NOT NULL ORDER BY rowid DESC LIMIT 1`).get(contact.id,numero.id);
+    if(jid || contatoLid(contact) || rotaDaMensagem(latest?.meta_json)) return {sent:false,provider:numero.provedor,numeroId:numero.id,reason:motivoRota};
+    return { ...(await enviarPorApi(numero.provedor, configAberta(numero), phone, text)), numeroId: numero.id };
+  }
   const est = processos.get(chave(unidadeAtualId(), numero.id));
-  if (!est?.proc || est.status !== 'connected') return { sent: false, provider: 'baileys', numeroId: numero.id, reason: `O número "${numero.nome}" não está conectado (mensagem salva na conversa).` };
-  const r = await pedirAoProcesso(est, { tipo: 'enviar', jid: jid || jidForPhone(phone), conteudo: { text: String(text) }, digitacao: typing ? String(text).length : -1 });
+  if (!est?.proc || est.parado || est.saiu || est.status !== 'connected') return { sent: false, provider: 'baileys', numeroId: numero.id, reason: `O número "${numero.nome}" não está conectado (mensagem salva na conversa).` };
+  const destino=jidDoNumero(numero,phone,contaDoNumero(est));
+  if(!destino || (jid && jid!==destino)) {
+    const contact=contatoPorTelefone(db,phone);
+    const reason=contact && bloqueioRota(contact.id,numero,contaDoNumero(est)) ? 'Destinatário WhatsApp ambíguo. Confira manualmente no WhatsApp original.' : motivoRota;
+    return {sent:false,provider:'baileys',numeroId:numero.id,reason};
+  }
+  const r = await pedirAoProcesso(est, { tipo: 'enviar', jid: destino, conta:contaDoNumero(est),conteudo: { text: String(text) }, digitacao: typing ? String(text).length : -1 });
   return r.ok ? { sent: true, provider: 'baileys', numeroId: numero.id, waId: r.waId || null } : { sent: false, provider: 'baileys', numeroId: numero.id, reason: r.erro };
 }
 
 /** Áudio (mensagem de voz). Só os números por QR mandam áudio por enquanto. */
 export async function enviarAudio(numero, phone, filePath) {
-  if (!numero) return { sent: false, reason: 'Nenhum número de WhatsApp cadastrado nesta unidade.' };
+  numero=numero?.id ? lerNumero(numero.id) : null;
+  if (!numero?.ativo) return { sent: false, reason: 'Número WhatsApp indisponível nesta unidade. Confira a origem da conversa antes de enviar.' };
   if (numero.provedor !== 'baileys') return { sent: false, numeroId: numero.id, reason: `Áudio ainda não sai por ${provedor(numero.provedor)?.nome || numero.provedor} (salvo na conversa).` };
   const est = processos.get(chave(unidadeAtualId(), numero.id));
-  if (!est?.proc || est.status !== 'connected') return { sent: false, numeroId: numero.id, reason: `O número "${numero.nome}" não está conectado (áudio salvo na conversa).` };
-  const r = await pedirAoProcesso(est, { tipo: 'enviar', jid: jidForPhone(phone), conteudo: { audio: fs.readFileSync(filePath), mimetype: 'audio/mpeg', ptt: true }, digitacao: 40, presenca: 'recording' });
+  if (!est?.proc || est.parado || est.saiu || est.status !== 'connected') return { sent: false, numeroId: numero.id, reason: `O número "${numero.nome}" não está conectado (áudio salvo na conversa).` };
+  const destino=jidDoNumero(numero,phone,contaDoNumero(est));
+  if(!destino) {
+    const contact=contatoPorTelefone(db,phone);
+    const reason=contact && bloqueioRota(contact.id,numero,contaDoNumero(est)) ? 'Destinatário WhatsApp ambíguo. Confira manualmente no WhatsApp original.' : motivoRota;
+    return {sent:false,numeroId:numero.id,reason};
+  }
+  const r = await pedirAoProcesso(est, { tipo: 'enviar', jid: destino, conta:contaDoNumero(est),conteudo: { audio: fs.readFileSync(filePath), mimetype: 'audio/mpeg', ptt: true }, digitacao: 40, presenca: 'recording' });
   return r.ok ? { sent: true, numeroId: numero.id, waId: r.waId || null } : { sent: false, numeroId: numero.id, reason: r.erro };
 }
 

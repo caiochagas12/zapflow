@@ -67,3 +67,20 @@ export function contatoPorTelefone(db, telefone, colunas = '*') {
   if (!formas.length) return null;
   return db.prepare(`SELECT ${colunas} FROM contacts WHERE phone IN (${formas.map(() => '?').join(', ')}) ORDER BY created_at LIMIT 1`).get(...formas) || null;
 }
+
+export const lidLegadoDaIdentidade = (phone,jid) => /^(\d+)(?::\d+)?@lid$/.exec(String(jid||''))?.[1]===String(phone||'');
+export function contatoWhatsAppOpaco(db, contact) {
+  if(!contact) return false;
+  if(db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND
+    (json_extract(meta_json,'$.waRoute.kind')='lid' OR json_extract(meta_json,'$.waOpaqueIdentity')=1) LIMIT 1`).get(contact.id)) return true;
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wa_jids'").get()
+    && lidLegadoDaIdentidade(contact.phone,db.prepare('SELECT jid FROM wa_jids WHERE phone=?').get(contact.phone)?.jid));
+}
+
+export function semVinculoWhatsApp(metaJson) {
+  try {
+    const {waRoute,...meta}=JSON.parse(metaJson || '{}');
+    if(waRoute?.kind==='lid')meta.waOpaqueIdentity=true;
+    return JSON.stringify(meta);
+  } catch { return metaJson || '{}'; }
+}

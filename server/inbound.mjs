@@ -6,7 +6,7 @@ import { db, getSetting, setSetting, uid, unidadeAtualId, naUnidade } from './db
 import { processIncomingMessage } from './ai.mjs';
 import { claraPilotMode, numberAutomationAllowed } from './clara-pilot.mjs';
 import { classifyScopeReview, reviewInbound, scopeReviewContinuation, isScopeReviewPause, pauseForScopeReview } from './scope-review.mjs';
-import { contatoPorTelefone } from './telefone.mjs';
+import { contatoPorTelefone, contatoWhatsAppOpaco } from './telefone.mjs';
 import { claimApprovalContinuation, consumeApproval, getApproval, markContinuation, requireApprovalRecovery } from './human-approval.mjs';
 import { finishOperationalSend, operationalGuardrailBlock, reserveOperationalSend, waitOperationalSpacing } from './operational-guardrails.mjs';
 import { listCatalogProducts } from './catalog-v3.mjs';
@@ -745,11 +745,13 @@ export async function handleClaraHomologationTurn(contactId,text,{meta={},imageD
   return handleInboundMessage({phone:contact.phone,name:contact.name,text,meta,imageDataUrl,homologationContactId:contact.id});
 }
 
-export async function handleInboundMessage({ phone, name, text, waId, send, meta = {}, imageDataUrl = '', skipAutomation = false, numeroId = null, respostaAutomatica = true, saltos = 0, homologationContactId = null, automationOrigin = null }) {
+export async function handleInboundMessage({ phone, name, text, waId, send, meta = {}, imageDataUrl = '', skipAutomation = false, numeroId = null, respostaAutomatica = true, saltos = 0, homologationContactId = null, automationOrigin = null, waRoute = null, opaqueWaIdentity = false }) {
   const homologation = Boolean(homologationContactId);
   // Origin metadata is assigned only by the server transfer, never by inbound metadata.
-  const {automationOrigin: ignoredOrigin,numeroId: ignoredNumero,...cleanMeta}=meta; meta=cleanMeta;
+  const {automationOrigin: ignoredOrigin,numeroId: ignoredNumero,waRoute: ignoredRoute,waOpaqueIdentity:ignoredOpaque,...cleanMeta}=meta; meta=cleanMeta;
   if(automationOrigin) meta={...meta,automationOrigin};
+  if(waRoute && !homologation && numeroId) meta={...meta,waRoute};
+  if(!homologation && (waRoute?.kind==='lid'||opaqueWaIdentity)) meta={...meta,waOpaqueIdentity:true};
   if (!homologation && claraHomologationUnitSelected()) return {paused:true,blocked:true};
   if (homologation) {
     if (!claraHomologationAllowed()) return {paused:true,blocked:true};
@@ -767,8 +769,13 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   const now = new Date().toISOString();
 
   // Cadastrado na mão sem o 55, ou com o 9 que o WhatsApp não manda: continua sendo a mesma pessoa.
-  let contact = homologation ? db.prepare('SELECT * FROM contacts WHERE id=?').get(homologationContactId) : contatoPorTelefone(db, clean);
+  let contact = homologation ? db.prepare('SELECT * FROM contacts WHERE id=?').get(homologationContactId) : meta.waOpaqueIdentity ? db.prepare('SELECT * FROM contacts WHERE phone=?').get(clean) : contatoPorTelefone(db, clean);
   if (homologation && (!contact || contact.transferido_para)) return {contactId:homologationContactId,paused:true,blocked:true};
+  if(!homologation && contact && !meta.waOpaqueIdentity && contatoWhatsAppOpaco(db,contact)){
+    const {criarAviso}=await import('./avisos.mjs');
+    criarAviso({chave:`wa-opaque-review:${contact.id}:${numeroId||'legacy'}`,tipo:'whatsapp',titulo:'Revisão de destinatário WhatsApp',texto:'Identidade opaca: confira no WhatsApp original. A entrada ambígua não foi associada nem respondida.',somenteInterno:true});
+    return {blocked:true,reason:'Identidade WhatsApp opaca exige revisão.'};
+  }
   if (!homologation && contact && contact.phone !== clean) {
     // Daqui para frente o telefone guardado é o que o WhatsApp usa (é por ele que a resposta sai).
     db.prepare('UPDATE contacts SET phone = ? WHERE id = ?').run(clean, contact.id);
@@ -786,9 +793,11 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
       ).run(uid('msg'), contact.id, body, JSON.stringify({ ...(waId ? { waId } : {}), ...meta, ...(numeroId ? {numeroId}:{}), automationOrigin:origin, encaminhadaPara: contact.transferido_para_nome }), now);
       db.prepare('UPDATE contacts SET last_message_at = ? WHERE id = ?').run(now, contact.id);
       const guardedSend = value=>naUnidade(origin.unitId,()=>numberAutomationAllowed(origin.contactId,origin.numeroId) && claraPilotMode(origin.numeroId)===null ? send(value) : {sent:false,blockedBy:'transfer-origin',reason:'Origem da transferencia exige atendimento humano.'});
-      const r = await naUnidade(destino, () =>
-        handleInboundMessage({ phone: clean, name, text: body, waId: null, send:guardedSend, automationOrigin:origin, meta: { ...meta, ...(waId ? { waIdOrigem: waId } : {}), veioPelaUnidade: deOnde }, imageDataUrl, skipAutomation, numeroId: null, respostaAutomatica, saltos: saltos + 1 })
-      );
+      const r = await naUnidade(destino, () => {
+        if(meta.waOpaqueIdentity && !db.prepare(`SELECT 1 FROM contacts c JOIN messages m ON c.id=m.contact_id WHERE c.phone=?
+          AND json_extract(m.meta_json,'$.waOpaqueIdentity')=1 LIMIT 1`).get(clean)) return {blocked:true,reason:'Identidade WhatsApp opaca exige revisão na unidade de origem.'};
+        return handleInboundMessage({phone:clean,name,text:body,waId:null,send:guardedSend,automationOrigin:origin,opaqueWaIdentity:Boolean(meta.waOpaqueIdentity),meta:{...meta,...(waId?{waIdOrigem:waId}:{}),veioPelaUnidade:deOnde},imageDataUrl,skipAutomation,numeroId:null,respostaAutomatica,saltos:saltos+1});
+      });
       return { ...(r || {}), encaminhada: destino };
     }
   }

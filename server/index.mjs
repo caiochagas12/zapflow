@@ -119,7 +119,7 @@ import { registerOperationsWorkspaceRoutes } from './operations-workspace.mjs';
 // Por último: os índices precisam de todas as tabelas já criadas pelos módulos acima.
 import { registerInboxOrganizationRoutes } from './inbox-organization.mjs';
 import './indices.mjs';
-import { contatoPorTelefone, telefoneIncompleto, telefoneParaGuardar } from './telefone.mjs';
+import { contatoPorTelefone, telefoneIncompleto, telefoneParaGuardar, semVinculoWhatsApp } from './telefone.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
@@ -1335,10 +1335,10 @@ app.delete('/api/contacts/:id', (req, res) => {
 });
 
 app.get('/api/contacts/:id/messages', (req, res) => {
-  const rows = db.prepare('SELECT * FROM messages WHERE contact_id = ? ORDER BY created_at ASC').all(req.params.id).map((m) => ({
-    ...m,
-    meta: JSON.parse(m.meta_json || '{}'),
-  }));
+  const rows = db.prepare('SELECT * FROM messages WHERE contact_id = ? ORDER BY created_at ASC').all(req.params.id).map((m) => {
+    const meta_json=semVinculoWhatsApp(m.meta_json);
+    return {...m,meta_json,meta:JSON.parse(meta_json)};
+  });
   // ?notas=1: a tela da equipe pede as notas internas junto, na ordem do tempo.
   // Sem o parâmetro (integrações, MCP), a resposta continua só com as mensagens.
   if (req.query.notas === '1') {

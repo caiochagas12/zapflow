@@ -13,6 +13,7 @@ import {
   numeroMetaPorVerifyToken,
   numeroPadrao,
   temNumeros,
+  telefoneWhatsAppOpaco,
 } from './wa-numeros.mjs';
 
 // Segredo do webhook: vai na URL cadastrada no gateway (?token=) ou no header X-ZapFlow-Token.
@@ -58,8 +59,10 @@ export async function sendWhatsAppTextUnified(phone, text, opts = {}) {
     return { ...r, official: r.provider === 'meta' };
   }
 
+  if(opts.numeroId) return {sent:false,reason:'Número de origem indisponível; confira a conversa antes de enviar.'};
   // Configuração antiga (um provedor só, em Conexões).
   const provider = getActiveWhatsAppProvider();
+  if(telefoneWhatsAppOpaco(digits)) return {sent:false,provider,reason:'Identidade WhatsApp opaca exige revisão na unidade de origem.'};
   if (provider === 'baileys') return { sent: false, provider: 'baileys', official: false, reason: 'WhatsApp não conectado (salvo na inbox local).' };
   return enviarPorApi(provider, getDecryptedConnectionConfig('whatsapp', provider), digits, text);
 }
