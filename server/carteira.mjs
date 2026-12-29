@@ -146,6 +146,24 @@ antesDeDesativarPessoa((userId) => {
 });
 
 // ── ciclo ────────────────────────────────────────────────────────────────
+export function customerPurchaseView(available, contacts, orders) {
+  const inactiveDays = Number(lerAjuste('clientes.inativo_dias'));
+  const byContact = Object.create(null);
+  const asOfDate = localDate();
+  if (!available) return { available, inactiveDays, asOfDate, byContact };
+  const ids = new Set(contacts.map(contact => contact.id));
+  for (const order of orders) {
+    if (!ids.has(order.contact_id) || order.op_stage === 'cancelado' || order.production?.order_stage === 'cancelado') continue;
+    if (!order.production?.lines.some(line => Number(line.ordered_qty) > Number(line.cancelled_qty || 0))) continue;
+    const lastPurchaseDate = localDate(order.created_at);
+    const existing = byContact[order.contact_id];
+    const date = existing && existing.lastPurchaseDate > lastPurchaseDate ? existing.lastPurchaseDate : lastPurchaseDate;
+    const firstPurchaseDate = existing && existing.firstPurchaseDate < lastPurchaseDate ? existing.firstPurchaseDate : lastPurchaseDate;
+    const daysSincePurchase = Math.max(0, diasEntre(date, asOfDate));
+    byContact[order.contact_id] = { firstPurchaseDate, lastPurchaseDate: date, daysSincePurchase, status: daysSincePurchase >= inactiveDays ? 'inativo' : 'ativo', orderCount: (existing?.orderCount || 0) + 1 };
+  }
+  return { available, inactiveDays, asOfDate, byContact };
+}
 function ultimaCompra(clienteId) {
   const r = db
     .prepare(
