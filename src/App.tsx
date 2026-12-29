@@ -1,4 +1,5 @@
-﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import './atlas-dashboard.css';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -37,6 +38,7 @@ import {
   Search,
   Send,
   ShieldAlert,
+  Settings,
   Sparkles,
   Square,
   Sun,
@@ -443,7 +445,7 @@ export default function App() {
   // Até 1024px a barra lateral vira gaveta: abre pelo botão de menu no topo, sempre inteira.
   const [telaEstreita, setTelaEstreita] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 1024px)').matches);
   const [menuAberto, setMenuAberto] = useState(false);
-  const sidebarMini = sidebarMiniPref && !telaEstreita;
+  const sidebarMini = sidebarMiniPref && !telaEstreita && tab !== 'dashboard';
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 1024px)');
     const mudou = () => {
@@ -455,7 +457,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (!menuAberto) return;
-    const tecla = (e: KeyboardEvent) => e.key === 'Escape' && setMenuAberto(false);
+    const tecla = (e: KeyboardEvent) => { if (e.key === 'Escape') { setMenuAberto(false); requestAnimationFrame(() => document.getElementById('atlas-mais')?.focus()); } };
     window.addEventListener('keydown', tecla);
     return () => window.removeEventListener('keydown', tecla);
   }, [menuAberto]);
@@ -1664,16 +1666,98 @@ export default function App() {
   const consultaStage = tab === 'agents' && agentsSubTab === 'consulta';
   const agentsStage = tab === 'agents' && (agentsSubTab === 'agentes' || agentsSubTab === 'skills');
   const operationsStage = tab === 'operations';
+  const atlasDashboard = tab === 'dashboard';
+  const temaTopo = (
+<div className="topbar-theme-pill" role="group" aria-label="Alternar tema">
+            <button
+              className={`topbar-theme-btn ${theme === 'dark' ? 'on' : ''}`}
+              type="button"
+              onClick={() => theme !== 'dark' && toggleTheme()}
+              title="Tema escuro"
+              aria-label="Tema escuro"
+            >
+              <Moon size={14} />
+            </button>
+            <button
+              className={`topbar-theme-btn ${theme === 'light' ? 'on' : ''}`}
+              type="button"
+              onClick={() => theme !== 'light' && toggleTheme()}
+              title="Tema claro"
+              aria-label="Tema claro"
+            >
+              <Sun size={14} />
+            </button>
+          </div>
+  );
+  const avisosTopo = (<AvisosSino
+              onAbrir={(d) => {
+                if (d.tipo === 'cliente') {
+                  setClienteParaAbrir(d.id);
+                  setTab('customers');
+                } else if (d.tipo === 'processo') {
+                  setProcessoParaAbrir(d.id);
+                  setTab('processos');
+                } else if (d.tipo === 'equipe') setTab('equipe');
+                else setTab(podeAba('gestao') ? 'gestao' : 'mesa');
+              }}
+            />);
+  const apiTopo = (<button className="topbar-circle-btn" type="button" onClick={() => setTab('agents')} title={`${data.customTools.length} APIs conectadas`} aria-label="APIs">
+              <Globe size={16} />
+            </button>);
+  const perfilTopo = (<button
+              className="topbar-profile-btn"
+              type="button"
+              onClick={() => setPerfilAberto(true)}
+              title={`${eu.pessoa?.nome || authUser.name || 'Perfil'} · Meu perfil`}
+              aria-label="Abrir meu perfil"
+            >
+              <Avatar nome={eu.pessoa?.nome || authUser.name || authUser.email} foto={eu.pessoa?.foto ?? null} id={eu.pessoa?.id} tamanho={30} />
+            </button>);
+  const sairTopo = (<button className="topbar-circle-btn" type="button" onClick={handleLogout} title={`Sair (${authUser.email})`} aria-label="Sair da conta">
+              <LogOut size={15} />
+            </button>);
+  const acoesTopo = (
+<div className="moldura-acoes">
+            {podeAba('processos') && <CronometroTopo />}
+            {!atlasDashboard && avisosTopo}
+            <button
+              className={`topbar-circle-btn ${atlasDashboard ? 'atlas-pdf-btn' : ''}`}
+              type="button"
+              onClick={() => {
+                if (tab === 'cash') abrirFechamentoDoDia();
+                else if (tab === 'proposals') openProposalsExecutiveReport(data);
+                else comFechamentoDoDia(openDashboardExecutiveReport);
+              }}
+              title="Relatório Executivo PDF (A4)"
+              aria-label="Relatório Executivo PDF"
+            >
+              <Printer size={15} />{atlasDashboard && <span>Relatório PDF</span>}
+            </button>
+            {!atlasDashboard && apiTopo}
+            <Button
+              className="topbar-new-order"
+              onClick={() => { setTab('kanban'); setShowNewOrder(true); }}
+            >
+              <Plus size={15} /> Novo pedido
+            </Button>
+            <button className="topbar-circle-btn" type="button" onClick={loadBootstrap} title="Atualizar" aria-label="Atualizar">
+              <RefreshCw size={15} />
+            </button>
+            {!atlasDashboard && sairTopo}
+            {!atlasDashboard && perfilTopo}
+          </div>
+  );
+
 
   return (
-    <div className={`app-shell ${entraNaTela ? 'entra' : ''} ${menuAberto ? 'menu-aberto' : ''} ${sidebarMini ? 'sidebar-mini' : ''} ${consultaStage ? 'consulta-stage' : ''} ${agentsStage ? 'agents-stage' : ''} ${operationsStage ? 'operations-stage' : ''}`}>
-      {telaEstreita && <button type="button" className="menu-fundo" aria-label="Fechar menu" tabIndex={-1} onClick={() => setMenuAberto(false)} />}
+    <div className={`app-shell ${atlasDashboard ? 'atlas-shell' : ''} ${entraNaTela ? 'entra' : ''} ${menuAberto ? 'menu-aberto' : ''} ${sidebarMini ? 'sidebar-mini' : ''} ${consultaStage ? 'consulta-stage' : ''} ${agentsStage ? 'agents-stage' : ''} ${operationsStage ? 'operations-stage' : ''}`}>
+      {(telaEstreita || atlasDashboard) && <button type="button" className="menu-fundo" aria-label="Fechar menu" tabIndex={-1} onClick={() => { setMenuAberto(false); if (atlasDashboard) requestAnimationFrame(() => document.getElementById('atlas-mais')?.focus()); }} />}
       <div
-        className="sidebar-wrap"
-        inert={telaEstreita && !menuAberto ? true : undefined}
+        className="sidebar-wrap" id={atlasDashboard ? "atlas-menu" : undefined}
+        inert={(telaEstreita || atlasDashboard) && !menuAberto ? true : undefined}
         onClickCapture={(e) => {
           // Na gaveta, escolher um item do menu fecha a gaveta.
-          if (telaEstreita && (e.target as HTMLElement).closest('.nav-item, .sb-rail-item, .sb-central, .sb-footer-btn')) setMenuAberto(false);
+          if ((telaEstreita || atlasDashboard) && (e.target as HTMLElement).closest('.nav-item, .sb-rail-item, .sb-central, .sb-footer-btn') || atlasDashboard && (e.target as HTMLElement).closest('.sb-tool')) setMenuAberto(false);
         }}
       >
         <button
@@ -2158,9 +2242,26 @@ export default function App() {
         </aside>
       </div>
 
-      <main className={`main-area ${consultaStage ? 'consulta-stage-main' : ''}`}>
+      <main className={`main-area ${consultaStage ? 'consulta-stage-main' : ''}`} inert={atlasDashboard && menuAberto ? true : undefined}>
         {/* Topbar minimalista em 1 linha — sem subtítulo (Intellecta + Client Dashboard) */}
-        <header className="moldura">
+        {atlasDashboard ? <header className="atlas-header">
+          <div className="atlas-brand"><span className="atlas-mark" aria-hidden>Z</span><span><strong>ZapFlow</strong><small>{data.companyProfile?.companyName || 'Operação local'}</small></span></div>
+          <nav className="atlas-tabs" aria-label="Navegação do painel">
+            {([
+              ['dashboard', 'Painel'], ['pedidos', 'Pedidos'], ['kanban', 'Produção'], ['cash', 'Financeiro'], ['inbox', 'Conversas'], ['catalog', 'Catálogo'],
+            ] as const).filter(([id]) => podeAba(id)).map(([id, label]) => (
+              <button key={id} type="button" aria-current={id === tab ? 'page' : undefined} onClick={() => { setMenuAberto(false); setTab(id); }}>
+                {label}{id === 'pedidos' && <small>{data.orders.filter(o => o.op_stage !== 'cancelado').length}</small>}
+              </button>
+            ))}
+            <button id="atlas-mais" type="button" aria-expanded={menuAberto} aria-controls="atlas-menu" onClick={() => {
+              if (menuAberto) { setMenuAberto(false); return; }
+              setMenuAberto(true);
+              requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.atlas-shell .nav-list button:not([hidden])')?.focus());
+            }}>Mais <ChevronDown size={14} aria-hidden/></button>
+          </nav>
+          <div className="atlas-header-tools">{apiTopo}{perfilTopo}{sairTopo}</div>
+        </header> : <header className="moldura">
           <div className="topbar-left">
             {telaEstreita && (
               <button type="button" className="topbar-menu-btn" onClick={() => setMenuAberto(true)} aria-label="Abrir menu" aria-expanded={menuAberto}>
@@ -2176,86 +2277,24 @@ export default function App() {
             </span>
           </div>
 
-          <div className="topbar-theme-pill" role="group" aria-label="Alternar tema">
-            <button
-              className={`topbar-theme-btn ${theme === 'dark' ? 'on' : ''}`}
-              type="button"
-              onClick={() => theme !== 'dark' && toggleTheme()}
-              title="Tema escuro"
-              aria-label="Tema escuro"
-            >
-              <Moon size={14} />
-            </button>
-            <button
-              className={`topbar-theme-btn ${theme === 'light' ? 'on' : ''}`}
-              type="button"
-              onClick={() => theme !== 'light' && toggleTheme()}
-              title="Tema claro"
-              aria-label="Tema claro"
-            >
-              <Sun size={14} />
-            </button>
-          </div>
+          {temaTopo}
+          {acoesTopo}
+        </header>}
 
-          <div className="moldura-acoes">
-            {podeAba('processos') && <CronometroTopo />}
-            <AvisosSino
-              onAbrir={(d) => {
-                if (d.tipo === 'cliente') {
-                  setClienteParaAbrir(d.id);
-                  setTab('customers');
-                } else if (d.tipo === 'processo') {
-                  setProcessoParaAbrir(d.id);
-                  setTab('processos');
-                } else if (d.tipo === 'equipe') setTab('equipe');
-                else setTab(podeAba('gestao') ? 'gestao' : 'mesa');
-              }}
-            />
-            <button
-              className="topbar-circle-btn"
-              type="button"
-              onClick={() => {
-                if (tab === 'cash') abrirFechamentoDoDia();
-                else if (tab === 'proposals') openProposalsExecutiveReport(data);
-                else comFechamentoDoDia(openDashboardExecutiveReport);
-              }}
-              title="Relatório Executivo PDF (A4)"
-              aria-label="Relatório Executivo PDF"
-            >
-              <Printer size={15} />
-            </button>
-            <button className="topbar-circle-btn" type="button" onClick={() => setTab('agents')} title={`${data.customTools.length} APIs conectadas`} aria-label="APIs">
-              <Globe size={16} />
-            </button>
-            <Button
-              className="topbar-new-order"
-              onClick={() => { setTab('kanban'); setShowNewOrder(true); }}
-            >
-              <Plus size={15} /> Novo pedido
-            </Button>
-            <button className="topbar-circle-btn" type="button" onClick={loadBootstrap} title="Atualizar" aria-label="Atualizar">
-              <RefreshCw size={15} />
-            </button>
-            <button className="topbar-circle-btn" type="button" onClick={handleLogout} title={`Sair (${authUser.email})`} aria-label="Sair da conta">
-              <LogOut size={15} />
-            </button>
-            <button
-              className="topbar-profile-btn"
-              type="button"
-              onClick={() => setPerfilAberto(true)}
-              title={`${eu.pessoa?.nome || authUser.name || 'Perfil'} · Meu perfil`}
-              aria-label="Abrir meu perfil"
-            >
-              <Avatar nome={eu.pessoa?.nome || authUser.name || authUser.email} foto={eu.pessoa?.foto ?? null} id={eu.pessoa?.id} tamanho={30} />
-            </button>
-          </div>
-        </header>
-
+        {atlasDashboard && <nav className="atlas-dock" aria-label="Atalhos do painel">
+          <button type="button" title="Início operacional" aria-label="Início operacional" onClick={() => setTab('mesa')}><LayoutDashboard size={18} strokeWidth={1.7}/></button>
+          {podeAba('connections') && <button type="button" title="Configurações" aria-label="Configurações" onClick={() => setTab('connections')}><Settings size={18} strokeWidth={1.7}/></button>}
+          {podeNoCargo(eu,'consulta') && <button type="button" title="Consulta" aria-label="Consulta" onClick={() => { setTab('agents'); setAgentsSubTab('consulta'); setShowNewToolForm(false); }}><Bot size={18} strokeWidth={1.7}/></button>}
+          <hr aria-hidden/>
+          {avisosTopo}
+          <button type="button" title={theme === 'dark' ? 'Tema claro' : 'Tema escuro'} aria-label={theme === 'dark' ? 'Tema claro' : 'Tema escuro'} onClick={toggleTheme}>{theme === 'dark' ? <Sun size={18} strokeWidth={1.7}/> : <Moon size={18} strokeWidth={1.7}/>}</button>
+        </nav>}
         <React.Suspense fallback={<TelaCarregando />}>
         {/* TELA 0: DASHBOARD — Fonte única unificada com o Financeiro 3.0 */}
         {tab === 'dashboard' && (
           <PainelUnidade
             data={data}
+            acoes={acoesTopo}
             dias={dashDays}
             onDias={setDashDays}
             pode={(m) => podeNoCargo(eu, m)}
