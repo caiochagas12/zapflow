@@ -28,7 +28,9 @@ try{
     await more.click();await expect(more).toHaveAttribute('aria-expanded','true');await page.locator('#atlas-menu').getByRole('button',{name:'Integrações',exact:true}).click();await expect(more).toHaveAttribute('aria-expanded','false');await expect(page.getByRole('heading',{name:'Integrações',exact:true})).toBeVisible();await measure('more-integrations',true);
     await gear.click();await expect(page.getByRole('heading',{name:'Configurações',exact:true})).toBeVisible();await measure('gear-again',false);
     await nav.getByRole('button',{name:'Dashboard',exact:true}).click();await expect(nav.getByRole('button',{name:'Dashboard',exact:true})).toHaveAttribute('aria-current','page');await expect(nav.locator('.atlas-tab-overlay')).toHaveCSS('opacity','1');await expect(more).not.toHaveAttribute('aria-current','true');
-    await more.click();await page.locator('#atlas-menu').getByRole('button',{name:'Automação',exact:true}).click();await expect(page.getByRole('heading',{name:'Automação',exact:true})).toBeVisible();await measure('more-automation',true);
+    await more.click();const menu=page.locator('#atlas-menu');await expect(menu.getByRole('button',{name:'Integrações',exact:true})).toBeVisible();await expect(menu.getByRole('button',{name:'Automação',exact:true})).toHaveCount(0);await page.keyboard.press('Escape');await expect(more).toHaveAttribute('aria-expanded','false');
+    await gear.click();await page.getByRole('tab',{name:'Calendário e campos',exact:true}).click();await expect(page.getByRole('heading',{name:'Configurações',exact:true})).toBeVisible();await measure('gear-calendar-fields',false);
+
     assert.deepEqual(errors,[]);await context.close();
   }
   assert.deepEqual(failures,[],'RED_SETTINGS_MORE_HIGHLIGHT');

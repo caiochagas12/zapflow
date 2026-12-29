@@ -16,7 +16,7 @@ try{
  });
  const evidence=atlasEvidenceDir(), failures=[];
  browser=await chromium.launch(process.platform==='win32'?{channel:'chrome',headless:true}:{headless:true});
- const cases=[['Conexões','.atlas-integrations-summary'],['Esta unidade','.au-card'],['API e chaves','.sys-keys-grid .sys-col'],['Conta e sistema','.sys-profile-card'],['Regras de trabalho','.rdt .cab-bloco'],['Travas','.sys-guards .sys-guard-card'],['Tema','.theme-section-card']];
+ const cases=[['Conexões','.atlas-integrations-summary'],['Esta unidade','.au-card'],['API e chaves','.sys-keys-grid .sys-col'],['Conta e sistema','.sys-profile-card'],['Regras de trabalho','.rdt .cab-bloco'],['Calendário e campos','.atlas-calendar-fields'],['Travas','.sys-guards .sys-guard-card'],['Tema','.theme-section-card']];
  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
    const context=await browser.newContext({baseURL:t.base,viewport:{width,height:900},reducedMotion:'reduce'});
    await context.route('**/*',r=>new URL(r.request().url()).origin===t.base?r.continue():r.abort());
@@ -36,11 +36,11 @@ try{
    await page.screenshot({path:join(evidence,'notifications-'+width+'.png')});
    if(payload.naoLidos>0&&width===1440){await pop.getByRole('button',{name:'Marcar todos como lidos'}).click();await expect.poll(async()=>(await api('/api/avisos')).naoLidos).toBe(0);}
    await page.keyboard.press('Escape');await expect(pop).toBeHidden();
-   await page.locator('#atlas-mais').click();await page.locator('#atlas-menu').getByRole('button',{name:'Automação',exact:true}).click();
-   await expect(page.getByRole('heading',{name:'Automação',exact:true})).toBeVisible();
+   await page.locator('#atlas-mais').click();const menu=page.locator('#atlas-menu');await expect(menu.getByRole('button',{name:'Integrações',exact:true})).toBeVisible();await expect(menu.getByRole('button',{name:'Automação',exact:true})).toHaveCount(0);await menu.getByRole('button',{name:'Integrações',exact:true}).click();
+   await expect(page.getByRole('heading',{name:'Integrações',exact:true})).toBeVisible();
    await dock.getByRole('button',{name:'Configurações',exact:true}).click();
    const tabs=page.getByRole('tablist',{name:'Módulos do sistema'});
-   if(await tabs.getByRole('tab',{name:'Conta e sistema'}).getAttribute('aria-selected')!=='true')failures.push(width+': gear keeps Automation');
+   if(await tabs.getByRole('tab',{name:'Conta e sistema'}).getAttribute('aria-selected')!=='true')failures.push(width+': gear keeps Integrations');
    for(const [label,selector] of cases){
      await tabs.getByRole('tab',{name:label,exact:label!=='Travas'}).click();
      const card=page.locator(selector).first();await expect(card).toBeVisible();
@@ -70,5 +70,5 @@ try{
    await context.close();
  }
  assert.deepEqual(failures,[],'SETTINGS_CORBEL_REGRESSION');
- console.log('PASS: gear/settings navigation, 7 Corbel tabs desktop/dark mobile, no overflow and real fixture notifications.');
+ console.log('PASS: gear/settings navigation, 8 Corbel tabs desktop/dark mobile, no overflow and real fixture notifications.');
 }finally{await browser?.close();t.stop();}
