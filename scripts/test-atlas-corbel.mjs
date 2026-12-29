@@ -126,7 +126,7 @@ try {
       await expect(page.locator('main')).not.toHaveAttribute('inert','');
       await expect(mais).toBeFocused();
       if(width===1440 && theme==='light') {
-        for (const [nome,titulo] of [['Pedidos','Pedidos'],['Produção','Produção'],['Financeiro','Financeiro'],['Conversas','Conversas'],['Catálogo','Catálogo']]) {
+        for (const [nome,titulo] of [['Pedidos','Pedidos'],['Produtos','Catálogo'],['Clientes','Clientes'],['Financeiro','Financeiro']]) {
           await nav.getByRole('button',{name: new RegExp('^'+nome+'(?: [0-9]+)?$')}).click();
           await expect(page.locator('main .titulo-tela')).toHaveText(titulo);
           await page.goto('/?tab=dashboard');
@@ -159,11 +159,13 @@ try {
         await expect(page.locator('form.kb-new-order')).toBeVisible();
         await page.goto('/?tab=dashboard');
         await expect(nav).toBeVisible();
-        await mais.click();
-        await menu.getByRole('button',{name:'Clientes'}).click();
-        await expect(page.locator('main .titulo-tela')).toHaveText('Clientes');
-        await page.goto('/?tab=dashboard');
-        await expect(nav).toBeVisible();
+        for (const [nome,titulo] of [['Produção','Produção'],['Conversas','Conversas'],['Clientes','Clientes']]) {
+          await mais.click();
+          await menu.getByRole('button',{name:nome}).click();
+          await expect(page.locator('main .titulo-tela')).toHaveText(titulo);
+          await page.goto('/?tab=dashboard');
+          await expect(nav).toBeVisible();
+        }
       }
     }
     await expect(recebido.getByRole('button',{name:/Abrir Recebido em/})).toBeVisible();

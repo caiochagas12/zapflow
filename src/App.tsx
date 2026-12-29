@@ -2248,7 +2248,7 @@ export default function App() {
           <div className="atlas-brand"><span className="atlas-mark" aria-hidden>Z</span><span><strong>ZapFlow</strong><small>{data.companyProfile?.companyName || 'Operação local'}</small></span></div>
           <nav className="atlas-tabs" aria-label="Navegação do painel">
             {([
-              ['dashboard', 'Painel'], ['pedidos', 'Pedidos'], ['kanban', 'Produção'], ['cash', 'Financeiro'], ['inbox', 'Conversas'], ['catalog', 'Catálogo'],
+              ['dashboard', 'Dashboard'], ['pedidos', 'Pedidos'], ['catalog', 'Produtos'], ['customers', 'Clientes'], ['cash', 'Financeiro'],
             ] as const).filter(([id]) => podeAba(id)).map(([id, label]) => (
               <button key={id} type="button" aria-current={id === tab ? 'page' : undefined} onClick={() => { setMenuAberto(false); setTab(id); }}>
                 {label}{id === 'pedidos' && <small>{data.orders.filter(o => o.op_stage !== 'cancelado').length}</small>}
