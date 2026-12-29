@@ -15,7 +15,7 @@ import { registrarEvento, autorDaRequisicao } from './rastro.mjs';
 import { localizar, pontoDaUnidade } from './mapa.mjs';
 import { getValidStages } from './kanban.mjs';
 import { criarAviso } from './avisos.mjs';
-import { contatoPorTelefone } from './telefone.mjs';
+import { contatoPorTelefone, contatoWhatsAppOpaco } from './telefone.mjs';
 
 for (const sql of [
   'ALTER TABLE contacts ADD COLUMN transferido_para TEXT',
@@ -100,6 +100,7 @@ export function transferirCliente(clienteId, { unidadeId, motivo }, req) {
 
   const autor = autorDaRequisicao(req);
   const copiaConversa = lerAjuste('transferencia.copiar_conversa');
+  const identidadeOpaca=contatoWhatsAppOpaco(db,c);
   const notas = db.prepare('SELECT autor_nome, corpo, created_at FROM notas_internas WHERE contact_id = ? ORDER BY created_at').all(c.id).map((n) => ({ ...n }));
   const mensagens = copiaConversa
     ? db
@@ -112,7 +113,8 @@ export function transferirCliente(clienteId, { unidadeId, motivo }, req) {
 
   // 1) Destino: cria (ou junta) o cliente. Roda no banco da outra unidade.
   const recebido = naUnidade(destino.id, () => {
-    const existente = contatoPorTelefone(db, c.phone, 'id, name');
+    const existente = contatoPorTelefone(db, c.phone, 'id, name, phone');
+    if(existente && (identidadeOpaca || contatoWhatsAppOpaco(db,existente))) throw erro(409,'Identidade WhatsApp opaca exige revisão antes de unir clientes.');
     const etapas = new Set(getValidStages('commercial').map((s) => s.id));
     let id = existente?.id;
     db.exec('BEGIN IMMEDIATE');
@@ -138,8 +140,11 @@ export function transferirCliente(clienteId, { unidadeId, motivo }, req) {
             meta = JSON.parse(m.meta_json || '{}');
           } catch {}
           delete meta.waId; // o id do WhatsApp é da conversa da outra unidade
+          if(meta.waRoute?.kind==='lid')meta.waOpaqueIdentity=true;
+          delete meta.waRoute;
           msg.run(uid('msg'), id, m.sender, m.agent_name, m.body, JSON.stringify({ ...meta, transferida: true, daUnidade: origem.nome }), m.created_at);
         }
+        if(identidadeOpaca) msg.run(uid('msg'),id,'note',null,'Identidade WhatsApp opaca: confira o destinatário na unidade de origem.',JSON.stringify({waOpaqueIdentity:true}),t);
       } else {
         db.prepare('UPDATE contacts SET recebido_de = ?, recebido_de_nome = ?, recebido_em = ? WHERE id = ?').run(origem.id, origem.nome, t, id);
       }

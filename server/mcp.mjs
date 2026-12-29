@@ -1,3 +1,4 @@
+import { semVinculoWhatsApp } from './telefone.mjs';
 import crypto from 'node:crypto';
 import { db, getSetting, uid } from './db.mjs';
 import { generateProposalForContact } from './ai.mjs';
@@ -137,7 +138,9 @@ export async function handleMcpRequest(req, res) {
           : db.prepare('SELECT * FROM contacts ORDER BY last_message_at DESC').all();
       } else if (toolName === 'get_contact_dossier') {
         const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(args.contact_id);
-        const messages = db.prepare('SELECT * FROM messages WHERE contact_id = ? ORDER BY created_at ASC').all(args.contact_id);
+        const messages = db.prepare('SELECT * FROM messages WHERE contact_id = ? ORDER BY created_at ASC').all(args.contact_id).map(m=>{
+          return {...m,meta_json:semVinculoWhatsApp(m.meta_json)};
+        });
         result = { contact, dossier: contact ? JSON.parse(contact.dossier_json || '{}') : null, messages };
       } else if (toolName === 'send_whatsapp_message') {
         const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(args.contact_id);
