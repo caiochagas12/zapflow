@@ -230,7 +230,7 @@ export function editarNumero(id, entrada = {}) {
   if (!atual) return { erro: 'Número não encontrado.', status: 404 };
   const v = validar(entrada, atual);
   if (v.erro) return v;
-  if (entrada.claraPilotMode !== undefined && !['off','assisted'].includes(entrada.claraPilotMode)) return { erro: 'Modo de piloto invalido.' };
+  if (entrada.claraPilotMode !== undefined && !['off','assisted','order_review'].includes(entrada.claraPilotMode)) return { erro: 'Modo de piloto invalido.' };
   const mudouProvedor = v.prov !== atual.provedor;
   const config = montarConfig(v.prov, entrada.config, mudouProvedor ? {} : configCrua(atual));
   db.prepare('UPDATE wa_numeros SET nome = ?, cor = ?, provedor = ?, config_json = ?, resposta_automatica = ?, assinar = ?, atualizado_em = ? WHERE id = ?').run(

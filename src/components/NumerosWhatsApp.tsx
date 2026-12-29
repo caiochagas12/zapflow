@@ -13,7 +13,7 @@ type Numero = {
   telefone: string | null;
   padrao: boolean;
   respostaAutomatica: boolean;
-  claraPilotMode: null | 'off' | 'assisted';
+  claraPilotMode: null | 'off' | 'assisted' | 'order_review';
   assinar: boolean;
   config: Record<string, string>;
   segredos: Record<string, boolean>;
@@ -24,7 +24,7 @@ type Numero = {
   webhook: string | null;
   webhookOculto?: boolean;
 };
-type Form = { id?: string; nome: string; cor: string; provedor: string; config: Record<string, string>; respostaAutomatica: boolean; claraPilotMode?: null | 'off' | 'assisted'; assinar: boolean };
+type Form = { id?: string; nome: string; cor: string; provedor: string; config: Record<string, string>; respostaAutomatica: boolean; claraPilotMode?: null | 'off' | 'assisted' | 'order_review'; assinar: boolean };
 
 const CORES = ['#16a34a', '#2563eb', '#9333ea', '#ea580c', '#db2777', '#0891b2', '#ca8a04', '#475569'];
 const STATUS: Record<Numero['status'], string> = { connected: 'Conectado', connecting: 'Conectando…', qr: 'Leia o QR', disconnected: 'Desconectado' };
@@ -199,10 +199,11 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
               <span>Responde sozinho (boas-vindas, regras e IA)</span>
             </label>
             {form.id && <label>Modo piloto Clara
-              <select value={form.claraPilotMode ?? ''} onChange={e => setForm({...form, claraPilotMode:e.target.value as 'off' | 'assisted'})}>
+              <select value={form.claraPilotMode ?? ''} onChange={e => setForm({...form, claraPilotMode:e.target.value as 'off' | 'assisted' | 'order_review'})}>
                 <option value="" disabled>Piloto inativo (legado)</option>
                 <option value="off">Desligado — somente atendimento humano</option>
                 <option value="assisted">Recepção assistida — repasse humano</option>
+                <option value="order_review">Canecas — registro sob revisão humana</option>
               </select>
             </label>}
             <label className="rede-check">
@@ -248,7 +249,7 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
                       {n.provedorNome}
                       {telefoneBonito(n.telefone) ? <span className="num"> · {telefoneBonito(n.telefone)}</span> : null}
                       {!n.respostaAutomatica || n.claraPilotMode === 'off' ? ' · só atendente' : ''}
-                      {n.claraPilotMode === 'assisted' ? ' · Clara assistida' : n.claraPilotMode === 'off' ? ' · piloto desligado' : ''}
+                      {n.claraPilotMode === 'order_review' ? ' · Clara pedido sob revisão' : n.claraPilotMode === 'assisted' ? ' · Clara assistida' : n.claraPilotMode === 'off' ? ' · piloto desligado' : ''}
                       {n.assinar ? ' · assina' : ''}
                     </div>
                   </div>
@@ -279,7 +280,7 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
                 )}
 
                 <div className="wa-acoes">
-                  {n.claraPilotMode === 'assisted' && <button className="btn btn-quieto" type="button" disabled={ocupado} onClick={()=>agir(()=>chamarRede(`/api/whatsapp/numeros/${n.id}`,'PATCH',{claraPilotMode:'off'}),'Piloto Clara desligado.')}>Desligar Clara</button>}
+                  {(n.claraPilotMode==='assisted'||n.claraPilotMode==='order_review') && <button className="btn btn-quieto" type="button" disabled={ocupado} onClick={()=>agir(()=>chamarRede(`/api/whatsapp/numeros/${n.id}`,'PATCH',{claraPilotMode:'off'}),'Piloto Clara desligado.')}>Desligar Clara</button>}
                   {viaQr && (n.status === 'disconnected' ? (
                     <button className="btn" type="button" disabled={ocupado} onClick={() => agir(() => chamarRede(`/api/whatsapp/numeros/${n.id}/conectar`, 'POST'))}>
                       {n.sessaoSalva ? <Power size={14} /> : <QrCode size={14} />} {n.sessaoSalva ? 'Conectar' : 'Gerar QR'}

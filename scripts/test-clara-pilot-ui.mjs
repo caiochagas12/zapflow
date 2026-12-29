@@ -7,6 +7,7 @@ const worker=fileURLToPath(new URL('./lib/wa-worker-clara-pilot-falso.mjs',impor
 const t=await startTestServer({env:{ZAPFLOW_SEED_EXAMPLES:'0',ZAPFLOW_WA_WORKER:worker,ZAPFLOW_LIMITE_API:'5000'}});
 const browser=await chromium.launch({headless:true});
 const ok=async(p,o={})=>{const r=await t.api(p,o);assert.ok(r.status<300,r.text);return r.json};
+const reviewMode=process.argv.includes('--order-review');
 let n;
 try{
  n=(await ok('/api/whatsapp/numeros',{method:'POST',body:{nome:'Piloto EVAL Clara',cor:'#123456',provedor:'baileys'}})).numero;
@@ -25,6 +26,7 @@ try{
  await expect.poll(async()=> (await ok('/api/whatsapp/numeros')).numeros.find(x=>x.id===n.id).claraPilotMode).toBe('assisted');
  await edit();await expect(select()).toHaveValue('assisted');await page.locator('.wa-numeros').getByRole('button',{name:'Cancelar',exact:true}).click();
  await page.locator('.wa-numeros').getByRole('button',{name:'Desligar Clara'}).click(); await expect.poll(async()=> (await ok('/api/whatsapp/numeros')).numeros.find(x=>x.id===n.id).claraPilotMode).toBe('off'); await edit();await expect(select()).toHaveValue('off');await select().selectOption('assisted');await page.locator('.wa-numeros').getByRole('button',{name:/salvar/i}).click();await expect.poll(async()=> (await ok('/api/whatsapp/numeros')).numeros.find(x=>x.id===n.id).claraPilotMode).toBe('assisted');
+ if(reviewMode){await edit();await select().selectOption('order_review');await page.locator('.wa-numeros').getByRole('button',{name:/salvar/i}).click();await expect.poll(async()=> (await ok('/api/whatsapp/numeros')).numeros.find(x=>x.id===n.id).claraPilotMode).toBe('order_review');}
  await ok('/api/whatsapp/numeros/'+n.id+'/conectar',{method:'POST'});
  await expect.poll(async()=> (await ok('/api/whatsapp/numeros')).numeros.find(x=>x.id===n.id).status).toBe('connected');
  const phone='5531911110222',name='Cliente Piloto EVAL';
@@ -36,6 +38,29 @@ try{
  await expect(page.getByRole('region',{name:'Mensagens'}).locator('.nota-interna')).toContainText('pedido ainda não registrado');
  assert.equal((await ok('/api/bootstrap')).orders.length,0); assert.equal((await ok('/api/finance/v3/entries')).entries.length,0);assert.equal((await ok('/api/finance/v3/pix-charges')).charges.length,0);
  console.log('PASS_UI Clara piloto persiste OFF/ASSISTED, repasse visivel, nenhuma OS criada');
+ if(reviewMode){
+   const contact=(await ok('/api/contacts')).find(c=>c.phone===phone);
+   const raw=await ok('/api/contacts/'+contact.id+'/messages?notas=1');const rows=Array.isArray(raw)?raw:raw.messages;
+   const note=rows.find(m=>m.meta?.claraOrderReview);assert.ok(note);
+   const route='/api/contacts/'+contact.id+'/clara-order-review';const body={noteId:note.id,action:'approve'};
+   assert.ok([401,403].includes((await t.novoCliente()(route,{method:'POST',body})).status));
+   const unit=(await ok('/api/rede')).unidadeAtual.id;
+   const role=(await ok('/api/rede/cargos')).cargos.find(c=>c.nome==='Recepcionista');
+   await ok('/api/rede/pessoas',{method:'POST',body:{nome:'Operador sem permissão',email:'review-denied@fixture.local',senha:'SenhaForte123',acessos:[{tipo:'unidade',alvoId:unit,cargoId:role.id}]}});
+   const restricted=t.novoCliente();assert.equal((await restricted.entrar('review-denied@fixture.local','SenhaForte123')).status,200);
+   assert.equal((await restricted(route,{method:'POST',body})).status,403);
+   assert.equal((await ok('/api/bootstrap')).orders.length,0);
+   const response=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===route);
+   const action=page.getByRole('button',{name:'Registrar pedido (sinal pendente)'});await expect(action).toBeVisible();await action.click();
+   const retry=Promise.all([ok(route,{method:'POST',body}),ok(route,{method:'POST',body})]);
+   const ui=await response;assert.ok(ui.ok());const id=(await ui.json()).orderId;
+   const results=await retry;assert.ok(results.every(r=>r.orderId===id));
+   await expect(page.getByRole('region',{name:'Mensagens'}).locator('.nota-interna')).toContainText('sinal pendente');
+   const orders=(await ok('/api/bootstrap')).orders;assert.equal(orders.length,1);assert.equal(orders[0].id,id);
+   const entries=(await ok('/api/finance/v3/entries')).entries;assert.equal(entries.length,1);assert.equal(entries[0].paid_cents,0);
+   assert.equal((await ok('/api/finance/v3/pix-charges')).charges.length,0);
+   console.log('PASS_UI P1 authenticated approval, unauthorized denied, concurrent repeats same order, no payment/charge');
+ }
  await context.close();
 }finally{if(n)await t.api('/api/whatsapp/numeros/'+n.id+'/desconectar',{method:'POST',body:{}});await browser.close();t.stop()}
 

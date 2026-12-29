@@ -11,6 +11,7 @@ import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import { pauseForSecurityReview } from './scope-review.mjs';
 import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, catalogProductsMentioned, unresolvedCatalogRequest, knownCardAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours, pickupAddressInquiry } from './ai-order-checklist.mjs';
+import { claraPilotMode } from './clara-pilot.mjs';
 import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraReview, readClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
 import {
   approvalPromptContext,
@@ -1539,9 +1540,15 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
 
   const handoffToHuman = replyText === (autonomousOrder ? closing : manualClosing) && checklistReply === closing;
   if (claraQuote && replyText !== directReply) claraQuote = null;
-  if (claraQuote) claraQuote.text = replyText;
+  if (claraQuote) {
+    claraQuote.text=replyText;
+    if (operational && !homologation && confirmationMeta.numeroId && claraPilotMode(confirmationMeta.numeroId)==='order_review') claraQuote.pilotNumeroId=confirmationMeta.numeroId;
+  }
   let orderId;
   const committing = autonomousOrder && handoffToHuman;
+  const reviewNumeroId=confirmationMeta.numeroId;
+  const reviewCandidate = !committing && operational && handoffToHuman && boundQuote && confirmationEligible && reviewNumeroId && pendingQuote?.pilotNumeroId===reviewNumeroId && claraPilotMode(reviewNumeroId)==='order_review'
+    ? {summaryId:previousMessage.id,confirmationId:fullHistory.at(-1).id,numeroId:reviewNumeroId} : null;
   const msgId = uid('msg');
   const onRollback = [];
   if (committing) db.exec('BEGIN IMMEDIATE');
@@ -1559,7 +1566,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
       const pausedUntil = '9999-12-31T23:59:59.999Z';
       db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE id = ?').run(pausedUntil, contactId);
       db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, \'note\', \'Sistema\', ?, ?, ?)')
-        .run(uid('msg'), contactId, orderId ? 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.' : 'Cliente aceitou o resumo; pedido ainda não registrado. Atendimento pausado para a equipe continuar.', JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId }), now);
+        .run(uid('msg'), contactId, orderId ? 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.' : 'Cliente aceitou o resumo; pedido ainda não registrado. Atendimento pausado para a equipe continuar.' + (reviewCandidate ? '\n\nResumo para revisão:\n'+pendingQuote.text : ''), JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId, ...(reviewCandidate ? {claraOrderReview:reviewCandidate} : {}) }), now);
     }
     if (committing) {
       db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);

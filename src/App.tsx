@@ -88,7 +88,7 @@ import { ChatInterno, useChatNaoLidas } from './components/ChatInterno';
 import { MapaDaUnidade } from './components/MapaModule';
 import { PainelUnidade } from './components/PainelUnidade';
 import { MaisItens, useAosPoucos } from './components/ui/AosPoucos';
-import { carregarEu, carregarRede, conversaPedida, definirEntrada, entradaDaSessao, entradaLembrada, entrarNaOperacao, pediuEntrarNaOperacao, podeNoCargo, temEspecialNoCargo, veValores as veValoresNoCargo, useEu, useRede, type Entrada } from './lib/rede';
+import { chamarRede, carregarEu, carregarRede, conversaPedida, definirEntrada, entradaDaSessao, entradaLembrada, entrarNaOperacao, pediuEntrarNaOperacao, podeNoCargo, temEspecialNoCargo, veValores as veValoresNoCargo, useEu, useRede, type Entrada } from './lib/rede';
 import {
   openDailyCloseExecutiveReport,
   openDashboardExecutiveReport,
@@ -2687,6 +2687,10 @@ export default function App() {
                                   )}
                                 </div>
                                 <div className="nota-interna-corpo">{m.body}</div>
+                                {(m.meta as any)?.claraOrderReview && !(m.meta as any)?.claraOrderDecision && podeNoCargo(eu,'funil','criar') && podeNoCargo(eu,'conversas','editar') && veValoresNoCargo(eu) && <div className="approval-actions">
+                                  <button className="btn btn-acao" type="button" onClick={async()=>{try{await chamarRede(`/api/contacts/${m.contact_id}/clara-order-review`,'POST',{noteId:m.id,action:'approve'});await Promise.all([loadMessages(m.contact_id),loadBootstrap()]);showToast('Pedido registrado. Sinal pendente.');}catch(error){showToast(error instanceof Error?error.message:'Registro não confirmado.');}}}>Registrar pedido (sinal pendente)</button>
+                                  <button className="btn" type="button" onClick={async()=>{try{await chamarRede(`/api/contacts/${m.contact_id}/clara-order-review`,'POST',{noteId:m.id,action:'reject'});await loadMessages(m.contact_id);showToast('Registro recusado.');}catch(error){showToast(error instanceof Error?error.message:'Decisão não confirmada.');}}}>Recusar registro</button>
+                                </div>}
                               </div>
                             </React.Fragment>
                           );
