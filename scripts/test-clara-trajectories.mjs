@@ -149,7 +149,7 @@ async function turn(c, text, { responses=[], expected, waId, imageDataUrl, meta,
 const pricing = (total) => 'Ficam R$ '+total+' no total.';
 const png='iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAAAAABVicqIAAAAPUlEQVR4nO3NAQkAAAwDoPUvvbU4HLSA6YFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUTyPxkx2OsrwSn2FgAAAABJRU5ErkJggg==';
 const summary=/^Confirmando: 10 unidades de Caneca personalizada; pagamento via PIX\. Total com desconto de R\$ 5,00 no PIX: R\$ 245,00\. Sinal de 50%: R\$ 122,50\. Está correto\?$/;
-const closing='Pedido confirmado. Vou passar para a equipe continuar.';
+const closing='Recebi sua confirmação. A equipe vai conferir e registrar o pedido.';
 const approvalContract={kind:'approval_request',category:'discount',summary:'Cliente pediu desconto na caneca.',productId:mug.id,orderId:null,original:{},requested:{amount:20,currency:'BRL'},replacesApprovalId:null};
 const approvedReply = a=>JSON.stringify({kind:'authorized_reply',approvalId:a.id,terms:a.decision.terms,nextAction:'none',text:'Preço autorizado.'});
 const pending = c => db.prepare('SELECT id FROM human_approvals WHERE contact_id=? ORDER BY rowid DESC LIMIT 1').get(c.id);

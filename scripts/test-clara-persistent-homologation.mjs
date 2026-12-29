@@ -323,12 +323,21 @@ try {
     assert.ok(naUnidade(unit,()=>db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(cancel).ai_paused_until));
     console.log('PASS: retomada de pausa manual com contexto, sem duplicar, cancelamento em revisão silenciosa.');
     if(process.argv.includes('--resume-only')) {
+      assert.equal(orders(unit).length,0);
+      const revision=await textTurn(unit,addressContact,'Na verdade, 16.');
+      assert.match(revision.aiReply?.replyText || '',/Confirmando: 16 unidades.*443,00.*221,50.*48h/s,'correção curta após resumo com endereço recalcula quantidade, total, sinal e prazo');
+      const revisedQuote=naUnidade(unit,()=>JSON.parse(db.prepare("SELECT meta_json FROM messages WHERE contact_id=? AND sender='ai' ORDER BY rowid DESC LIMIT 1").get(addressContact).meta_json).claraQuote);
+      assert.equal(revisedQuote.items[0].quantity,16);
+      assert.equal(revisedQuote.images.length,1);
+      assert.equal(revisedQuote.logistics,'retirada');
+      assert.equal(revisedQuote.payment,'PIX');
+      assert.equal(orders(unit).length,0,'correção não é aceite');
       await textTurn(unit,addressContact,'Sim, confirmo.');
       assert.equal(orders(unit).length,1,'aceite após resposta concisa cria um pedido');
       const order=orders(unit)[0];
-      assert.equal(order.deposit_required_cents,27750);
+      assert.equal(order.deposit_required_cents,22150);
       assert.match(order.notes,/nomes e logo da empresa/);
-      assert.ok(order.notes.includes(conciseAddressReply),'registro conserva exatamente a cotação aceita');
+      assert.ok(order.notes.includes(revision.aiReply.replyText),'registro conserva exatamente a cotação aceita');
       assert.equal(snapshot(unit).order_attachments.length,1);
       await textTurn(unit,addressContact,'Sim, confirmo.');
       assert.equal(orders(unit).length,1,'aceite repetido não duplica');

@@ -1287,6 +1287,11 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     const previous = orderHistory[index - 1];
     return [{ body: message.body, hasImage: Boolean(meta.imageUrl), messageId: message.id, answersQuantity: previous?.sender === 'ai' && /^(?:qual quantidade voc[eê] precisa|quantas unidades|quantas canecas)(?: voc[eê] precisa)?[?!. ]*$/i.test(previous.body || '') }];
   });
+  const previousMessage = fullHistory.at(-2);
+  const previousMeta = JSON.parse(previousMessage?.meta_json || '{}');
+  const pendingQuote = previousMessage?.sender === 'ai' && previousMeta.claraQuote;
+  const summaryDelivered = homologation ? pendingQuote?.homologation === true && previousMeta.claraHomologationReply === true : previousMeta.sent && !pendingQuote?.homologation;
+  const boundQuote = Boolean(pendingQuote && summaryDelivered && !previousMeta.ambiguous && previousMessage.body === pendingQuote.text);
   const savedOrder = readClaraOrderRuntime(contactId);
   const mugProducts = products.filter((product) => /\bcanecas?\b/i.test(product.name));
   const currentOrderProduct = mugProducts.find((product) => product.id === savedOrder?.productId)
@@ -1297,7 +1302,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     runtimeOrder = updateClaraOrderRuntime(contactId, {
       product: currentOrderProduct, customerMessages: checklistCustomers, currentText: text,
       currentMessageId: fullHistory.filter((message) => message.sender === 'client').at(-1)?.id || null,
-      currentImage: Boolean(imageDataUrl || checklistCustomers.at(-1)?.hasImage), priorAi,
+      currentImage: Boolean(imageDataUrl || checklistCustomers.at(-1)?.hasImage), priorAi, awaitingConfirmation: boundQuote,
     });
   }
   const orderScopedChecklistCustomers = runtimeOrder ? [
@@ -1305,9 +1310,6 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     { body: `${runtimeOrder.quantity || ''} ${currentOrderProduct.name}`.trim(), hasImage: Boolean(runtimeOrder.artwork?.received) },
     ...(runtimeOrder.payment ? [{ body: runtimeOrder.payment }] : []),
   ] : checklistCustomers;
-  const previousMessage = fullHistory.at(-2);
-  const previousMeta = JSON.parse(previousMessage?.meta_json || '{}');
-  const pendingQuote = previousMessage?.sender === 'ai' && previousMeta.claraQuote;
   if (homologation && !claraHomologationAllowed()) return { paused: true, replyText: null };
   const autonomousOrder = homologation || (operational && claraAutonomousOrderAllowedInLab());
   const correction = autonomousOrder && pendingQuote && !isConfirmationReply(text);
@@ -1321,15 +1323,15 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     allowUnquantifiedProduct: !/\b(?:desconto|mais barato)\b/i.test(text),
   });
   const closing = 'Pedido confirmado. Vou passar para a equipe continuar.';
+  const manualClosing = 'Recebi sua confirmação. A equipe vai conferir e registrar o pedido.';
   if (correction && /^(?:não|errado|está errado|quero corrigir|cancelar|cancela)[.! ]*$/i.test(text.trim())) {
     checklistReply = 'Sem problema. O que precisa ser ajustado?';
   }
   const confirming = autonomousOrder && (checklistReply === closing || (pendingQuote && isConfirmationReply(text)));
   if (confirming) checklistReply = closing;
   const confirmationMeta = JSON.parse(fullHistory.at(-1)?.meta_json || '{}');
-  const summaryDelivered = homologation ? pendingQuote?.homologation === true && previousMeta.claraHomologationReply === true : previousMeta.sent && !pendingQuote?.homologation;
   const confirmationEligible = homologation ? confirmationMeta.simulated === true && confirmationMeta.claraHomologation === true : !confirmationMeta.simulated;
-  if (confirming && (!pendingQuote || !summaryDelivered || previousMeta.ambiguous || previousMessage.body !== pendingQuote.text || !isConfirmationReply(fullHistory.at(-1)?.body) ||
+  if (confirming && (!boundQuote || !isConfirmationReply(fullHistory.at(-1)?.body) ||
       fullHistory.at(-1)?.sender !== 'client' || !confirmationEligible)) {
     checklistReply = 'Preciso reconfirmar os detalhes do pedido antes de registrá-lo.';
   }
@@ -1347,6 +1349,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     : '';
   const missingOrderContextReply = missingOrderContextArtReply(text, hasKnownOrderContext);
   let directReply = pickupReply || orderSupport.reply || deliveryCoverageReply || deadlineReply || explicitCardInquiry || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || (confirming ? checklistReply : imageConfirmedPrice) || checklistReply || imageReceiptReply;
+  if (!autonomousOrder && directReply === closing && checklistReply === closing) directReply = manualClosing;
   let claraQuote;
   const orderModule = !approvalId && !approvalContext.pending.length && autonomousOrder && (directReply === closing || /^Confirmando:/i.test(checklistReply)) ? await import('./clara-operational-order.mjs') : null;
   if (orderModule && /^Confirmando:/i.test(checklistReply) && (directReply === checklistReply || pickupSelected || orderModule.logisticsChoiceFromText(text))) {
@@ -1519,7 +1522,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     contactId
   );
 
-  const handoffToHuman = replyText === closing && checklistReply === closing;
+  const handoffToHuman = replyText === (autonomousOrder ? closing : manualClosing) && checklistReply === closing;
   if (claraQuote && replyText !== directReply) claraQuote = null;
   if (claraQuote) claraQuote.text = replyText;
   let orderId;
@@ -1541,7 +1544,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
       const pausedUntil = '9999-12-31T23:59:59.999Z';
       db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE id = ?').run(pausedUntil, contactId);
       db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, \'note\', \'Sistema\', ?, ?, ?)')
-        .run(uid('msg'), contactId, 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.', JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId }), now);
+        .run(uid('msg'), contactId, orderId ? 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.' : 'Cliente aceitou o resumo; pedido ainda não registrado. Atendimento pausado para a equipe continuar.', JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId }), now);
     }
     if (committing) {
       db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);
