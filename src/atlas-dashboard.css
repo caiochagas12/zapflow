@@ -510,7 +510,9 @@ html.atlas-theme-transition::view-transition-old(root),html.atlas-theme-transiti
 @media(max-width:600px){.atlas-order-list-toolbar{gap:9px;}.atlas-order-list-toolbar .atlas-order-filters{max-width:none;flex:1 1 100%;}.atlas-order-list-toolbar .atlas-order-search{max-width:none;}}
 [data-theme=dark] .atlas-orders-shell .atlas-order-list[data-view=pedidos] .atlas-order-table.table-wrap{background:transparent;}
 
-.atlas-inbox-shell > .main-area > .atlas-inbox{margin:0;width:100%;max-width:none;min-width:0;color:var(--atlas-text);}
+.atlas-inbox-shell{--atlas-inbox-edge:4px;}
+.atlas-inbox-shell > .main-area > .atlas-inbox{margin:0;width:100%;max-width:none;min-width:0;padding-inline:var(--atlas-inbox-edge);color:var(--atlas-text);}
+.app-shell.atlas-shell.atlas-inbox-shell > .main-area > :is(.ig-channel-switcher,.ig-manual-inbox){margin-inline:var(--atlas-inbox-edge);width:calc(100% - 2 * var(--atlas-inbox-edge));}
 .atlas-inbox-shell .atlas-inbox-title{margin:0 0 14px;}
 .atlas-inbox .prontuario-grid{grid-template-columns:minmax(235px,26fr) minmax(0,48fr) minmax(220px,26fr);height:calc(100dvh - 205px);min-height:440px;border-radius:24px;border:1px solid var(--atlas-rim);background:var(--atlas-glass);box-shadow:var(--atlas-shadow);color:var(--atlas-text);}
 .atlas-inbox .prontuario-grid.sem-ficha{grid-template-columns:minmax(235px,26fr) minmax(0,74fr);}
@@ -525,6 +527,8 @@ html.atlas-theme-transition::view-transition-old(root),html.atlas-theme-transiti
 .atlas-inbox .fio-item:hover{background:var(--atlas-well);}
 .atlas-inbox .fio-item.active{background:var(--atlas-glass-2);border:1px solid var(--atlas-line-2);box-shadow:0 3px 10px -8px rgba(0,0,0,.2);}
 .atlas-inbox .agent-avatar-svg{border-radius:50%;width:36px;height:36px;flex:none;background:var(--atlas-well)!important;color:var(--atlas-text)!important;font-family:Urbanist,sans-serif;font-weight:700!important;box-shadow:none;}
+.atlas-inbox .fio-top{display:grid;grid-template-columns:minmax(0,1fr) auto 30px;}
+.atlas-inbox .fio-top .atlas-inbox-indicators{justify-self:end;}
 .atlas-inbox .fio-top .selo{background:var(--atlas-well);border:0;color:var(--atlas-muted);font-family:Urbanist,sans-serif;font-weight:600;}
 .atlas-inbox .fio-preview{color:var(--atlas-faint);font:500 12px/1.35 Urbanist,sans-serif;}
 .atlas-inbox .conversa-coluna{background:var(--atlas-glass-2);}
