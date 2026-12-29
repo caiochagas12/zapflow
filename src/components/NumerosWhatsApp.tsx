@@ -13,6 +13,7 @@ type Numero = {
   telefone: string | null;
   padrao: boolean;
   respostaAutomatica: boolean;
+  claraPilotMode: null | 'off' | 'assisted';
   assinar: boolean;
   config: Record<string, string>;
   segredos: Record<string, boolean>;
@@ -23,7 +24,7 @@ type Numero = {
   webhook: string | null;
   webhookOculto?: boolean;
 };
-type Form = { id?: string; nome: string; cor: string; provedor: string; config: Record<string, string>; respostaAutomatica: boolean; assinar: boolean };
+type Form = { id?: string; nome: string; cor: string; provedor: string; config: Record<string, string>; respostaAutomatica: boolean; claraPilotMode?: null | 'off' | 'assisted'; assinar: boolean };
 
 const CORES = ['#16a34a', '#2563eb', '#9333ea', '#ea580c', '#db2777', '#0891b2', '#ca8a04', '#475569'];
 const STATUS: Record<Numero['status'], string> = { connected: 'Conectado', connecting: 'Conectando…', qr: 'Leia o QR', disconnected: 'Desconectado' };
@@ -83,7 +84,7 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (!form) return;
-    const corpo = { nome: form.nome, cor: form.cor, provedor: form.provedor, config: form.config, respostaAutomatica: form.respostaAutomatica, assinar: form.assinar };
+    const corpo = { nome: form.nome, cor: form.cor, provedor: form.provedor, config: form.config, respostaAutomatica: form.respostaAutomatica, ...(form.id && form.claraPilotMode ? { claraPilotMode: form.claraPilotMode } : {}), assinar: form.assinar };
     const ok = await agir(async () => {
       const r = form.id ? await chamarRede(`/api/whatsapp/numeros/${form.id}`, 'PATCH', corpo) : await chamarRede<{ numero: Numero }>('/api/whatsapp/numeros', 'POST', corpo);
       // Número novo por QR: já começa a conectar para mostrar o QR.
@@ -197,6 +198,13 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
               <input type="checkbox" checked={form.respostaAutomatica} onChange={(e) => setForm({ ...form, respostaAutomatica: e.target.checked })} />
               <span>Responde sozinho (boas-vindas, regras e IA)</span>
             </label>
+            {form.id && <label>Modo piloto Clara
+              <select value={form.claraPilotMode ?? ''} onChange={e => setForm({...form, claraPilotMode:e.target.value as 'off' | 'assisted'})}>
+                <option value="" disabled>Piloto inativo (legado)</option>
+                <option value="off">Desligado — somente atendimento humano</option>
+                <option value="assisted">Recepção assistida — repasse humano</option>
+              </select>
+            </label>}
             <label className="rede-check">
               <input type="checkbox" checked={form.assinar} onChange={(e) => setForm({ ...form, assinar: e.target.checked })} />
               <span>Assina as mensagens com o nome do atendente</span>
@@ -282,7 +290,7 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
                   <button
                     className="btn btn-quieto"
                     type="button"
-                    onClick={() => setForm({ id: n.id, nome: n.nome, cor: n.cor, provedor: n.provedor, config: { ...n.config }, respostaAutomatica: n.respostaAutomatica, assinar: n.assinar })}
+                    onClick={() => setForm({ id: n.id, nome: n.nome, cor: n.cor, provedor: n.provedor, config: { ...n.config }, respostaAutomatica: n.respostaAutomatica, claraPilotMode:n.claraPilotMode, assinar: n.assinar })}
                   >
                     <Pencil size={14} /> Editar
                   </button>

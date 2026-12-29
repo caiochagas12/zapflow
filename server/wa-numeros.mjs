@@ -21,6 +21,7 @@ import { aoAbrirUnidade, comUnidade, db, ehUnidadePrincipal, getSetting, naUnida
 import { ID_UNIDADE_PRINCIPAL } from './rede.mjs';
 import { CONNECTION_GROUPS, decryptSecret, encryptSecret } from './garimpo-system.mjs';
 import { handleInboundMessage, recordOutgoingFromPhone } from './inbound.mjs';
+import { claraPilotMode, setClaraPilotMode } from './clara-pilot.mjs';
 import { mensagemDaMidia } from './midia-recebida.mjs';
 import { transcribeAudio } from './transcribe.mjs';
 import { contatoPorTelefone } from './telefone.mjs';
@@ -169,6 +170,7 @@ export function formatarNumero(n, { comToken = false } = {}) {
     telefone: n.telefone || null,
     padrao: Boolean(n.padrao),
     respostaAutomatica: Boolean(n.resposta_automatica),
+    claraPilotMode: claraPilotMode(n.id),
     assinar: Boolean(n.assinar),
     ativo: Boolean(n.ativo),
     config,
@@ -228,6 +230,7 @@ export function editarNumero(id, entrada = {}) {
   if (!atual) return { erro: 'Número não encontrado.', status: 404 };
   const v = validar(entrada, atual);
   if (v.erro) return v;
+  if (entrada.claraPilotMode !== undefined && !['off','assisted'].includes(entrada.claraPilotMode)) return { erro: 'Modo de piloto invalido.' };
   const mudouProvedor = v.prov !== atual.provedor;
   const config = montarConfig(v.prov, entrada.config, mudouProvedor ? {} : configCrua(atual));
   db.prepare('UPDATE wa_numeros SET nome = ?, cor = ?, provedor = ?, config_json = ?, resposta_automatica = ?, assinar = ?, atualizado_em = ? WHERE id = ?').run(
@@ -240,6 +243,7 @@ export function editarNumero(id, entrada = {}) {
     agora(),
     id
   );
+  if (entrada.claraPilotMode !== undefined) setClaraPilotMode(id, entrada.claraPilotMode);
   // Deixou de ser QR: o processo dele para.
   if (mudouProvedor && atual.provedor === 'baileys') pararNumero(unidadeAtualId(), id, { apagarSessao: true });
   return { numero: lerNumero(id) };

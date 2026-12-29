@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+if (process.env.NODE_ENV !== 'test' || process.env.ZAPFLOW_TEST_MEMORY !== '1') throw new Error('isolated test only');
+process.env.ZAPFLOW_SEED_EXAMPLES='0';
+const {db,setSettingDaUnidade}=await import('../server/db.mjs');
+const {handleInboundMessage,pauseAutomation,resumeAutomation,retryFailedAiTurn}=await import('../server/inbound.mjs');
+const {criarNumero,editarNumero}=await import('../server/wa-numeros.mjs');
+const {ligarIaSimulada}=await import('./lib/ia-simulada.mjs');
+const one=criarNumero({nome:'Fixture 1',cor:'#123456',provedor:'baileys'}).numero.id;
+const two=criarNumero({nome:'Fixture 2',cor:'#123456',provedor:'baileys'}).numero.id;
+setSettingDaUnidade('auto_reply_rules',{enabled:true,aiFallback:true,aiDebounceSec:0,welcome:{enabled:false},away:{enabled:false},keywords:[]});
+setSettingDaUnidade('company_profile',{companyName:'Grafica Fixture',whatWeDo:'Canecas personalizadas',serviceRules:'Atendemos empresas e pessoas fisicas.'});
+let sequence=0, sent=[];
+const turn=(numeroId,text,phone='556600001000')=>handleInboundMessage({phone,numeroId,text,waId:'fixture-pilot-'+(++sequence),send:async value=>(sent.push(value),{sent:true})});
+const model=ligarIaSimulada({resposta:()=>{editarNumero(one,{claraPilotMode:'off'});return 'Sim, atendemos empresas.';}});
+editarNumero(one,{claraPilotMode:'off'});
+await turn(one,'Ola'); assert.equal(sent.length,0,'configured off must preserve inbound without automation');
+assert.equal(db.prepare("SELECT COUNT(*) n FROM messages WHERE sender='client' AND contact_id IN (SELECT id FROM contacts WHERE phone='556600001000')").get().n,1);
+await turn(two,'Ola','556600001001');assert.equal(sent.length,1,'unselected number keeps legacy behavior');
+editarNumero(one,{claraPilotMode:'assisted'});
+await turn(one,'Ola','556600001002');assert.equal(sent.length,2);
+await turn(one,'Voces atendem empresas?','556600001003');assert.ok(model.chamadas.length>0,'real entry reached fake model');assert.equal(sent.length,2,'kill switch during generation blocks delivery');
+assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,0);
+const contact=db.prepare("SELECT id FROM contacts WHERE phone=?").get('556600001000');
+pauseAutomation(contact.id);
+assert.equal(resumeAutomation(contact.id).scopeReviewBlocked,true,'off must not resolve pending automation');
+const failed='pilot-fixture-failed';
+db.prepare("INSERT INTO messages(id,contact_id,sender,body,meta_json,created_at) VALUES (?,?,'ai','fixture error',?,?)").run(failed,contact.id,JSON.stringify({aiFailed:true}),new Date().toISOString());
+db.prepare('UPDATE contacts SET ai_paused_until=NULL WHERE id=?').run(contact.id);
+assert.equal((await retryFailedAiTurn(contact.id,failed,async()=>assert.fail('disabled retry send'))).blocked,true);
+editarNumero(one,{claraPilotMode:'assisted'});
+setSettingDaUnidade('auto_reply_rules',{enabled:true,aiFallback:true,aiDebounceSec:1,welcome:{enabled:false},away:{enabled:false},keywords:[]});
+await turn(one,'Ola','556600001004');editarNumero(one,{claraPilotMode:'off'});
+await new Promise(resolve=>setTimeout(resolve,1400));assert.equal(sent.length,2,'disabled debounce cannot send');
+model.desligar();
+console.log('PASS Clara pilot off, unrelated number, opt-in, kill during generation, no order');
+
+const {startTestServer}=await import('./lib/servidor-de-teste.mjs');
+const t=await startTestServer({env:{ZAPFLOW_SEED_EXAMPLES:'0'}});
+try {
+  const primary=(await t.api('/api/rede')).json.unidadeAtual.id;
+  const other=(await t.api('/api/rede/empresas',{method:'POST',body:{nome:'Fixture outra',unidade:{nome:'Outra'}}})).json.unidade.id;
+  const create=(await t.api('/api/whatsapp/numeros',{method:'POST',headers:{'x-zapflow-unidade':primary},body:{nome:'Piloto',cor:'#123456',provedor:'baileys'}})).json.numero;
+  assert.equal(create.claraPilotMode,null);
+  const patch=(api,unit,mode)=>api('/api/whatsapp/numeros/'+create.id,{method:'PATCH',headers:{'x-zapflow-unidade':unit},body:{claraPilotMode:mode}});
+  assert.equal((await patch(t.api,primary,'off')).json.numero.claraPilotMode,'off');
+  assert.equal((await patch(t.api,other,'assisted')).status,404);
+  const cargos=(await t.api('/api/rede/cargos')).json.cargos;
+  const recepcao=cargos.find(c=>c.nome==='Recepcionista'); assert.ok(recepcao);
+  assert.equal((await t.api('/api/rede/pessoas',{method:'POST',body:{nome:'Fixture operador',email:'pilot@fixture.local',senha:'SenhaForte123',acessos:[{tipo:'unidade',alvoId:primary,cargoId:recepcao.id}]}})).status,200);
+  const restricted=t.novoCliente();assert.equal((await restricted.entrar('pilot@fixture.local','SenhaForte123')).status,200);
+  assert.equal((await patch(restricted,primary,'assisted')).status,403);
+  assert.equal((await patch(t.api,primary,'assisted')).json.numero.claraPilotMode,'assisted');
+  assert.equal((await patch(t.api,primary,'invalid')).status,400);
+  console.log('PASS Clara pilot authenticated configuration, restricted operator and other unit refused');
+} finally {t.stop();}
+

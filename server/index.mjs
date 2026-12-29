@@ -590,9 +590,9 @@ registerNumerosRoutes(app);
 registerAtendimentoRoutes(app);
 registerHumanApprovalRoutes(app, {
   continueApproval: (approval) => continueAfterHumanApproval(approval.id, (text) => {
-    const contact = db.prepare('SELECT phone FROM contacts WHERE id = ?').get(approval.contactId);
+    const contact = db.prepare('SELECT phone, wa_numero_id FROM contacts WHERE id = ?').get(approval.contactId);
     if (!contact) return { sent: false, reason: 'Contato não encontrado.' };
-    return sendWhatsAppText(contact.phone, text, { typing: false });
+    return sendWhatsAppText(contact.phone, text, { typing: false, numeroId:contact.wa_numero_id });
   }),
 });
 registerSetoresRoutes(app);
@@ -1483,7 +1483,7 @@ app.post('/api/contacts/:id/send', async (req, res) => {
 
 // Pausar ou devolver a conversa para a automação (botão na conversa).
 app.post('/api/contacts/:id/automation', async (req, res) => {
-  const contact = db.prepare('SELECT id, ai_paused_until FROM contacts WHERE id = ?').get(req.params.id);
+  const contact = db.prepare('SELECT id, phone, wa_numero_id, ai_paused_until FROM contacts WHERE id = ?').get(req.params.id);
   if (!contact) return res.status(404).json({ ok: false, error: 'Contato não encontrado' });
   if (req.body?.paused) {
     const until = pauseAutomation(contact.id, req.body?.hours ?? (getAutoReplyConfig().humanPauseHours || 12));
@@ -1497,7 +1497,7 @@ app.post('/api/contacts/:id/automation', async (req, res) => {
   let continuation = null;
   if (resumed.pendingText) {
     continuation = await resumePendingAutomation(contact.id, resumed, async (text) => {
-      const result = await sendWhatsAppText(contact.phone, text, { typing: false });
+      const result = await sendWhatsAppText(contact.phone, text, { typing: false, numeroId:contact.wa_numero_id });
       return { ...result, sent: Boolean(result.sent ?? result.sentViaWhatsApp) };
     });
   }
@@ -2304,9 +2304,9 @@ const mainServer = app.listen(PORT, HOST, () => {
         runBackground(() => naUnidade(unidadeId, async () => {
           for (const approval of recoverInterruptedApprovals()) {
             await continueAfterHumanApproval(approval.id, (text) => {
-              const contact = db.prepare('SELECT phone FROM contacts WHERE id = ?').get(approval.contactId);
+              const contact = db.prepare('SELECT phone, wa_numero_id FROM contacts WHERE id = ?').get(approval.contactId);
               if (!contact) return { sent: false, reason: 'Contato não encontrado.' };
-              return sendWhatsAppText(contact.phone, text, { typing: false });
+              return sendWhatsAppText(contact.phone, text, { typing: false, numeroId:contact.wa_numero_id });
             });
           }
         }));
