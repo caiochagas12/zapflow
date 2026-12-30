@@ -32,7 +32,7 @@ jobs:
       - run: npm run build
       - name: Install locked Playwright Chromium
         run: node node_modules/playwright/cli.js install --with-deps --only-shell chromium
-      - run: npm test --if-present -- --shard=${{ matrix.shard }}/4
+      - run: npm test --if-present -- --shard=${{ matrix.shard }}/4 --balanced
       - name: Scan repository for secrets
         if: matrix.shard == 1
         uses: gitleaks/gitleaks-action@v2
