@@ -21,7 +21,7 @@ try {
    await context.addCookies(t.api.cookies().split('; ').filter(Boolean).map(part=>{const i=part.indexOf('=');return {name:part.slice(0,i),value:part.slice(i+1),url:t.base}}));
    const page=await context.newPage();
    await page.addInitScript(()=>sessionStorage.setItem('zf-entrada','empresa'));
-   await page.goto('/?tab=agents');await dismissOnboarding(page);
+   await page.goto('/?tab=agents&section=consulta');await dismissOnboarding(page);
    await page.getByRole('button',{name:/^Biblioteca \(/}).click();
    const card=page.locator('.api-card');await expect(card.first()).toBeVisible();
    const names=(await card.locator('.api-card-topo strong').allTextContents()).sort();
