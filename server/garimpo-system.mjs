@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, setSetting, uid, comUnidade, inicioDoDiaLocal } from './db.mjs';
 import { ordersWithLines } from './order-lines.mjs';
+import { invalidateAllReceptionGrants, receptionEmergencyStopped } from './clara-pilot.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
@@ -1177,6 +1178,7 @@ export function registerSystemRoutes(app, deps) {
       : Object.keys(previous || {}).filter(key => knownIds.includes(key));
     current._configured = [...new Set([...configuredBefore, id])];
     setSetting('guardrails_config', current);
+    if(receptionEmergencyStopped())invalidateAllReceptionGrants();
     const guardrails = { ...current };
     delete guardrails._configured;
     res.json({ ok: true, guardrails });
