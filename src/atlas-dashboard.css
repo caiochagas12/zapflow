@@ -404,7 +404,8 @@
 .atlas-catalog-filters .atlas-order-search { margin:0;max-width:340px;flex:1 1 230px; }
 .atlas-catalog-filters select { background:var(--atlas-glass-2);border:1px solid var(--atlas-line);border-radius:999px;padding:9px 14px;color:var(--atlas-text);min-height:38px;max-width:100%;font:600 12.5px/1.4 Urbanist,sans-serif; }
 .atlas-catalog-consult { margin-left:auto; }
-.atlas-catalog-grid { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px; }
+.atlas-catalog-grid { position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-content:start;gap:16px;min-width:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;padding:4px 5px 4px 3px;scrollbar-color:var(--atlas-line-2) transparent; }
+.atlas-catalog-grid:focus-visible {outline:2px solid var(--atlas-line-2);outline-offset:3px;border-radius:16px;}
 .atlas-catalog-card { display:flex;flex-direction:column;min-width:0;border:1px solid var(--atlas-rim);border-radius:21px;padding:10px;background:var(--atlas-float);box-shadow:0 12px 30px -22px rgba(0,0,0,.22);transition:transform .45s cubic-bezier(.22,1,.36,1),box-shadow .45s;animation:atlas-orders-land .9s cubic-bezier(.16,1,.3,1) backwards; }
 .atlas-catalog-card:nth-child(4n+2){animation-delay:.07s}.atlas-catalog-card:nth-child(4n+3){animation-delay:.14s}.atlas-catalog-card:nth-child(4n+4){animation-delay:.21s}
 .atlas-catalog-photo { position:relative;width:100%;aspect-ratio:1.08;border-radius:16px;overflow:hidden;background:var(--atlas-well); }
@@ -835,3 +836,16 @@ html.atlas-theme-transition::view-transition-old(root),html.atlas-theme-transiti
 .atlas-settings-polish .sys-guards .sys-inline-btn{flex:none;}
 @media(max-width:900px){.atlas-settings-polish .sys-guards .bento-grid-3{grid-template-columns:minmax(0,1fr);}.atlas-settings-polish .sys-guards .bento-grid-3>.bento-card+.bento-card{border-left:0;border-top:1px solid var(--atlas-line);}}
 @media(max-width:650px){.atlas-settings-polish .sys-guards .sys-guard-grid{grid-template-columns:minmax(0,1fr);}.atlas-settings-polish .sys-guards .sys-guard-card{min-height:140px;gap:14px;}}
+
+.atlas-inbox .atlas-clara-test-session{display:grid;gap:8px;min-width:0;padding:12px;border:1px solid var(--atlas-line);border-radius:14px;background:var(--atlas-glass-2);font-family:Urbanist,sans-serif;}
+.atlas-inbox .atlas-clara-test-session>strong{font:650 14px/1.3 Urbanist,sans-serif;}
+.atlas-inbox .atlas-clara-test-session p,.atlas-clara-test-dialog p{margin:0;font:500 12.5px/1.45 Urbanist,sans-serif;color:var(--atlas-muted);overflow-wrap:anywhere;}
+.atlas-clara-test-actions{display:flex;gap:6px;flex-wrap:wrap;}
+.atlas-clara-test-actions .btn{border-radius:999px;font-family:Urbanist,sans-serif;white-space:normal;}
+.atlas-clara-test-dialog{box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow-y:auto;margin:auto;padding:24px;border:1px solid var(--atlas-line-2);border-radius:22px;background:var(--atlas-float);color:var(--atlas-text);box-shadow:0 24px 60px #0004;font-family:Urbanist,sans-serif;}
+.atlas-clara-test-dialog::backdrop{background:#0008;}
+.atlas-clara-test-dialog h3{margin:0 0 12px;font:650 20px/1.35 Urbanist,sans-serif;}
+.atlas-clara-test-dialog p{margin-bottom:14px;}
+.atlas-clara-test-dialog [role=alert],.atlas-clara-test-session [role=alert]{color:var(--erro);}
+.atlas-clara-test-dialog .atlas-clara-test-actions{justify-content:flex-end;}
+@media(max-width:480px){.atlas-clara-test-dialog{padding:20px;}.atlas-clara-test-dialog .atlas-clara-test-actions .btn{flex:1 1 100%;}}

@@ -38,7 +38,7 @@ export function registerNumerosRoutes(app) {
   });
 
   app.patch('/api/whatsapp/numeros/:id', (req, res) => {
-    if (req.body?.claraPilotMode !== undefined && !(req.authType === 'session' && (ehDono(req.authUser) || (temAcessoTotal(req.permissoes || permissoesNaUnidade(req.authUser?.id, req.unidadeId)) && pode(req.permissoes || permissoesNaUnidade(req.authUser?.id, req.unidadeId),'configuracoes','editar'))))) return res.status(403).json({ error: 'Somente administrador pode alterar o piloto Clara.' });
+    if (req.body?.claraPilotMode !== undefined && !(req.authType === 'session' && !req.verComoPor && (ehDono(req.authUser) || (temAcessoTotal(req.permissoes || permissoesNaUnidade(req.authUser?.id, req.unidadeId)) && pode(req.permissoes || permissoesNaUnidade(req.authUser?.id, req.unidadeId),'configuracoes','editar'))))) return res.status(403).json({ error: 'Somente administrador pode alterar o piloto Clara.' });
     const r = editarNumero(req.params.id, req.body || {});
     if (r.erro) return falhou(res, r);
     res.json({ ok: true, numero: formatarNumero(r.numero, { comToken: veToken(req) }) });

@@ -1,6 +1,7 @@
 import { InstagramChannelSwitcher, InstagramManualInbox } from './components/InstagramManual';
 import './atlas-dashboard.css';
 import { AtlasNavigation, AtlasRiseTitle } from './components/AtlasNavigation';
+import { ClaraReceptionSession, canManageClaraPilot } from './components/ClaraReceptionSession';
 import { InboxActions, InboxFilters, InboxIndicators, InboxProfileContext, InboxQuickReplies, InboxTags, useInboxOrganization, type InboxFilter } from './components/InboxOrganization';
 import { flushSync } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -2972,6 +2973,7 @@ export default function App() {
                       </div>
                     </div>
 
+                    {selectedContact.wa_numero_id && !!rede.unidadeAtual?.id && eu.pessoa?.id === authUser?.id && canManageClaraPilot(eu,rede.unidadeAtual.id) && (eu.dono || podeNoCargo(eu,'conversas','editar')) && <ClaraReceptionSession key={inboxScope+':'+selectedContact.id+':'+selectedContact.wa_numero_id} contactId={selectedContact.id} contactName={selectedContact.name} numeroId={selectedContact.wa_numero_id} unitId={rede.unidadeAtual.id}/>}
                     {selectedInboxMetadata && <InboxTags key={selectedContact.id} metadata={selectedInboxMetadata} canEdit={canOrganizeInbox} saving={inboxOrganization.saving} onPatch={body=>inboxOrganization.patch(selectedContact.id,body)}/>}
                     <InboxProfileContext key={inboxScope+':'+selectedContact.id} contactId={selectedContact.id}/>
                     <div className="ficha-acoes-row">

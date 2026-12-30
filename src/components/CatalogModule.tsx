@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react';
 import {
   ArrowDownUp,
   Bot,
@@ -285,6 +285,31 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
     });
   }, [products, search, typeFilter, catFilter]);
 
+  const catalogGrid = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const grid = catalogGrid.current;
+    if (!grid) return;
+    const measure = () => {
+      const styles = getComputedStyle(grid);
+      const columns = styles.gridTemplateColumns.split(' ').length;
+      const limit = columns * (columns === 1 ? 2 : 3);
+      const last = grid.children.item(limit - 1) as HTMLElement | null;
+      const height = last && grid.children.length > limit
+        ? Math.ceil(last.offsetTop + last.offsetHeight + parseFloat(styles.paddingBottom)) + 'px'
+        : '';
+      if (grid.style.maxHeight !== height) grid.style.maxHeight = height;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(grid);
+    Array.from(grid.children).slice(0, 12).forEach(card => observer.observe(card));
+    return () => observer.disconnect();
+  }, [sub, filteredProducts]);
+
+  useLayoutEffect(() => {
+    if (catalogGrid.current) catalogGrid.current.scrollTop = 0;
+  }, [sub, search, typeFilter, catFilter]);
+
   const filteredMovements = useMemo(
     () => movements.filter((m) => movFilter === 'all' || m.movement_type === movFilter),
     [movements, movFilter]
@@ -549,7 +574,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
             {podeConsulta&&veValores&&<button type="button" className="atlas-order-filter-btn atlas-catalog-consult" onClick={()=>openConsult('Quais produtos do catálogo possuem maior margem e quais vendem muito com baixa rentabilidade?')}><Bot size={13}/> Analisar margens</button>}
           </div>
           {filteredProducts.length===0?<div className="atlas-orders-empty"><Package size={24} aria-hidden/><strong>Nenhum item encontrado neste filtro</strong><span>Cadastre produtos, serviços, insumos, compostos ou kits.</span>{podeCriar&&<button type="button" className="atlas-order-filter-btn atlas-order-submit" onClick={()=>openProductDrawer()}><Plus size={14}/> Cadastrar item</button>}</div>:
-            <div className="atlas-catalog-grid" aria-label="Itens do catálogo">{filteredProducts.map(p=>{
+            <div ref={catalogGrid} className="atlas-catalog-grid" role="region" aria-label="Itens do catálogo" tabIndex={0}>{filteredProducts.map(p=>{
               const cap=p.production_capacity;
               const stockText=p.availability==='paused'?'Pausado':cap?cap.unlimited?'Sob demanda':`Produzível: ${cap.producibleUnits}`:!p.track_stock?TYPE_LABELS[p.item_type]||'Serviço':`Livre: ${p.available_stock} ${p.unit}`;
               const stockTone=p.availability==='paused'||p.is_low_stock||(cap&&!cap.unlimited&&cap.producibleUnits===0)?'alert':!p.track_stock?'neutral':'ok';
