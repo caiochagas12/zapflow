@@ -5,11 +5,12 @@ import { dismissOnboarding } from './lib/e2e-onboarding.mjs';
 import { atlasEvidenceDir } from './lib/atlas-evidence.mjs';
 import { join } from 'node:path';
 
-const t=await startTestServer({env:{ZAPFLOW_SEED_EXAMPLES:'0'}});
+let t;
+const start=()=>startTestServer({env:{ZAPFLOW_SEED_EXAMPLES:'0'}});
 let browser;
 try {
   const ok=async(path,method='GET',body)=>{const r=await t.api(path,{method,body});assert.ok(r.status<300,r.text);return r.json;};
-  const rede=await ok('/api/rede');
+  let rede;
   const keys=['emergency','numberMode','generalAutomation','privateSession','inboundChannels','backgroundAutomation','pendingWork','recipientBinding'];
   const pass=Object.fromEntries(keys.map(k=>[k,'pass']));
   const checkedAt='2026-12-30T19:00:00.000Z';
@@ -19,6 +20,15 @@ try {
   let requests=0;
   let response={status:200,json:payload};
   let releaseResponse=null;
+  const serverResponses=[];
+  const watch=page=>page.on('response',r=>{
+    if(new URL(r.url()).origin===t.base && new URL(r.url()).pathname.startsWith('/api/') && !r.url().includes('/api/clara/pilot-readiness'))serverResponses.push(r.status());
+  });
+  const assertBudget=label=>{
+    console.log('READINESS_UI_SERVER_RESPONSES',JSON.stringify({scenario:label,count:serverResponses.length,rateLimited:serverResponses.filter(s=>s===429).length}));
+    assert.ok(!serverResponses.includes(429),'synthetic scenario must fit real API rate limit');
+    serverResponses.length=0;
+  };
   const makeContext=async(client,width)=>{
     const ctx=await browser.newContext({baseURL:t.base,viewport:{width,height:900},reducedMotion:'reduce'});
     await ctx.route('**/*',r=>new URL(r.request().url()).origin===t.base?r.continue():r.abort());
@@ -32,18 +42,12 @@ try {
     await ctx.addCookies(client.cookies().split('; ').filter(Boolean).map(p=>{const i=p.indexOf('=');return {name:p.slice(0,i),value:p.slice(i+1),url:t.base}}));
     return ctx;
   };
-  // Seed restricted roles and authenticated clients before the repeated owner browser reloads.
-  const restrictedClients=[];
-  for(const module of ['configuracoes','agentes']){
-    const role=(await ok('/api/rede/cargos','POST',{nome:'Fixture '+module,icone:'package',cor:'#2563eb',permissoes:{modulos:{painel:['ver'],[module]:['ver']},nivel:4,verValores:false}})).cargo;
-    const email=module+'@readiness-fixture.test',senha='SenhaForte123';
-    await ok('/api/rede/pessoas','POST',{nome:'Fixture '+module,email,senha,acessos:[{tipo:'unidade',alvoId:rede.unidadeAtual.id,cargoId:role.id}]});
-    const scoped=t.novoCliente();assert.equal((await scoped.entrar(email,senha)).status,200);
-    restrictedClients.push([module,scoped]);
-  }
   for(const [width,dark] of [[1440,false],[390,true]]){
+    // Each viewport is a separate synthetic installation, with its normal API limit.
+    t=await start();rede=await ok('/api/rede');
+    response={status:200,json:payload};
     const ctx=await makeContext(t.api,width);
-    const page=await ctx.newPage();
+    const page=await ctx.newPage();watch(page);
     await page.goto('/?tab=settings&section=atendente');await dismissOnboarding(page);
     if(dark)await page.locator('.atlas-dock').getByRole('button',{name:'Tema escuro'}).click();
     const panel=page.getByRole('region',{name:'Prontidão do piloto'});
@@ -81,15 +85,26 @@ try {
     release();releaseResponse=null;
     await expect(panel.getByRole('status')).toHaveText('Indeterminado');
     await expect(panel.getByText('Confirmado',{exact:true})).toHaveCount(7);
-    await ctx.close();
+    await ctx.close();assertBudget(`owner-${width}`);t.stop();t=null;
+  }
+  // ACL is a separate installation: no owner reload traffic consumes its budget.
+  t=await start();rede=await ok('/api/rede');
+  const restrictedClients=[];
+  for(const module of ['configuracoes','agentes']){
+    const role=(await ok('/api/rede/cargos','POST',{nome:'Fixture '+module,icone:'package',cor:'#2563eb',permissoes:{modulos:{painel:['ver'],[module]:['ver']},nivel:4,verValores:false}})).cargo;
+    const email=module+'@readiness-fixture.test',senha='SenhaForte123';
+    await ok('/api/rede/pessoas','POST',{nome:'Fixture '+module,email,senha,acessos:[{tipo:'unidade',alvoId:rede.unidadeAtual.id,cargoId:role.id}]});
+    const scoped=t.novoCliente();assert.equal((await scoped.entrar(email,senha)).status,200);
+    restrictedClients.push([module,scoped]);
   }
   for(const [module,scoped] of restrictedClients){
-    const before=requests,ctx=await makeContext(scoped,1440),page=await ctx.newPage();await page.goto('/?tab=settings&section=atendente');await dismissOnboarding(page);
+    const before=requests,ctx=await makeContext(scoped,1440),page=await ctx.newPage();watch(page);await page.goto('/?tab=settings&section=atendente');await dismissOnboarding(page);
     if(module==='agentes')await expect(page.locator('.agent-reference-workspace')).toBeVisible();
     else await expect(page.getByRole('tab',{name:'Conexões',exact:true})).toBeVisible();
     await expect(page.getByRole('region',{name:'Prontidão do piloto'})).toHaveCount(0);
     assert.equal(requests,before,'restricted UI never requests readiness');
     await ctx.close();
   }
+  assertBudget('restricted-ACL');
   console.log('GREEN_CLARA_PILOT_READINESS_UI: owner only, exact unit, read-only, fail closed, desktop/mobile, no private values.');
-}finally{await browser?.close();t.stop();}
+}finally{await browser?.close();t?.stop();}
