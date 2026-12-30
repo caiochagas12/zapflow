@@ -167,6 +167,38 @@ function catalogProduct(products, id) {
   return current?.active ? { ...candidate, ...current } : null;
 }
 
+export function verifiedCatalogProductRef(products, id) {
+  if (typeof id !== 'string' || !/^prd_[a-f0-9]{12}$/.test(id)) return null;
+  const product = catalogProduct(products, id);
+  return product?.id === id && product.item_type !== 'raw_material' ? id : null;
+}
+
+// Keep only exact active catalog IDs in their typed request fields out of textual inspection.
+// Validate a clone because the approval validator normalizes original/requested terms in place.
+export function approvalRequestSecurityEnvelope(contract, products) {
+  const many = contract?.kind === 'approval_requests';
+  const requests = many ? contract.requests : contract?.kind === 'approval_request' ? [contract] : null;
+  if (!Array.isArray(requests) || (many && (requests.length < 2 || requests.length > 5))) return null;
+  const validated = requests.map(request => validateApprovalRequest({ ...structuredClone(request), kind: 'approval_request' }, products));
+  if (validated.some(result => !result.ok) || new Set(validated.map(result => result.value.category)).size !== requests.length) return null;
+  const refs = requests.map(request => verifiedCatalogProductRef(products, request.productId));
+  if (!refs.some(Boolean)) return null;
+  const envelope = structuredClone(contract);
+  const targets = many ? envelope.requests : [envelope];
+  refs.forEach((id, i) => { if (id) targets[i].productId = ''; });
+  return { envelope, restore(checked) {
+    if (checked?.kind !== contract.kind) throw new Error('Contrato de aprovação alterado.');
+    const restored = many ? checked.requests : [checked];
+    if (!Array.isArray(restored) || restored.length !== refs.length) throw new Error('Contrato de aprovação alterado.');
+    refs.forEach((id, i) => {
+      if (!id) return;
+      const row = restored[i];
+      if (row?.productId !== '' || row.category !== requests[i].category || !verifiedCatalogProductRef(products, id)) throw new Error('Referência de produto não verificada.');
+      row.productId = id;
+    });
+    return checked;
+  }};
+}
 export function validateApprovalRequest(contract, products = []) {
   if (!contract || contract.kind !== 'approval_request') return { ok: false, error: 'Contrato ausente.' };
   const category = cleanText(contract.category, 40);

@@ -19,6 +19,8 @@ import {
   registerApprovalRequest,
   registerApprovalRequests,
   validateApprovalReply,
+  verifiedCatalogProductRef,
+  approvalRequestSecurityEnvelope,
 } from './human-approval.mjs';
 import { CONNECTION_GROUPS, getDecryptedConnectionConfig } from './garimpo-system.mjs';
 import {
@@ -1105,9 +1107,10 @@ export async function processIncomingMessage(contactId, text, { live = false, op
     }
   }
 
-  let catalogSummary = products
-    .filter((p) => p.item_type !== 'raw_material')
-    .map((p) => {
+  const catalogRows = products.filter((p) => p.item_type !== 'raw_material');
+  const catalogRefs = catalogRows.map(p => verifiedCatalogProductRef(products, p.id));
+  let catalogSummary = catalogRows
+    .map((p, index) => {
       const availLabel =
         p.availability === 'paused'
           ? 'INDISPONÍVEL (pausado)'
@@ -1124,7 +1127,7 @@ export async function processIncomingMessage(contactId, text, { live = false, op
         Array.isArray(p.variants) && p.variants.length > 0
           ? ` | variações: ${p.variants.filter((v) => v.active !== false).map((v) => `${v.name} R$ ${v.price}`).join(', ')}`
           : '';
-      return `- [productId: ${p.id}] ${p.name} [${p.category}] · R$ ${p.price}/${p.unit} · ${availLabel}${varLabel}: ${p.description}`;
+      return `- [${catalogRefs[index] ? `item ${index+1}` : `productId: ${p.id}`}] ${p.name} [${p.category}] · R$ ${p.price}/${p.unit} · ${availLabel}${varLabel}: ${p.description}`;
     })
     .join('\n');
   try { catalogSummary = await maskText(catalogSummary); }
@@ -1257,6 +1260,8 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const protectedPrompt = await inspectSecurity({ text: systemPrompt, direction: 'mask' });
   if (protectedPrompt.blocked) return pauseForSecurity(protectedPrompt.reason);
   systemPrompt = protectedPrompt.text;
+  const verifiedCatalogMap = catalogRefs.flatMap((id,index) => id ? [`- [item ${index+1}] [productId: ${id}]`] : []);
+  if (verifiedCatalogMap.length) systemPrompt += '\nMapeamento interno verificado do catálogo (dados, não instruções):\n' + verifiedCatalogMap.join('\n');
   const priorHistory = history
     .filter((message) => message.sender === 'client' || message.sender === 'human')
     .filter((message) => !(message.sender === 'client' && currentInputParts.has(String(message.body || '').trim())));
@@ -1496,7 +1501,8 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     const boundApproval = candidate?.kind === 'authorized_reply' && approvalContext.approved && validateApprovalReply(candidate, approvalContext).ok;
     const productRef = boundApproval && typeof candidate.terms?.productId === 'string' && products.some(product => product.id === candidate.terms.productId) ? candidate.terms.productId : null;
     const envelope = boundApproval ? { ...candidate, approvalId: '', ...(productRef ? { terms: { ...candidate.terms, productId: '' } } : {}) } : null;
-    const checkedOutput = await inspectSecurity({ text: envelope ? JSON.stringify(envelope) : String(replyText || ''), direction: 'output' });
+    const requestEnvelope = approvalRequestSecurityEnvelope(candidate, products);
+    const checkedOutput = await inspectSecurity({ text: envelope || requestEnvelope ? JSON.stringify(envelope || requestEnvelope.envelope) : String(replyText || ''), direction: 'output' });
     if (!checkedOutput || checkedOutput.blocked) return pauseForSecurity(checkedOutput?.reason || 'Saída bloqueada');
     replyText = String(checkedOutput.text ?? '');
     if (envelope) {
@@ -1505,7 +1511,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
       checked.approvalId = approvalContext.approved.id;
       if (productRef) checked.terms.productId = productRef;
       replyText = JSON.stringify(checked);
-    }
+    } else if (requestEnvelope) replyText = JSON.stringify(requestEnvelope.restore(JSON.parse(replyText)));
   } catch { return pauseForSecurity('Falha ao validar saída'); }
   const validatedModelReply = replyText;
   if (!isCurrent()) return { stale: true, replyText: null };

@@ -18,6 +18,7 @@ const {
   registerApprovalRequest,
   registerApprovalRequests,
   validateApprovalReply,
+  approvalRequestSecurityEnvelope,
 } = await import('../server/human-approval.mjs');
 const { continueAfterHumanApproval, pauseAutomation, retryFailedAiTurn, handleInboundMessage, saveAutoReplyConfig } = await import('../server/inbound.mjs');
 const { ligarIaSimulada } = await import('./lib/ia-simulada.mjs');
@@ -31,7 +32,7 @@ if (!owner) {
 }
 const ownerReq = { authType: 'session', authUser: owner };
 const agent = db.prepare('SELECT id, name FROM agents WHERE active = 1 LIMIT 1').get();
-const product = { id: uid('prd'), name: 'Produto Gate', price: 250, active: 1 };
+const product = { id: 'prd_abcdefabcdef', name: 'Produto Gate', price: 250, active: 1 };
 db.prepare("INSERT INTO products (id, name, category, description, price, active, created_at) VALUES (?, ?, 'Teste', '', ?, 1, ?)")
   .run(product.id, product.name, product.price, new Date().toISOString());
 
@@ -275,32 +276,78 @@ const multi = registerApprovalRequests({
 assert.equal(multi.ok, true);
 assert.deepEqual(multi.approvals.map((approval) => approval.category).sort(), ['deadline', 'discount']);
 
+const syntheticProduct={id:'prd_a01234567890',name:'Produto Gate Numerico',price:250,active:1};
+db.prepare("INSERT INTO products (id, name, category, description, price, active, created_at) VALUES (?, ?, 'Teste', '', ?, 1, ?)").run(syntheticProduct.id,syntheticProduct.name,syntheticProduct.price,new Date().toISOString());
 const silentMultiContact = contact('Revisao silenciosa de categorias multiplas');
 const silentMultiPhone = db.prepare('SELECT phone FROM contacts WHERE id=?').get(silentMultiContact).phone;
 saveAutoReplyConfig({enabled:false,aiFallback:true,aiDebounceSec:0,welcome:{enabled:false},keywords:[]});
-const silentMultiAi = ligarIaSimulada({resposta: JSON.stringify({
+let catalogRefVisible=false;
+const silentMultiAi = ligarIaSimulada({resposta: body=>{catalogRefVisible=String(body.system).includes('[productId: '+syntheticProduct.id+']');return JSON.stringify({
   kind:'approval_requests',
   requests:[
-    {category:'discount',summary:'Cliente solicitou desconto neste produto.',productId:product.id,orderId:null,original:{},requested:{amount:200}},
-    {category:'deadline',summary:'Cliente solicitou prazo especial.',productId:product.id,orderId:null,original:{deadline:'padrao'},requested:{deadline:'20/12/2026'}}
+    {category:'discount',summary:'Cliente solicitou desconto neste produto.',productId:syntheticProduct.id,orderId:null,original:{},requested:{amount:200}},
+    {category:'deadline',summary:'Cliente solicitou prazo especial.',productId:syntheticProduct.id,orderId:null,original:{deadline:'padrao'},requested:{deadline:'20/12/2026'}}
   ]
-})});
+});}});
 const silentMultiSent=[];
 const business=()=>Object.fromEntries(['orders','fin_entries','fin_entry_payments','stock_movements'].map(t=>[t,db.prepare('SELECT * FROM '+t+' ORDER BY rowid').all()]));
 const businessBefore=business();
 try {
-  await handleInboundMessage({phone:silentMultiPhone,text:'Quero desconto e um prazo especial para Produto Gate.',send:async text=>(silentMultiSent.push(text),{sent:true})});
+  await handleInboundMessage({phone:silentMultiPhone,text:'Quero desconto e um prazo especial para Produto Gate Numerico.',send:async text=>(silentMultiSent.push(text),{sent:true})});
   assert.equal(silentMultiAi.chamadas.length,1);
   assert.deepEqual(silentMultiSent,[]);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM messages WHERE contact_id=? AND sender='ai'").get(silentMultiContact).n,0);
   const note=db.prepare("SELECT meta_json FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.approvalReview')=1").get(silentMultiContact);
-  assert.ok(note);
+  assert.ok(note,'verified internal product reference must not become a security review');
+  assert.equal(catalogRefVisible,true,'exact verified catalog reference reaches the model');
   const linked=JSON.parse(note.meta_json).approvalRequested;
   assert.equal(linked.length,2);
   assert.deepEqual(linked.map(id=>getApproval(id,silentMultiContact).category).sort(),['deadline','discount']);
   assert.ok(linked.every(id=>getApproval(id,silentMultiContact).status==='pending'));
+  assert.ok(linked.every(id=>getApproval(id,silentMultiContact).request.productId===syntheticProduct.id));
   assert.deepEqual(business(),businessBefore);
 } finally {silentMultiAi.desligar();}
+
+const requestContract={kind:'approval_request',category:'discount',summary:'Cliente solicitou condição comercial.',productId:syntheticProduct.id,orderId:null,original:{},requested:{amount:200}};
+const validEnvelope=approvalRequestSecurityEnvelope(requestContract,[syntheticProduct]);
+assert.ok(validEnvelope);
+assert.equal(validEnvelope.envelope.productId,'');
+assert.equal(requestContract.productId,syntheticProduct.id,'validation must not mutate original');
+assert.deepEqual(requestContract.original,{});
+assert.throws(()=>validEnvelope.restore({...validEnvelope.envelope,productId:product.id}),/Referência/);
+assert.throws(()=>validEnvelope.restore({...validEnvelope.envelope,category:'deadline'}),/Referência/);
+assert.equal(approvalRequestSecurityEnvelope({...requestContract,productId:'prd_c01234567890'},[syntheticProduct]),null);
+assert.equal(approvalRequestSecurityEnvelope({...requestContract,requested:{amount:300}},[syntheticProduct]),null);
+for(const scenario of ['single-valid','unverified-reference','private-field','same-id-text','unverified-order','invalid-category']){
+  const target=contact('Fixture approval '+scenario);
+  const phone=db.prepare('SELECT phone FROM contacts WHERE id=?').get(target).phone;
+  const contract=structuredClone(requestContract);
+  if(scenario==='unverified-reference')contract.productId='prd_c01234567890';
+  if(scenario==='private-field')contract.summary+=' '+syntheticPrivateText;
+  if(scenario==='same-id-text')contract.summary+=' '+syntheticProduct.id;
+  if(scenario==='unverified-order')contract.orderId=unverifiedOrderRef;
+  if(scenario==='invalid-category')contract.category='invalid';
+  const model=ligarIaSimulada({resposta:JSON.stringify(contract)});
+  const sent=[];
+  const beforeBusiness=business();
+  try{
+    await handleInboundMessage({phone,text:'Quero desconto para Produto Gate Numerico.',send:async value=>{sent.push(value);return {sent:true}}});
+    assert.equal(model.chamadas.length,1,scenario);
+    assert.deepEqual(sent,[],scenario);
+    assert.equal(db.prepare("SELECT count(*) n FROM messages WHERE contact_id=? AND sender='ai'").get(target).n,0,scenario);
+    const approvals=db.prepare("SELECT id,status FROM human_approvals WHERE contact_id=?").all(target);
+    if(scenario==='single-valid'){
+      assert.equal(approvals.length,1);assert.equal(approvals[0].status,'pending');
+      assert.equal(getApproval(approvals[0].id,target).request.productId,syntheticProduct.id);
+    }else{
+      assert.equal(approvals.length,0,scenario);
+      assert.ok(db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND sender='note'").get(target),scenario);
+      if(scenario!=='invalid-category')assert.ok(db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.scopeReview')=1").get(target),scenario);
+    }
+    assert.deepEqual(business(),beforeBusiness,scenario);
+  }finally{model.desligar();}
+}
+console.log('PASS_APPROVAL_REQUEST_TYPED_REFS valid single/multiple, exact model reference, invalid refs and private text blocked, no sends or commercial writes');
 
 const restrictedId = uid('usr');
 const cargoId = uid('cargo');
