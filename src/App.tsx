@@ -85,7 +85,7 @@ import { AuthGate, type AuthUser } from './components/AuthGate';
 import { RedeSwitcher } from './components/RedeSwitcher';
 import { RedeModule } from './components/RedeModule';
 import { CentralMultiempresa, EscolhaEntrada } from './components/CentralMultiempresa';
-import { ChatInterno, useChatNaoLidas } from './components/ChatInterno';
+import { ChatInterno } from './components/ChatInterno';
 import { MapaDaUnidade } from './components/MapaModule';
 import { PainelUnidade } from './components/PainelUnidade';
 import { MaisItens, useAosPoucos } from './components/ui/AosPoucos';
@@ -173,10 +173,8 @@ type ConnSubTab = 'wa' | 'voice' | 'ai' | 'mcp';
 type CashSubTab = 'visao' | 'pix' | 'custos' | 'estoque' | 'previa';
 
 const NAV_TABS: NavTab[] = [
-  'mesa',
   'equipe',
   'dashboard',
-  'gestao',
   'inbox',
   'kanban',
   'pedidos',
@@ -184,8 +182,6 @@ const NAV_TABS: NavTab[] = [
   'proposals',
   'contratos',
   'customers',
-  'processos',
-  'tracking',
   'cash',
   'workflow',
   'agents',
@@ -194,8 +190,8 @@ const NAV_TABS: NavTab[] = [
   'meetings',
   'connections',
   'rede',
-  'chat',
 ];
+const RETIRED_NAV_TABS = new Set<NavTab>(['mesa','processos','tracking','chat','gestao']);
 const AGENTS_SUBS: AgentsSubTab[] = ['consulta', 'mapa', 'biblioteca', 'conectadas', 'agentes', 'skills'];
 const CONN_SUBS: ConnSubTab[] = ['wa', 'voice', 'ai', 'mcp'];
 const CASH_SUBS: CashSubTab[] = ['visao', 'pix', 'custos', 'estoque', 'previa'];
@@ -210,13 +206,13 @@ function loadNavState(): {
   try {
     const raw = JSON.parse(localStorage.getItem(NAV_STORAGE_KEY) || '{}');
     return {
-      tab: NAV_TABS.includes(raw.tab) ? raw.tab : 'mesa',
+      tab: NAV_TABS.includes(raw.tab) ? raw.tab : 'dashboard',
       agentsSubTab: AGENTS_SUBS.includes(raw.agentsSubTab) ? raw.agentsSubTab : 'consulta',
       connSubTab: CONN_SUBS.includes(raw.connSubTab) ? raw.connSubTab : 'wa',
       cashSubTab: CASH_SUBS.includes(raw.cashSubTab) ? raw.cashSubTab : 'visao',
     };
   } catch {
-    return { tab: 'mesa', agentsSubTab: 'consulta', connSubTab: 'wa', cashSubTab: 'visao' };
+    return { tab: 'dashboard', agentsSubTab: 'consulta', connSubTab: 'wa', cashSubTab: 'visao' };
   }
 }
 
@@ -302,12 +298,14 @@ export default function App() {
       else if (ir.tipo === 'cliente') setClienteParaAbrir(ir.id);
     } catch {}
   }, []);
-  const [tab, setTab] = useState<NavTab>(() => {
+  const [tab, setTabState] = useState<NavTab>(() => {
     if (entrarDireto) return 'operations';
     const qp = new URLSearchParams(window.location.search).get('tab');
+    if (qp && RETIRED_NAV_TABS.has(qp as NavTab)) return 'dashboard';
     if (qp && NAV_TABS.includes(qp as NavTab)) return qp as NavTab;
     return 'kanban';
   });
+  const setTab = useCallback((next: NavTab) => setTabState(RETIRED_NAV_TABS.has(next) ? 'dashboard' : next), []);
   const [dashDays, setDashDays] = useState<number>(30);
   const [systemSubTab, setSystemSubTab] = useState<SystemSubTab>('provedores');
   const [atlasSettingsFromDock, setAtlasSettingsFromDock] = useState(false);
@@ -828,8 +826,7 @@ export default function App() {
   // Gestão é ferramenta de quem toca a unidade: o dono, quem gerencia a equipe e o Financeiro (a visão dele).
   const veGestao = !eu.carregado || eu.dono || eu.gerenciaEquipe || podeNoCargo(eu, 'financeiro');
   const podeAba = (t: NavTab) =>
-    t === 'chat' || t === 'mesa' || t === 'equipe' ? true : t === 'rede' ? podeRede : t === 'operations' ? veSala || veFicha : t === 'gestao' ? veGestao : (MODULO_DA_ABA[t] || []).some((m) => podeNoCargo(eu, m));
-  const chatNaoLidas = useChatNaoLidas(Boolean(authUser), true);
+    RETIRED_NAV_TABS.has(t) ? false : t === 'equipe' ? true : t === 'rede' ? podeRede : t === 'operations' ? veSala || veFicha : t === 'gestao' ? veGestao : (MODULO_DA_ABA[t] || []).some((m) => podeNoCargo(eu, m));
   // Mural sem ciência + convites sem resposta: o número em "Calendário e mural".
   const [equipePendentes, setEquipePendentes] = useState(0);
   useEffect(() => {
@@ -1803,6 +1800,7 @@ export default function App() {
           </div>
   );
   const avisosTopo = (<AvisosSino
+              destinoDisponivel={d => d.tipo !== 'processo' && d.tipo !== 'gestao'}
               onAbrir={(d) => {
                 if (d.tipo === 'cliente') {
                   setClienteParaAbrir(d.id);
@@ -1891,18 +1889,8 @@ export default function App() {
           <RedeSwitcher mini={sidebarMini} onGerenciar={() => (multiDono ? irPara('central') : abrirRede())} />
 
           <nav className="nav-list" aria-label="Menu principal">
-            {!sidebarMini && <p className="sb-secao">Principal</p>}
-            <button
-              className={`nav-item ${tab === 'mesa' ? 'active' : ''}`}
-              type="button"
-              title={mesaTitle}
-              onClick={() => setTab('mesa')}
-            >
-              <span className="nav-item-left">
-                <Sun size={17} />
-                {!sidebarMini && mesaTitle}
-              </span>
-            </button>
+            {!sidebarMini && !atlasDashboard && <p className="sb-secao">Principal</p>}
+
             <button
               hidden={atlasDashboard || !podeAba('kanban')}
               className={`nav-item ${tab === 'kanban' ? 'active' : ''}`}
@@ -2038,30 +2026,8 @@ export default function App() {
               </span>
               {!sidebarMini && <span className="nav-count">{data.unifiedMetrics?.sidebar.customers ?? data.contacts.length}</span>}
             </button>
-            <button
-              hidden={!podeAba('processos')}
-              className={`nav-item ${tab === 'processos' ? 'active' : ''}`}
-              type="button"
-              title="Processos"
-              onClick={() => setTab('processos')}
-            >
-              <span className="nav-item-left">
-                <ListChecks size={17} />
-                {!sidebarMini && 'Processos'}
-              </span>
-            </button>
-            <button
-              hidden={!podeAba('tracking')}
-              className={`nav-item ${tab === 'tracking' ? 'active' : ''}`}
-              type="button"
-              title="Rastreamento"
-              onClick={() => setTab('tracking')}
-            >
-              <span className="nav-item-left">
-                <Radar size={17} />
-                {!sidebarMini && 'Rastreamento'}
-              </span>
-            </button>
+
+
             {!sidebarMini && <p className="sb-secao">Equipe</p>}
             <button
               className={`nav-item ${tab === 'equipe' ? 'active' : ''}`}
@@ -2076,31 +2042,8 @@ export default function App() {
               {!sidebarMini && equipePendentes > 0 && <span className="nav-badge-red" title="Avisos do mural e convites esperando você">{equipePendentes}</span>}
               {sidebarMini && equipePendentes > 0 && <span className="nav-badge-dot">{equipePendentes}</span>}
             </button>
-            <button
-              className={`nav-item ${tab === 'chat' ? 'active' : ''}`}
-              type="button"
-              title={chatNaoLidas ? `Chat da equipe: ${chatNaoLidas} não lidas` : 'Chat da equipe'}
-              onClick={() => setTab('chat')}
-            >
-              <span className="nav-item-left">
-                <MessagesSquare size={17} />
-                {!sidebarMini && 'Chat da equipe'}
-              </span>
-              {!sidebarMini && chatNaoLidas > 0 && <span className="nav-badge-red">{chatNaoLidas > 99 ? '99+' : chatNaoLidas}</span>}
-              {sidebarMini && chatNaoLidas > 0 && <span className="nav-badge-dot">{chatNaoLidas > 99 ? '99+' : chatNaoLidas}</span>}
-            </button>
-            <button
-              hidden={!podeAba('gestao')}
-              className={`nav-item ${tab === 'gestao' ? 'active' : ''}`}
-              type="button"
-              title="Central de gestão"
-              onClick={() => setTab('gestao')}
-            >
-              <span className="nav-item-left">
-                <Gauge size={17} />
-                {!sidebarMini && 'Gestão'}
-              </span>
-            </button>
+
+
             <button
               hidden={atlasDashboard || !podeAba('dashboard')}
               className={`nav-item ${tab === 'dashboard' ? 'active' : ''}`}
@@ -2401,7 +2344,6 @@ export default function App() {
         </header>}
 
         {atlasDashboard && <nav className="atlas-dock" aria-label="Atalhos do painel">
-          <button type="button" title="Início operacional" aria-label="Início operacional" onClick={() => setTab('mesa')}><LayoutDashboard size={18} strokeWidth={1.7}/></button>
           {podeAba('connections') && <button type="button" title="Configurações" aria-label="Configurações" aria-current={tab==='connections'&&atlasSettingsFromDock?'page':undefined} onClick={() => {setAtlasSettingsFromDock(true);setSystemSubTab('configuracoes');setTab('connections');}}><Settings size={18} strokeWidth={1.7}/></button>}
           {podeNoCargo(eu,'consulta') && <button type="button" title="Consulta" aria-label="Consulta" onClick={() => { setTab('agents'); setAgentsSubTab('consulta'); setShowNewToolForm(false); }}><Bot size={18} strokeWidth={1.7}/></button>}
           <hr aria-hidden/>
@@ -4066,10 +4008,6 @@ export default function App() {
             abrirCliente={(id: string) => {
               setClienteParaAbrir(id);
               setTab('customers');
-            }}
-            abrirProcesso={(id: string) => {
-              setProcessoParaAbrir(id);
-              setTab('processos');
             }}
             abrirPropostas={() => setTab('proposals')}
           />
