@@ -10,7 +10,7 @@ import { startTestServer } from './lib/servidor-de-teste.mjs';
 
 process.env.NODE_ENV = 'test';
 process.env.ZAPFLOW_TEST_MEMORY = '1';
-const { permissaoDaRota } = await import('../server/permissoes.mjs');
+const { permissaoDaRota, exigirPermissaoMiddleware, MODULOS, normalizarPermissoes } = await import('../server/permissoes.mjs');
 const { registrarAuditoria, verificarAuditoria } = await import('../server/auditoria.mjs');
 const { redeDb } = await import('../server/rede.mjs');
 
@@ -36,6 +36,24 @@ const semRegra = todas.filter((r) => {
   return !PUBLICAS.test(p) && !permissaoDaRota(m, p.replace(/:[a-zA-Z]+/g, 'x'));
 });
 assert.deepEqual(semRegra, [], `rotas sem permissão definida:\n${semRegra.join('\n')}`);
+
+// Diagnóstico unitário: o mapa registra autoridade reservada, não uma permissão de cargo.
+const readiness='/api/clara/pilot-readiness';
+assert.deepEqual(permissaoDaRota('GET',readiness),{modulo:'dono',acao:'ver',especial:null});
+assert.deepEqual(permissaoDaRota('HEAD',readiness+'/'),{modulo:'dono',acao:'ver',especial:null});
+assert.equal(permissaoDaRota('GET',readiness+'/extra'),null);
+for(const method of ['POST','PUT','PATCH','DELETE'])assert.equal(permissaoDaRota(method,readiness),null,'nenhuma escrita declarada');
+assert.ok(!MODULOS.some(m=>m.id==='dono'));
+assert.equal(normalizarPermissoes({modulos:{dono:['ver']}}).modulos.dono,undefined);
+const middlewareProbe=(authType,path=readiness)=>{
+  let reached=false,status=0,body;
+  const res={set(){return this;},status(code){status=code;return this;},json(value){body=value;return this;}};
+  exigirPermissaoMiddleware({path,method:'GET',authType},res,()=>{reached=true;});
+  return {reached,status,body};
+};
+assert.equal(middlewareProbe('bearer').body.code,'SOMENTE_DONO','token não chega ao handler do diagnóstico');
+assert.equal(middlewareProbe('bearer').reached,false);
+assert.equal(middlewareProbe('bearer','/api/v1/fixture').reached,true,'token de API existente não muda');
 
 // ─── 2. Auditoria: só de inclusão e com corrente verificável ───────────
 registrarAuditoria({ tipo: 'escrita', userNome: 'Teste', caminho: '/x', detalhe: { senha: 'segredo123', nome: 'ok' } });
@@ -75,6 +93,16 @@ try {
   assert.equal(eu.dono, false);
   assert.ok(eu.permissoes.modulos.conversas?.includes('ver'));
   assert.equal(eu.permissoes.modulos.financeiro, undefined, 'atendente sem financeiro');
+  const scope={'x-zapflow-unidade':U};
+  const ownReady=await api(readiness,{headers:scope});
+  assert.equal(ownReady.status,200,'Dono na unidade explícita conserva diagnóstico');
+  const outReady=await ana(readiness,{headers:scope});
+  assert.equal(outReady.status,403);assert.equal(outReady.json.code,'SOMENTE_DONO');
+  assert.equal((await api('/api/rede/ver-como',{method:'POST',body:{userId:eu.pessoa.id}})).status,200);
+  const asOther=await api(readiness,{headers:scope});
+  assert.equal(asOther.status,403);assert.equal(asOther.json.code,'SOMENTE_DONO','ver-como não chega ao diagnóstico');
+  assert.equal((await api('/api/rede/ver-como',{method:'DELETE'})).status,200);
+  console.log('PASS_READINESS_OWNER_MAP central owner-only, bearer/outsider/impersonation denied, no grant');
 
   // Toda rota do financeiro recusa a atendente, mesmo chamando a API direto.
   const financeiras = todas.filter((r) => permissaoDaRota(r.split(' ')[0], r.split(' ')[1].replace(/:[a-zA-Z]+/g, 'x'))?.modulo === 'financeiro');

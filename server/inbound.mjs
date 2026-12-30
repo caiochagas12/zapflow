@@ -387,6 +387,12 @@ const aiGenerationInFlight = new Set();
 const aiPending = new Map();
 const checklistFollowups = new Map();
 
+export function hasPendingReceptionWork() {
+  const prefix=`${unidadeAtualId()}:`;
+  return [aiRetryInFlight,aiGenerationInFlight,aiPending,checklistFollowups]
+    .some(queue=>[...queue.keys()].some(key=>key.startsWith(prefix)));
+}
+
 export function scheduleChecklistFollowup(contactId, send, { simulated = false, numeroId = lastClientNumero(contactId), automationOrigin = null } = {}) {
   const key = `${unidadeAtualId()}:${contactId}`;
   clearTimeout(checklistFollowups.get(key)?.timer);

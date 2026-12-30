@@ -491,7 +491,9 @@ const ROTAS_DE_SEGREDO = [/^\/api\/mcp\//, /^\/api\/system\/keys(\/|$)/, /^\/api
 // ─── Rota → permissão ────────────────────────────────────────────────────────
 // A primeira regra que casar vale. `especial` exige também a ação especial.
 // 'base' = qualquer pessoa logada; 'rede' = as rotas da rede checam por conta própria.
+// 'dono' = leitura em sessão do Dono sem ver-como; não é módulo concedível a cargo.
 const REGRAS = [
+  [/^\/api\/clara\/pilot-readiness\/?$/, 'dono'],
   [/^\/api\/(bootstrap|metrics\/unified|whatsapp\/status|voice\/status|health)$/, 'base'],
   [/^\/api\/uploads\/avatars\//, 'base'],
   [/^\/api\/rede(\/|$)/, 'rede'],
@@ -590,7 +592,10 @@ export function permissaoDaRota(metodo, caminho) {
   const p = String(caminho || '').toLowerCase();
   for (const [re, modulo, especial] of REGRAS) {
     if (!re.test(p)) continue;
-    let acao = ACAO_DO_METODO[String(metodo).toUpperCase()] || 'ver';
+    const method = String(metodo).toUpperCase();
+    // O diagnóstico reservado é exclusivamente de leitura; uma futura escrita exige declaração própria.
+    if (modulo === 'dono' && !['GET','HEAD'].includes(method)) return null;
+    let acao = ACAO_DO_METODO[method] || 'ver';
     // GET que começa uma conexão (gera o "state" do OAuth) vale como editar.
     if (acao === 'ver' && GET_DE_EDICAO.some((r) => r.test(p))) acao = 'editar';
     if (acao === 'criar' && POST_DE_LEITURA.some((r) => r.test(p))) acao = 'ver';
@@ -604,17 +609,24 @@ export function permissaoDaRota(metodo, caminho) {
 
 /**
  * Filtro do servidor. Vem depois do login e da escolha de unidade.
- * Dono e integrações (token) passam direto. Rota sem regra: recusada para quem
+ * Dono e integrações (token) passam direto, exceto leitura reservada ao Dono. Rota sem regra: recusada para quem
  * não é dono (nada fica liberado por esquecimento).
  */
 export function exigirPermissaoMiddleware(req, res, next) {
   const caminho = req.path.toLowerCase();
-  if (!caminho.startsWith('/api/') || req.authType !== 'session' || !req.authUser) return next();
-  if (/^\/api\/auth\//.test(caminho)) return next();
+  if (!caminho.startsWith('/api/') || /^\/api\/auth\//.test(caminho)) return next();
+  const exigida = permissaoDaRota(req.method, caminho);
+  if (exigida?.modulo === 'dono') {
+    res.set('Cache-Control', 'private, no-store');
+    if (req.authType !== 'session' || !req.authUser?.id || req.verComoPor || !ehDonoId(req.authUser.id)) {
+      req.negadoPor = 'sessao do dono necessaria';
+      return res.status(403).json({ error: 'Somente o dono pode acessar isto.', code: 'SOMENTE_DONO' });
+    }
+  }
+  if (req.authType !== 'session' || !req.authUser) return next();
   const perm = permissoesNaUnidade(req.authUser.id, req.unidadeId);
   req.permissoes = perm;
   if (ehDonoId(req.authUser.id)) return next();
-  const exigida = permissaoDaRota(req.method, caminho);
   if (!exigida) {
     req.negadoPor = 'rota sem permissão definida';
     return res.status(403).json({ error: 'Seu cargo não dá acesso a isto.', code: 'SEM_PERMISSAO' });
