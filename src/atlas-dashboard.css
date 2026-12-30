@@ -1020,3 +1020,17 @@ html[data-theme] .app-shell.atlas-shell.atlas-connections-shell.agents-stage{bac
 .atlas-connections-shell.agents-stage .agent-reference-workspace{padding-top:18px}
 .atlas-connections-shell.agents-stage .agent-profile-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(max-width:600px){.atlas-connections-shell.agents-stage .agent-reference-workspace{padding-top:12px}.atlas-connections-shell.agents-stage .agent-profile-metrics{grid-template-columns:minmax(0,1fr)}}
+
+.clara-readiness{display:grid;gap:14px}
+.clara-readiness-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.clara-readiness-heading h2{font:700 18px Urbanist,sans-serif;letter-spacing:-.025em;margin:0 0 6px}
+.clara-readiness p{font:600 13px/1.5 Urbanist,sans-serif;color:var(--atlas-muted);margin:0}
+.clara-readiness-status{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;border-radius:999px;background:var(--atlas-well);font:700 13px Urbanist,sans-serif;max-width:100%}
+.clara-readiness [data-state="pass"]{color:var(--atlas-positive)}
+.clara-readiness [data-state="blocked"],.clara-readiness [data-state="fail"]{color:var(--atlas-negative)}
+.clara-readiness [data-state="unknown"]{color:var(--atlas-muted)}
+.clara-readiness-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px;margin:0}
+.clara-readiness-checks>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:10px 0;border-top:1px solid var(--atlas-line);min-width:0;font:600 13px/1.4 Urbanist,sans-serif}
+.clara-readiness-checks dt{overflow-wrap:anywhere}
+.clara-readiness-checks dd{margin:0;text-align:right}
+@media(max-width:700px){.clara-readiness-checks{grid-template-columns:minmax(0,1fr)}}

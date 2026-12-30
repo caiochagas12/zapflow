@@ -2,6 +2,7 @@ import { InstagramChannelSwitcher, InstagramManualInbox } from './components/Ins
 import './atlas-dashboard.css';
 import { AtlasNavigation, AtlasRiseTitle } from './components/AtlasNavigation';
 import { ClaraReceptionSession, canManageClaraPilot } from './components/ClaraReceptionSession';
+import { ClaraPilotReadiness } from './components/ClaraPilotReadiness';
 import { InboxActions, InboxFilters, InboxIndicators, InboxProfileContext, InboxQuickReplies, InboxTags, useInboxOrganization, type InboxFilter } from './components/InboxOrganization';
 import { flushSync } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -3740,6 +3741,7 @@ export default function App() {
                       </div>
                     </div>}
                   </section>
+                  {rede.carregado && eu.carregado && eu.dono && !eu.verComo && !!authUser?.id && eu.pessoa?.id === authUser.id && !!rede.unidadeAtual?.id && eu.unidadeId === rede.unidadeAtual.id && <ClaraPilotReadiness key={authUser.id + ':' + rede.unidadeAtual.id} unitId={rede.unidadeAtual.id} />}
                   {showNewAgentForm && editingAgentId && (
                     <section className="folha" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                       <div className="folha-titulo">Editar atendente</div>
