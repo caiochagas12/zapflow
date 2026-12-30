@@ -508,7 +508,7 @@ const REGRAS = [
   [/^\/api\/(media|audio)\//, 'conversas'],
   [/^\/api\/instagram\/(status|conversations(?:\/[^/]+\/(messages|send))?)$/, 'conversas'],
   [/^\/api\/instagram\/(connect\/[^/]+(?:\/(exchange|select))?|disconnect)$/, 'configuracoes'],
-  [/^\/api\/contacts\/[^/]+\/(messages|send|send-audio|audio-upload|image-upload|pix|followup|automation|notas|ai-retry|approvals|clara-order-review)/, 'conversas'],
+  [/^\/api\/contacts\/[^/]+\/(messages|send|send-audio|audio-upload|image-upload|pix|followup|automation|notas|ai-retry|approvals|clara-order-review|clara-reception-session)/, 'conversas'],
   [/^\/api\/contacts\/[^/]+\/transferir(\/|$)/, 'clientes', 'transferir_clientes'],
   [/^\/api\/contacts\/[^/]+\/avaliacoes$/, 'clientes'],
   [/^\/api\/(contacts|customers)(\/|$)/, 'clientes'],
@@ -578,7 +578,8 @@ const DELETE_DA_PROPRIA_AUTORIA = [/^\/api\/contacts\/[^/]+\/notas\/[^/]+$/];
 // DELETEs do que é só da pessoa (a rota confere): valem como "ver" do módulo.
 const DELETE_DO_PROPRIO = [/^\/api\/consult\/chats\/[^/]+$/];
 // POST que mexe num processo que já existe (andar etapa, prazo, entregável): pede "editar", não "criar".
-const POST_DE_EDICAO = [/^\/api\/instagram\/conversations\/[^/]+\/send$/, /^\/api\/processos\/(?!modelos(\/|$))[^/]+\/.+/, /^\/api\/contacts\/[^/]+\/(transferir|funil|combinados|vendedor|frequencia|perdido|reativar)$/, /^\/api\/pos-venda\/[^/]+\/.+/, /^\/api\/carteira\/(recalcular|transferir)$/, /^\/api\/negociacoes\/[^/]+\/(enviar|decidir)$/, /^\/api\/contratos\/[^/]+\/(encerrar|renovar)$/, /^\/api\/comissoes\/(pagar|[^/]+\/cancelar)$/, /^\/api\/pacotes\/(usos\/)?[^/]+\/(usar|cancelar|desfazer)$/];
+const POST_DE_EDICAO = [
+  /^\/api\/contacts\/[^/]+\/clara-reception-session$/,/^\/api\/instagram\/conversations\/[^/]+\/send$/, /^\/api\/processos\/(?!modelos(\/|$))[^/]+\/.+/, /^\/api\/contacts\/[^/]+\/(transferir|funil|combinados|vendedor|frequencia|perdido|reativar)$/, /^\/api\/pos-venda\/[^/]+\/.+/, /^\/api\/carteira\/(recalcular|transferir)$/, /^\/api\/negociacoes\/[^/]+\/(enviar|decidir)$/, /^\/api\/contratos\/[^/]+\/(encerrar|renovar)$/, /^\/api\/comissoes\/(pagar|[^/]+\/cancelar)$/, /^\/api\/pacotes\/(usos\/)?[^/]+\/(usar|cancelar|desfazer)$/];
 
 const ACAO_DO_METODO = { GET: 'ver', HEAD: 'ver', POST: 'criar', PUT: 'editar', PATCH: 'editar', DELETE: 'apagar' };
 

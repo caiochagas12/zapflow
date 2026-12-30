@@ -183,7 +183,7 @@ const fotoDosPadroes = (empresaId) => fotoDeLinhas('SELECT chave, valor FROM red
 const fotoDaUnidadeNaRede = (id) => linhaDaRede('SELECT nome, cep, endereco, cidade, uf, raio_km, meta_mes, status, empresa_id FROM rede_unidades WHERE id = ?', id);
 const fotoDosAjustesDaUnidade = () => {
   try {
-    return Object.fromEntries(db.prepare('SELECT key, value FROM settings').all().map((r) => [r.key, jsonOu(r.value)]));
+    return Object.fromEntries(db.prepare("SELECT key, value FROM settings WHERE key NOT LIKE 'clara_private_reception_session:%'").all().map((r) => [r.key, jsonOu(r.value)]));
   } catch {
     return {};
   }

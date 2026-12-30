@@ -35,9 +35,11 @@ export function pauseClaraReview(contactId, reason, metadata = {}) {
 
 const normalize = (value) => String(value || '').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '');
 
+export const isCancellationRequest = text => /\b(?:cancel(?:ar|a|e|amento|ei|ad[oa])|desist(?:i|o|ir|encia|indo)|reembols(?:o|ar|e|ado)|estorn(?:o|ar|e|ado)|devolucao|devolver|devolva|nao quero mais)\b|\b(?:sinal|dinheiro|valor)\b.{0,50}\b(?:de volta|volta)\b/.test(normalize(text));
+
 export function pauseClaraCancellationForReview(contactId, messageId, text, homologation = false) {
   if (homologation && !claraHomologationAllowed()) return false;
-  if (!/\b(?:cancel(?:ar|a|e|amento|ei|ad[oa])|desist(?:i|o|ir|encia|indo)|reembols(?:o|ar|e|ado)|estorn(?:o|ar|e|ado)|devolucao|devolver|devolva|nao quero mais)\b|\b(?:sinal|dinheiro|valor)\b.{0,50}\b(?:de volta|volta)\b/.test(normalize(text))) return false;
+  if (!isCancellationRequest(text)) return false;
   const now = new Date().toISOString();
   db.exec('BEGIN IMMEDIATE');
   try {

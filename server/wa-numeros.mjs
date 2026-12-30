@@ -21,7 +21,7 @@ import { aoAbrirUnidade, comUnidade, db, ehUnidadePrincipal, getSetting, getSett
 import { ID_UNIDADE_PRINCIPAL } from './rede.mjs';
 import { CONNECTION_GROUPS, decryptSecret, encryptSecret } from './garimpo-system.mjs';
 import { handleInboundMessage, recordOutgoingFromPhone } from './inbound.mjs';
-import { claraPilotMode, setClaraPilotMode } from './clara-pilot.mjs';
+import { claraPilotMode, setClaraPilotMode, receptionBinding, invalidateReceptionGrant, authorizedReceptionSession } from './clara-pilot.mjs';
 import { mensagemDaMidia } from './midia-recebida.mjs';
 import { transcribeAudio } from './transcribe.mjs';
 import { contatoPorTelefone, contatoWhatsAppOpaco } from './telefone.mjs';
@@ -81,7 +81,7 @@ const peerJid = value => { const m = jidDireto(value); return m ? `${m[1]}@${m[2
 const contaDoNumero = est => peerJid(est?.usuario?.id);
 const chaveGeracao = numeroId => `wa_private_session_generation:${numeroId}`;
 const geracaoDaSessao = numeroId => getSettingDaUnidade(chaveGeracao(numeroId),null);
-const invalidarSessao = numeroId => setSettingDaUnidade(chaveGeracao(numeroId),crypto.randomUUID());
+const invalidarSessao = numeroId => {setSettingDaUnidade(chaveGeracao(numeroId),crypto.randomUUID());invalidateReceptionGrant(numeroId);};
 const rotaDaMensagem = meta => JSON.parse(meta || '{}').waRoute;
 const motivoRota = 'Endereço WhatsApp sem vínculo confirmado neste número. Confira a conversa no WhatsApp original ou aguarde nova mensagem do cliente.';
 function rotaObservada(contactId, numero, conta) {
@@ -122,6 +122,16 @@ function jidDoNumero(numero, phone, conta) {
   const legado=db.prepare('SELECT 1 FROM wa_jids WHERE phone IN (?,?)').get(clean,contact?.phone || clean);
   if (historico || legado || contatoLid(contact) || contact?.wa_numero_id || !/^\d{10,15}$/.test(clean)) return null;
   return `${clean}@s.whatsapp.net`;
+}
+export function verifiedReceptionBinding(contactId,numeroId){
+  if(claraPilotMode(numeroId)!=='isolated_reception')return null;
+  const numero=lerNumero(numeroId);
+  const contact=db.prepare('SELECT * FROM contacts WHERE id=?').get(contactId);
+  const est=processos.get(chave(unidadeAtualId(),numeroId));
+  const conta=contaDoNumero(est);
+  if(!numero?.ativo||numero.provedor!=='baileys'||!contact||contact.transferido_para||contact.wa_numero_id!==numeroId||!est?.proc||est.parado||est.saiu||est.status!=='connected'||!conta)return null;
+  const route=rotaObservada(contactId,numero,conta);
+  return route?.jid===jidDoNumero(numero,contact.phone,conta) ? receptionBinding(route) : null;
 }
 async function avisoRota(numero, conta, contactIds = [], motivo = 'Identidade de destinatário ambígua.') {
   const generation=geracaoDaSessao(numero.id);
@@ -255,6 +265,7 @@ function validar(entrada, atual = null) {
 }
 
 export function criarNumero(entrada = {}, { token = null } = {}) {
+  if(entrada.claraPilotMode!==undefined)return {erro:'Cadastre o numero antes de configurar o piloto.'};
   const v = validar(entrada);
   if (v.erro) return v;
   const id = uid('wan');
@@ -285,7 +296,12 @@ export function editarNumero(id, entrada = {}) {
   if (!atual) return { erro: 'Número não encontrado.', status: 404 };
   const v = validar(entrada, atual);
   if (v.erro) return v;
-  if (entrada.claraPilotMode !== undefined && !['off','assisted','order_review'].includes(entrada.claraPilotMode)) return { erro: 'Modo de piloto invalido.' };
+  if (entrada.claraPilotMode !== undefined && !['off','assisted','order_review','isolated_reception'].includes(entrada.claraPilotMode)) return { erro: 'Modo de piloto invalido.' };
+  const modoAtual=claraPilotMode(id),modoNovo=entrada.claraPilotMode??modoAtual;
+  if(modoNovo==='isolated_reception'&&v.prov!=='baileys')return {erro:'Recepção isolada exige número QR.'};
+  const worker=processos.get(chave(unidadeAtualId(),id));
+  if(modoAtual!=='isolated_reception'&&modoNovo==='isolated_reception'&&(worker?.envioIncerto||[...(worker?.pendentes.values()||[])].some(p=>p.tipo==='enviar')))return {erro:'Aguarde os envios anteriores terminarem ou revise a conexão antes de habilitar recepção isolada.',status:409};
+  const respostaAutomatica=(modoAtual==='isolated_reception'||modoNovo==='isolated_reception')?0:entrada.respostaAutomatica===undefined?atual.resposta_automatica:entrada.respostaAutomatica?1:0;
   const mudouProvedor = v.prov !== atual.provedor;
   if(mudouProvedor) invalidarSessao(id);
   const config = montarConfig(v.prov, entrada.config, mudouProvedor ? {} : configCrua(atual));
@@ -294,7 +310,7 @@ export function editarNumero(id, entrada = {}) {
     v.cor,
     v.prov,
     JSON.stringify(config),
-    entrada.respostaAutomatica === undefined ? atual.resposta_automatica : entrada.respostaAutomatica ? 1 : 0,
+    respostaAutomatica,
     entrada.assinar === undefined ? atual.assinar : entrada.assinar ? 1 : 0,
     agora(),
     id
@@ -365,6 +381,7 @@ function abrirProcesso(est) {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
   est.proc = proc;
+  est.envioIncerto=false;
   est.status = 'connecting';
   proc.on('message', (m) =>
     naUnidade(est.unidadeId, () => est.proc===proc && !est.parado && !est.saiu ? tratarMensagemDoProcesso(est, m) : Promise.resolve()).catch?.((err) => console.error('[whatsapp] erro no número', est.numeroId, err?.message || err))
@@ -396,7 +413,9 @@ async function tratarMensagemDoProcesso(est, m) {
     est.qrDataUrl = m.status === 'qr' ? m.qrDataUrl || null : null;
     if (m.erro !== undefined) est.erro = m.erro;
     if (m.status === 'connected') {
+      const anterior=contaDoNumero(est);
       est.usuario = m.usuario || null;
+      if(anterior&&anterior!==contaDoNumero(est))invalidarSessao(est.numeroId);
       est.erro = null;
       est.reinicios = 0;
       if(!geracaoDaSessao(est.numeroId))invalidarSessao(est.numeroId);
@@ -410,6 +429,13 @@ async function tratarMensagemDoProcesso(est, m) {
       est.usuario = null;
       fs.rmSync(pastaDaSessao(est.unidadeId, est.numeroId), { recursive: true, force: true });
     }
+    return;
+  }
+  if(m?.tipo==='permitir-envio'){
+    const p=est.pendentes.get(m.id);
+    let permitido=false;
+    try{if(p?.authorize&&!p.permitUsed){p.permitUsed=true;permitido=Boolean(p.authorize());}}catch{}
+    try{est.proc?.send({tipo:'permissao-envio',id:m.id,ok:permitido});}catch{}
     return;
   }
   if (m?.tipo === 'resposta') {
@@ -442,6 +468,10 @@ async function receberDoQr(numero, m, conta, est) {
     await avisoRota(numero,conta,[]);
     return;
   }
+  const isolatedAtArrival=claraPilotMode(numero.id)==='isolated_reception';
+  const initialContact=isolatedAtArrival&&!m.lid?contatoPorTelefone(db,identity):null;
+  const initialSession=initialContact?authorizedReceptionSession(initialContact.id,numero.id,verifiedReceptionBinding(initialContact.id,numero.id),{allowPaused:true}):null;
+  const receptionAdmission={isolated:isolatedAtArrival,sessionId:initialSession&&Number.isSafeInteger(m.receivedAt)&&m.receivedAt>initialSession.openedAt?initialSession.id:null,stale:Boolean(initialSession&&(!Number.isSafeInteger(m.receivedAt)||m.receivedAt<=initialSession.openedAt))};
   let texto = String(m.texto || '');
   let meta = {};
   let imageDataUrl = '';
@@ -496,27 +526,30 @@ async function receberDoQr(numero, m, conta, est) {
     waId: m.waId,
     meta,
     waRoute,
+    verifyReceptionBinding: contactId=>verifiedReceptionBinding(contactId,numero.id),
+    receptionAdmission,
     imageDataUrl,
     skipAutomation: semTexto,
     numeroId: numero.id,
     respostaAutomatica: Boolean(numero.resposta_automatica),
-    send: async (text) => {
-      const r = await enviarTexto(lerNumero(numero.id), m.telefone, text, { jid: m.remoteJid, typing:claraPilotMode(numero.id)===null });
+    send: async (text,options) => {
+      const r = await enviarTexto(lerNumero(numero.id), m.telefone, text, { jid: m.remoteJid, typing:claraPilotMode(numero.id)===null, receptionCheck:options?.receptionCheck });
       return { sent: r.sent, waId: r.waId, reason: r.reason };
     },
   });
 }
 
-function pedirAoProcesso(est, cmd, prazoMs = 90_000) {
+function pedirAoProcesso(est, cmd, prazoMs = 90_000, authorize = null) {
   return new Promise((resolve) => {
     if (!est?.proc) return resolve({ ok: false, erro: 'Número não conectado.' });
     const id = ++est.seq;
     const timer = setTimeout(() => {
       est.pendentes.delete(id);
+      if(cmd.tipo==='enviar')est.envioIncerto=true;
       resolve({ ok: false, erro: 'O número não respondeu a tempo.' });
     }, prazoMs);
     timer.unref?.();
-    est.pendentes.set(id, { resolve: (r) => (clearTimeout(timer), resolve(r)) });
+    est.pendentes.set(id, {tipo:cmd.tipo,authorize,resolve:(r)=>(clearTimeout(timer),resolve(r))});
     try {
       est.proc.send({ ...cmd, id });
     } catch (err) {
@@ -627,14 +660,14 @@ export async function enviarPorApi(prov, cfg, phone, text) {
 }
 
 /** Manda texto por um número. Nunca lança: devolve { sent, reason }. */
-export async function enviarTexto(numero, phone, text, { typing = true, jid = null } = {}) {
+export async function enviarTexto(numero, phone, text, { typing = true, jid = null, receptionCheck = null } = {}) {
   numero=numero?.id ? lerNumero(numero.id) : null;
   if (!numero?.ativo) return { sent: false, reason: 'Número WhatsApp indisponível nesta unidade. Confira a origem da conversa antes de enviar.' };
   if (numero.provedor !== 'baileys') {
     const contact=contatoPorTelefone(db,phone);
     const latest=contact && db.prepare(`SELECT meta_json FROM messages WHERE contact_id=? AND sender='client'
       AND json_extract(meta_json,'$.numeroId')=? AND json_extract(meta_json,'$.waId') IS NOT NULL ORDER BY rowid DESC LIMIT 1`).get(contact.id,numero.id);
-    if(jid || contatoLid(contact) || rotaDaMensagem(latest?.meta_json)) return {sent:false,provider:numero.provedor,numeroId:numero.id,reason:motivoRota};
+    if(receptionCheck || jid || contatoLid(contact) || rotaDaMensagem(latest?.meta_json)) return {sent:false,provider:numero.provedor,numeroId:numero.id,reason:motivoRota};
     return { ...(await enviarPorApi(numero.provedor, configAberta(numero), phone, text)), numeroId: numero.id };
   }
   const est = processos.get(chave(unidadeAtualId(), numero.id));
@@ -645,7 +678,8 @@ export async function enviarTexto(numero, phone, text, { typing = true, jid = nu
     const reason=contact && bloqueioRota(contact.id,numero,contaDoNumero(est)) ? 'Destinatário WhatsApp ambíguo. Confira manualmente no WhatsApp original.' : motivoRota;
     return {sent:false,provider:'baileys',numeroId:numero.id,reason};
   }
-  const r = await pedirAoProcesso(est, { tipo: 'enviar', jid: destino, conta:contaDoNumero(est),conteudo: { text: String(text) }, digitacao: typing ? String(text).length : -1 });
+  if(receptionCheck&&!receptionCheck())return {sent:false,provider:'baileys',numeroId:numero.id,reason:'Sessão indisponível.'};
+  const r = await pedirAoProcesso(est, { tipo: 'enviar', jid: destino, conta:contaDoNumero(est),conteudo: { text: String(text) }, digitacao: typing ? String(text).length : -1, exigePermissao:Boolean(receptionCheck) },90_000,receptionCheck);
   return r.ok ? { sent: true, provider: 'baileys', numeroId: numero.id, waId: r.waId || null } : { sent: false, provider: 'baileys', numeroId: numero.id, reason: r.erro };
 }
 
