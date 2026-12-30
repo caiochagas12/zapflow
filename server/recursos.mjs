@@ -449,7 +449,7 @@ aoMudarCompra(({ poId, mudanca }) => {
       emTransacao(() => {
         for (const it of db.prepare('SELECT * FROM purchase_order_items WHERE purchase_order_id = ?').all(po.id)) {
           for (const m of db.prepare("SELECT * FROM processo_materiais WHERE processo_id = ? AND product_id = ? AND status = 'faltando'").all(p.id, it.product_id)) {
-            if (Number(it.unit_cost) > 0) db.prepare('UPDATE processo_materiais SET custo_unit_cents = ?,cost_known=1 WHERE id = ?').run(centavos(it.unit_cost), m.id);
+            if (Number.isFinite(it.unit_cost) && (it.unit_cost > 0 || (it.unit_cost === 0 && !m.cost_known))) db.prepare('UPDATE processo_materiais SET custo_unit_cents = ?,cost_known=1 WHERE id = ?').run(centavos(it.unit_cost), m.id);
             const q = reservarO(db.prepare('SELECT * FROM processo_materiais WHERE id = ?').get(m.id), p);
             atualizarStatus(m.id);
             if (q) reservados.push(`${m.nome} (${fmtQtd(q)})`);

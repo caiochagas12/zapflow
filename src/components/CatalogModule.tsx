@@ -432,7 +432,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
             name: v.name.trim(),
             sku: v.sku.trim(),
             price: Number(v.price || prodForm.price || 0),
-            cost: v.cost.trim() === '' ? estimatedFormCost : Number(v.cost),
+            cost: v.cost.trim() === '' ? null : Number(v.cost),
             stock: Number(v.stock || 0),
             active: true,
           })),
@@ -1824,7 +1824,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
                     ...linkSupForm,
-                    purchase_price: Number(linkSupForm.purchase_price || 0),
+                    purchase_price: linkSupForm.purchase_price.trim() === '' ? null : Number(linkSupForm.purchase_price),
                     min_order_qty: Number(linkSupForm.min_order_qty || 1),
                     lead_time_days: Number(linkSupForm.lead_time_days || 2),
                   }),

@@ -670,6 +670,11 @@ function catalogCost(value) {
   return roundMoney(n);
 }
 
+function variantCost(variant,inherited) {
+  const cost = variant.cost_known === 0 || variant.cost_known === false ? null : variant.cost === undefined ? inherited : catalogCost(variant.cost);
+  return {cost:cost ?? 0,cost_known:Number(cost !== null)};
+}
+
 export function createCatalogProduct(payload = {}, { actor = 'owner' } = {}) {
   const name = String(payload.name || '').trim();
   if (!name) throw Object.assign(new Error('Nome do item é obrigatório.'), { statusCode: 400 });
@@ -698,8 +703,7 @@ export function createCatalogProduct(payload = {}, { actor = 'owner' } = {}) {
           name: String(v.name).trim(),
           sku: String(v.sku || '').trim(),
           price: roundMoney(Number(v.price ?? price)),
-          cost: catalogCost(v.cost) ?? cost,
-          cost_known: Number(catalogCost(v.cost) !== null || costKnown),
+          ...variantCost(v,suppliedCost),
           stock: trackStock ? Number(v.stock ?? 0) : -1,
           active: v.active !== false,
         }))
@@ -799,8 +803,7 @@ export function updateCatalogProduct(id, patch = {}) {
               name: String(v.name).trim(),
               sku: String(v.sku || '').trim(),
               price: roundMoney(Number(v.price ?? nextPrice)),
-              cost: catalogCost(v.cost) ?? nextCost,
-              cost_known: Number(catalogCost(v.cost) !== null || costKnown),
+              ...variantCost(v,suppliedCost),
               stock: nextTrack ? Number(v.stock ?? 0) : -1,
               active: v.active !== false,
             }))
@@ -1377,7 +1380,7 @@ export function createOrUpdateSupplier(payload = {}, supplierId = null) {
 export function upsertProductSupplier({
   product_id,
   supplier_id,
-  purchase_price = 0,
+  purchase_price,
   min_order_qty = 1,
   lead_time_days = 2,
   commercial_terms = '',
@@ -1387,12 +1390,14 @@ export function upsertProductSupplier({
   if (!product_id || !supplier_id) {
     throw Object.assign(new Error('Produto e fornecedor são obrigatórios.'), { statusCode: 400 });
   }
+  const existing = db.prepare('SELECT id,purchase_price FROM product_suppliers WHERE product_id = ? AND supplier_id = ?').get(product_id, supplier_id);
+  const quotedCost = purchase_price === undefined && existing ? existing.purchase_price : catalogCost(purchase_price);
+  if (quotedCost === null) throw Object.assign(new Error('Informe o preço de compra do fornecedor.'), {statusCode:400});
   const now = new Date().toISOString();
   if (is_preferred) {
     db.prepare('UPDATE product_suppliers SET is_preferred = 0 WHERE product_id = ?').run(product_id);
     db.prepare('UPDATE products SET supplier_id = ? WHERE id = ?').run(supplier_id, product_id);
   }
-  const existing = db.prepare('SELECT id FROM product_suppliers WHERE product_id = ? AND supplier_id = ?').get(product_id, supplier_id);
   if (existing) {
     db.prepare(
       `UPDATE product_suppliers
@@ -1400,7 +1405,7 @@ export function upsertProductSupplier({
            availability_status = ?, is_preferred = ?, last_quoted_at = ?, updated_at = ?
        WHERE id = ?`
     ).run(
-      Math.max(0, roundMoney(Number(purchase_price))),
+      quotedCost,
       Math.max(0.01, Number(min_order_qty || 1)),
       Math.max(0, Number(lead_time_days ?? 2)),
       String(commercial_terms || '').trim(),
@@ -1420,7 +1425,7 @@ export function upsertProductSupplier({
       uid('ps'),
       product_id,
       supplier_id,
-      Math.max(0, roundMoney(Number(purchase_price))),
+      quotedCost,
       Math.max(0.01, Number(min_order_qty || 1)),
       Math.max(0, Number(lead_time_days ?? 2)),
       String(commercial_terms || '').trim(),
@@ -1752,9 +1757,9 @@ export function receivePurchaseOrder(poId, { dueDate = null, markPaid = false, a
         skipTransaction: true,
       });
       db.prepare('UPDATE purchase_order_items SET received_qty = quantity WHERE id = ?').run(it.id);
-      if (Number(it.unit_cost) > 0) {
-        db.prepare('UPDATE products SET cost = ?, cost_known=1, updated_at = ? WHERE id = ?').run(it.unit_cost, now, it.product_id);
-        recalculateParentsCost(it.product_id);
+      if (Number.isFinite(it.unit_cost) && it.unit_cost >= 0) {
+        const changed = db.prepare('UPDATE products SET cost = ?, cost_known=1, updated_at = ? WHERE id = ? AND (? > 0 OR cost_known=0)').run(it.unit_cost, now, it.product_id, it.unit_cost);
+        if (changed.changes) recalculateParentsCost(it.product_id);
       }
     }
     db.prepare("UPDATE purchase_orders SET status = 'received', received_at = ?, updated_at = ? WHERE id = ?").run(now, now, po.id);
