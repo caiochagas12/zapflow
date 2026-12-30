@@ -24,6 +24,18 @@ try{
   check(!overlap(await hint.boundingBox(),await toolbar.boundingBox()),'MAP_HINT_OVERLAP',{width});
   const controls=await page.locator('.mapa-controles').boundingBox(), panel=await stage.boundingBox();check(controls.y+controls.height<=panel.y+panel.height+1,'MAP_CONTROLS_CLIPPED',{width,controls,panel});
   const geo=page.getByRole('textbox',{name:'CEP da empresa'});await expect(geo).toBeVisible();await expect(page.getByRole('button',{name:'Procurar',exact:true})).toBeDisabled();await page.screenshot({path:join(evidence,`residual-map-${width}-${theme}.png`),fullPage:true});
+  // Existing navigation intent opens the plant after entering a unit from the map.
+  await page.evaluate(()=>sessionStorage.setItem('zf-entrar-operacao','1'));
+  await page.reload();await expect(page.locator('.ops-iso-svg')).toBeVisible();
+  const inspector=page.getByRole('complementary',{name:'Inspetor da operação'});
+  await page.locator('.ops-room-floor').filter({hasText:'S06'}).dispatchEvent('click');
+  await expect(inspector.getByRole('heading',{name:'Conexões & Rastreio'})).toBeVisible();
+  await expect(inspector.getByText('Integrações & Entregas')).toBeVisible();
+  check(await inspector.getByRole('button',{name:/Abrir Conexões & Rastreio/}).count()===0,'DEAD_OPERATIONS_CTA',{width});
+  await inspector.getByRole('button',{name:'Fechar inspetor'}).click();
+  await page.locator('.ops-room-floor').filter({hasText:'S03'}).dispatchEvent('click');
+  await inspector.getByRole('button',{name:/Abrir Cofre Financeiro/}).click();
+  await expect(page).toHaveURL(/tab=cash/);
   await page.goto('/?tab=rede');const card=page.locator('.k-kpi').first();await expect(card).toBeVisible();const kb=await card.evaluate(el=>getComputedStyle(el).backgroundColor);check(kb===(theme==='dark'?'rgb(26, 26, 26)':'rgb(252, 252, 251)'),'KPI_LEGACY_SURFACE',{width,theme,kb});
   await page.getByRole('button',{name:'Nova pessoa',exact:true}).click();await expect(page.locator('.pg-form')).toBeVisible();await page.screenshot({path:join(evidence,`residual-pessoas-form-${width}-${theme}.png`)});await page.locator('.pg-form').getByRole('button',{name:'Cancelar',exact:true}).click();await expect(page.locator('.pg-form')).toHaveCount(0);
   await page.goto('/?tab=agents');await page.getByRole('button',{name:'Nichos',exact:true}).click();await expect(page.getByRole('tablist',{name:'Escolher nicho'})).toBeVisible();check(await page.getByRole('button',{name:/Abrir Rastreamento/}).count()===0,'DEAD_NICHE_CTA',{width});check(await page.getByRole('button',{name:'Rastreamento',exact:true}).count()===0,'DEAD_NICHE_CHIP',{width});await page.screenshot({path:join(evidence,`residual-nichos-${width}-${theme}.png`)});

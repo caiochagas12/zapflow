@@ -4051,8 +4051,9 @@ export default function App() {
           <OperationsRoom
             data={{ ...data, agents: data.agents.filter(agent => agent.active && agent.id === data.agentRouting?.primaryAgentId) }}
             allAgentSkills={allAgentSkills}
+            canNavigateTab={nextTab => NAV_TABS.includes(nextTab as NavTab) && podeAba(nextTab as NavTab)}
             onNavigateTab={(nextTab, subTab) => {
-              if (NAV_TABS.includes(nextTab as NavTab)) {
+              if (NAV_TABS.includes(nextTab as NavTab) && podeAba(nextTab as NavTab)) {
                 setTab(nextTab as NavTab);
                 if (nextTab === 'agents' && subTab && AGENTS_SUBS.includes(subTab as AgentsSubTab)) {
                   setAgentsSubTab(subTab as AgentsSubTab);
