@@ -456,12 +456,11 @@ export default function App() {
   const [menuAberto, setMenuAberto] = useState(false);
   const [atlasScrolled, setAtlasScrolled] = useState(false);
   useEffect(() => {
-    if (tab !== 'dashboard' && tab !== 'pedidos' && tab !== 'kanban' && tab !== 'catalog') return;
     const sync = () => setAtlasScrolled(window.scrollY > 2);
     sync(); window.addEventListener('scroll', sync, { passive: true });
     return () => window.removeEventListener('scroll', sync);
   }, [tab]);
-  const sidebarMini = sidebarMiniPref && !telaEstreita && !['dashboard','pedidos','kanban','catalog','customers','inbox','cash','connections'].includes(tab);
+  const sidebarMini = sidebarMiniPref && !telaEstreita && !NAV_TABS.includes(tab);
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 1024px)');
     const mudou = () => {
@@ -1776,7 +1775,9 @@ export default function App() {
   const atlasInbox = tab === 'inbox';
   const atlasFinance = tab === 'cash';
   const atlasConnections = tab === 'connections';
-  const atlasDashboard = tab === 'dashboard' || atlasOrders || atlasCatalog || atlasCustomers || atlasInbox || atlasFinance || atlasConnections;
+  const atlasPrimaryPage = tab === 'dashboard' || atlasOrders || atlasCatalog || atlasCustomers || atlasInbox || atlasFinance || atlasConnections;
+  const atlasDashboard = NAV_TABS.includes(tab);
+  const atlasSecondary = atlasDashboard && !atlasPrimaryPage;
   const temaTopo = (
 <div className="topbar-theme-pill" role="group" aria-label="Alternar tema">
             <button
@@ -2180,6 +2181,8 @@ export default function App() {
               title="Configurações (Conexões, API, Travas e Tema)"
               data-guia="configuracoes"
               onClick={() => {
+                setAtlasSettingsFromDock(true);
+                setSystemSubTab('configuracoes');
                 setTab('connections');
               }}
             >
@@ -2281,7 +2284,7 @@ export default function App() {
   </>);
 
   return (
-    <div className={`app-shell ${atlasDashboard ? 'atlas-shell' : ''} ${atlasOrders ? 'atlas-orders-shell' : ''} ${atlasCatalog ? 'atlas-catalog-shell' : ''} ${atlasCustomers ? 'atlas-customers-shell' : ''} ${atlasInbox ? 'atlas-inbox-shell' : ''} ${atlasFinance ? 'atlas-finance-shell' : ''} ${atlasConnections ? 'atlas-connections-shell' : ''} ${entraNaTela ? 'entra' : ''} ${menuAberto ? 'menu-aberto' : ''} ${sidebarMini ? 'sidebar-mini' : ''} ${consultaStage ? 'consulta-stage' : ''} ${agentsStage ? 'agents-stage' : ''} ${operationsStage ? 'operations-stage' : ''}`}>
+    <div className={`app-shell ${atlasDashboard ? 'atlas-shell' : ''} ${atlasSecondary ? 'atlas-secondary-shell' : ''} ${atlasOrders ? 'atlas-orders-shell' : ''} ${atlasCatalog ? 'atlas-catalog-shell' : ''} ${atlasCustomers ? 'atlas-customers-shell' : ''} ${atlasInbox ? 'atlas-inbox-shell' : ''} ${atlasFinance ? 'atlas-finance-shell' : ''} ${atlasConnections ? 'atlas-connections-shell' : ''} ${entraNaTela ? 'entra' : ''} ${menuAberto ? 'menu-aberto' : ''} ${sidebarMini ? 'sidebar-mini' : ''} ${consultaStage ? 'consulta-stage' : ''} ${agentsStage ? 'agents-stage' : ''} ${operationsStage ? 'operations-stage' : ''}`}>
       {!atlasDashboard && telaEstreita && <button type="button" className="menu-fundo" aria-label="Fechar menu" tabIndex={-1} onClick={() => { setMenuAberto(false); if (atlasDashboard) requestAnimationFrame(() => document.getElementById('atlas-mais')?.focus()); }} />}
       {!atlasDashboard && <div
         className="sidebar-wrap"
@@ -2318,7 +2321,7 @@ export default function App() {
             setMenuAberto(true);requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('#atlas-menu .nav-list button:not([hidden])')?.focus());
           }}/>
           <div id="atlas-menu" className="atlas-more-popover" hidden={!menuAberto}
-            onClick={e => { if ((e.target as HTMLElement).closest('.nav-item, .sb-rail-item, .sb-sub-item, .sb-central, .sb-footer-btn, .sb-tool')) setMenuAberto(false); }}>
+            onClick={e => { const row = (e.target as HTMLElement).closest('.nav-item, .sb-rail-item, .sb-sub-item, .sb-central, .sb-footer-btn, .sb-tool'); if (row && !row.matches('.sb-rail-item.active[aria-expanded]')) setMenuAberto(false); }}>
             {menuBody}
           </div>
           </div>
@@ -2350,6 +2353,7 @@ export default function App() {
           {avisosTopo}
           <button type="button" title={theme === 'dark' ? 'Tema claro' : 'Tema escuro'} aria-label={theme === 'dark' ? 'Tema claro' : 'Tema escuro'} onClick={e=>toggleAtlasTheme(e.currentTarget)}><span className="atlas-theme-icon" key={theme} aria-hidden>{theme === 'dark' ? <Sun size={18} strokeWidth={1.7}/> : <Moon size={18} strokeWidth={1.7}/>}</span></button>
         </nav>}
+        {atlasSecondary && <div className="atlas-pedido-titulo atlas-secondary-title"><AtlasRiseTitle key={tab} text={meta.title}/>{acoesTopo}</div>}
         <React.Suspense fallback={<TelaCarregando />}>
         {/* TELA 0: DASHBOARD — Fonte única unificada com o Financeiro 3.0 */}
         {tab === 'dashboard' && (
@@ -3125,6 +3129,7 @@ export default function App() {
         )}
 
         {/* TELA 3: FLUXOGRAMA — Estrutura dominante: Mesa de desenho técnico */}
+        {tab === 'workflow' && !data.workflows[0] && <section className="atlas-secondary-empty" aria-label="Fluxograma vazio">Nenhum fluxograma disponível.</section>}
         {tab === 'workflow' && data.workflows[0] && (
           <div className="miolo-flush">
             <WorkflowCanvas

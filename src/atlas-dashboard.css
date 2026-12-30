@@ -866,3 +866,54 @@ html.atlas-theme-transition::view-transition-old(root),html.atlas-theme-transiti
 .atlas-more-popover button:focus-visible { outline:2px solid var(--atlas-text); outline-offset:-2px; }
 @media(max-width:1024px){.atlas-nav-shell{width:100%;order:3;}}
 @media(prefers-reduced-motion:reduce){.atlas-more-popover{animation:none;}}
+
+/* Shared Corbel visual shell for every remaining unit destination. */
+.app-shell.atlas-secondary-shell {
+  --fundo:var(--atlas-bg); --superficie:var(--atlas-float); --rebaixo:var(--atlas-well); --hover:var(--atlas-well);
+  --tinta-1:var(--atlas-text); --tinta-2:var(--atlas-muted); --tinta-3:var(--atlas-faint);
+  --linha:var(--atlas-line); --linha-forte:var(--atlas-line-2);
+  --acao:var(--atlas-pill); --acao-texto:var(--atlas-on-pill); --acao-hover:var(--atlas-pill); --acao-suave:var(--atlas-well);
+  --fonte-texto:Urbanist,'Avenir Next',Avenir,'Segoe UI',sans-serif; --fonte-titulo:var(--fonte-texto);
+  --raio-controle:14px; --raio-card:22px; --sombra-card:var(--atlas-shadow);
+}
+html[data-theme] .app-shell.atlas-shell.atlas-secondary-shell { background:var(--atlas-canvas); }
+html[data-theme] .app-shell.atlas-shell.atlas-secondary-shell > .main-area { background:transparent; }
+.atlas-secondary-shell .atlas-header,.atlas-secondary-shell .atlas-secondary-title { flex:none; }
+.atlas-secondary-shell .miolo,.atlas-secondary-shell .miolo-flush { min-width:0; padding-inline:0; }
+.atlas-secondary-shell .segmentado { border:0; padding:4px; border-radius:999px; background:var(--atlas-well); box-shadow:none; max-width:100%; }
+.atlas-secondary-shell .segmentado button { border-radius:999px; font-weight:600; color:var(--atlas-muted); }
+.atlas-secondary-shell .segmentado button.active { color:var(--atlas-text); background:var(--atlas-float); box-shadow:0 2px 5px rgba(0,0,0,.12); }
+.atlas-secondary-shell .btn,.atlas-secondary-shell .zf-button { border-radius:999px; font-family:var(--fonte-texto); }
+.atlas-secondary-shell :is(.input,input[type=search],select) { font-family:var(--fonte-texto); }
+.atlas-secondary-shell :is(.bento-card,.painel,.proposal-kanban-column) { border-radius:22px; }
+.atlas-secondary-shell .atlas-header .atlas-tabs { min-width:0; }
+@media(max-width:600px){.atlas-secondary-shell .segmentado{flex-wrap:wrap;border-radius:16px;}.atlas-secondary-shell .segmentado button{flex:1 1 auto;}}
+
+.atlas-secondary-empty{padding:32px;border-radius:22px;background:var(--atlas-glass);border:1px solid var(--atlas-line);color:var(--atlas-muted);text-align:center;}
+
+/* Agenda: the old electric-blue/lime card is replaced by Corbel's neutral surfaces. */
+.atlas-secondary-shell .cal-active-card { color:var(--atlas-text); background:var(--atlas-glass-2); border:1px solid var(--atlas-rim); box-shadow:var(--atlas-shadow); border-radius:22px; }
+.atlas-secondary-shell .cal-mes,.atlas-secondary-shell .cal-semana { color:var(--atlas-text); }
+.atlas-secondary-shell .cal-nav-btn,.atlas-secondary-shell .cal-dia { color:var(--atlas-text); background:var(--atlas-well); border-color:var(--atlas-line); }
+.atlas-secondary-shell .cal-dia:hover,.atlas-secondary-shell .cal-nav-btn:hover { background:var(--atlas-glass-2); }
+.atlas-secondary-shell .cal-dia.fora { color:var(--atlas-faint); background:transparent; }
+.atlas-secondary-shell .cal-dia.selecionado { background:var(--atlas-pill); color:var(--atlas-on-pill); }
+.atlas-secondary-shell .cal-dia-ponto { background:var(--atlas-positive); }
+.atlas-secondary-shell .cal-dia.selecionado .cal-dia-ponto { background:var(--atlas-on-pill); }
+/* Consulta: keep history and composer usable; final legacy CSS forced two columns on phones. */
+.atlas-secondary-shell .zf-history { background:var(--atlas-glass); border:1px solid var(--atlas-line); border-radius:18px; }
+.atlas-secondary-shell .zf-composer { background:var(--atlas-glass-2); border-color:var(--atlas-line-2); border-radius:20px; }
+@media(max-width:900px){
+  html[data-theme] .app-shell.atlas-shell.atlas-secondary-shell.consulta-stage,
+  html[data-theme] .app-shell.atlas-shell.atlas-secondary-shell.consulta-stage > .main-area{height:auto;min-height:100dvh;overflow:visible;}
+  .atlas-secondary-shell.consulta-stage .miolo-flush{overflow:visible;}
+  .atlas-secondary-shell .zf-consult,.atlas-secondary-shell .zf-consult.history-collapsed{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(400px,1fr);height:auto;max-height:none;min-height:420px;gap:12px;overflow:visible;}
+  .atlas-secondary-shell .zf-consult.history-collapsed{grid-template-rows:minmax(400px,1fr);}
+  .atlas-secondary-shell .zf-history{max-height:160px;min-width:0;}
+  .atlas-secondary-shell .zf-main{min-width:0;min-height:400px;}
+  .atlas-secondary-shell .zf-intel-bar,.atlas-secondary-shell .zf-intel-bar-left{flex-wrap:wrap;}
+}
+
+.atlas-secondary-shell .pg-btn{border-radius:999px;}.atlas-secondary-shell .pg-btn.is-primario{background:var(--atlas-pill);color:var(--atlas-on-pill);border-color:var(--atlas-pill);}
+
+.atlas-secondary-shell .atlas-query-mark{width:64px;height:64px;border-radius:20px;font-size:36px;box-shadow:var(--atlas-shadow);}.atlas-secondary-shell .zf-hero h2 em,html[data-theme='dark'] .atlas-secondary-shell .zf-hero h2 em{color:var(--atlas-text);background:none;animation:none;filter:none;will-change:auto;-webkit-background-clip:border-box;background-clip:border-box;-webkit-text-fill-color:currentColor;}
