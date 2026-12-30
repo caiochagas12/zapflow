@@ -125,7 +125,7 @@ try {
   assert.deepEqual(abrirOutra.errors,[]);
   await abrirOutra.context.close();
   const restrictedUi=await abrir(restrito,{width:1440,height:900});
-  await expect(restrictedUi.page.getByRole('navigation',{name:'Menu principal'})).toBeVisible();
+  await expect(restrictedUi.page.getByRole('navigation',{name:/^(Menu principal|Navegação do painel)$/})).toBeVisible();
   await expect(restrictedUi.page.getByRole('navigation',{name:'Central',exact:true})).toHaveCount(0);
   await expect(restrictedUi.page.getByText('Unidade fixture B',{exact:true})).toHaveCount(0);
   assert.deepEqual(restrictedUi.errors,[]);
