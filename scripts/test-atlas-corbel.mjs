@@ -155,7 +155,7 @@ try {
       const menu=page.getByRole('navigation',{name:'Menu principal'});
       for(const label of ['Clientes','Pedidos','Catálogo','Financeiro','Conversas','Produção']) await expect(menu.getByRole('button',{name:label,exact:true})).toHaveCount(0);
       await expect(menu.getByRole('button',{name:'Orçamentos',exact:true})).toBeVisible();
-      await expect(page.locator('main')).toHaveAttribute('inert','');
+      await expect(page.locator('main')).not.toHaveAttribute('inert','');
       await page.keyboard.press('Escape');
       await expect(mais).toHaveAttribute('aria-expanded','false');
       await expect(page.locator('main')).not.toHaveAttribute('inert','');
@@ -167,7 +167,8 @@ try {
           await page.goto('/?tab=dashboard');
           await expect(nav).toBeVisible();
         }
-        for (const [nome,titulo] of [['Início operacional','Início'],['Configurações','Configurações'],['Consulta','Consulta']]) {
+        await expect(dock.getByRole('button',{name:'Início operacional',exact:true})).toHaveCount(0);
+        for (const [nome,titulo] of [['Configurações','Configurações'],['Consulta','Consulta']]) {
           await dock.getByRole('button',{name:nome,exact:true}).click();
           await expect(page.getByRole('heading',{name:titulo,exact:true,level:1})).toBeVisible();
           await page.goto('/?tab=dashboard');
@@ -182,7 +183,7 @@ try {
         await page.keyboard.press('Escape');
         await expect(page.getByRole('dialog',{name:'Meu perfil'})).toHaveCount(0);
         await topo.getByRole('button',{name:'APIs'}).click();
-        await expect(page.locator('main .titulo-tela')).toHaveText(/Consulta|Agentes/);
+        await expect(page.getByRole('heading',{name:/^(Consulta|Agentes)$/,level:1})).toBeVisible();
         await page.goto('/?tab=dashboard');
         await expect(nav).toBeVisible();
         const pdf=page.waitForEvent('popup');

@@ -32,19 +32,39 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/?tab=mesa');
   await dismissOnboarding(page);
-  const workbench = page.getByRole('region', { name: 'Painel operacional' });
-  await expect(workbench).toBeVisible();
-  for (const label of ['Fila de produção', 'Pendências de arte', 'Produção por categoria', 'Próximas entregas']) {
-    await expect(workbench.getByRole('heading', { name: label, exact: true })).toBeVisible();
-  }
-  await expect(workbench.getByRole('columnheader', { name: 'Ação' })).toHaveCount(1);
-  await expect(workbench.getByRole('row').filter({ hasText: 'Item fixture' }).getByRole('cell', { name: 'Preparação', exact: true })).toBeVisible();
-  await expect(workbench.locator('.dbk-pending-list').getByRole('button', { name: /Aprovação pendente/ })).toBeVisible();
-  await expect(workbench.getByRole('button', { name: /Conferência e embalagem/ })).toBeVisible();
-  await workbench.getByLabel('Buscar pedido, cliente ou produto').fill(title);
-  await workbench.getByRole('button', { name: 'Buscar', exact: true }).click();
-  await expect(workbench.getByRole('button', { name: 'Orçamento - ' + title })).toBeVisible();
-  console.log('PASS: rótulos, pesquisa e etapa da bancada.');
+  // Mesa was explicitly retired: preserve the fallback and demonstrate the equivalent live workflows.
+  await expect(page).toHaveURL(/tab=dashboard/);
+  await expect(page.getByRole('region',{name:'Painel da unidade'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Painel operacional'})).toHaveCount(0);
+  await page.goto('/?tab=kanban');
+  const board=page.locator('[aria-label="Quadro de produção"]');
+  await expect(board).toBeVisible();
+  for(const id of ['fila_producao','aprovacao','conferencia']) await expect(board.locator('[data-stage-id="'+id+'"]')).toBeVisible();
+  await page.getByRole('searchbox',{name:'Buscar pedido',exact:true}).fill('Item fixture');
+  await expect(board.locator('[data-stage-id="preparo"]').locator('[data-entity-id="'+order.id+'"]')).toContainText('Item fixture');
+  const preparoLabel=await board.locator('[data-stage-id="preparo"]').getAttribute('aria-label');assert.ok(preparoLabel);
+  await page.goto('/?tab=pedidos');
+  const list=page.getByRole('region',{name:'Lista de pedidos'});
+  const search=list.getByRole('searchbox',{name:'Buscar pedidos'});
+  await search.fill('Item fixture');
+  const row=list.getByRole('row').filter({hasText:'Item fixture'});
+  await expect(row.getByRole('cell',{name:preparoLabel,exact:true})).toBeVisible();
+  await expect(row.getByRole('button',{name:'Abrir',exact:true})).toBeVisible();
+  await row.getByRole('button',{name:'Abrir',exact:true}).click();
+  await page.getByRole('tab',{name:'Arquivos e arte',exact:true}).click();
+  const drawer=page.getByRole('dialog',{name:'Arquivos e arte do pedido'});
+  await expect(drawer.getByText('Personalizações',{exact:true})).toBeVisible();
+  await drawer.getByRole('button',{name:'Fechar',exact:true}).click();
+  await expect(page.getByRole('button',{name:/^Próximos prazos:/})).toBeVisible();
+  await page.getByRole('button',{name:/^Próximos prazos:/}).click();
+  await expect(list.getByRole('button',{name:'Remover filtro da bancada'})).toBeVisible();
+  await page.goto('/?tab=proposals');
+  const proposalSearch=page.getByPlaceholder('Buscar título ou cliente');
+  await proposalSearch.fill('sem-correspondencia-fixture');
+  await expect(page.getByText(title,{exact:true})).toHaveCount(0);
+  await proposalSearch.fill(title);
+  await expect(page.getByText(title,{exact:true})).toBeVisible();
+  console.log('PASS: redirect da Mesa, esteira e busca de pedidos, arte, próximos prazos e busca de orçamento.');
 
   await page.goto('/?tab=customers');
   await page.getByRole('button', { name: 'Novo cliente' }).click();
