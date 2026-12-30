@@ -3376,7 +3376,8 @@ export default function App() {
                 <NicheCrmHub
                   playbooks={playbooks}
                   catalog={catalog}
-                  onOpenModule={(moduleId) => setTab(moduleId as NavTab)}
+                  canOpenModule={moduleId => NAV_TABS.includes(moduleId as NavTab) && podeAba(moduleId as NavTab)}
+                  onOpenModule={moduleId => { if (NAV_TABS.includes(moduleId as NavTab) && podeAba(moduleId as NavTab)) setTab(moduleId as NavTab); }}
                   onFocusNicheApis={(nicheId) => {
                     setApiNicheFilter(nicheId);
                     setAgentsSubTab('biblioteca');
