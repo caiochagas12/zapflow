@@ -24,8 +24,13 @@ if(process.env.WA_NUMERO_ID){
     export async function downloadMediaMessage(){throw new Error('fixture only');}
   `).toString('base64');
   registerHooks({resolve(spec,ctx,next){return spec==='@whiskeysockets/baileys'?{url:'data:text/javascript;base64,'+fake,shortCircuit:true}:next(spec,ctx);}});
-  process.on('message',cmd=>{
+  process.on('message',async cmd=>{
     const ack=extra=>original({tipo:'resposta',id:cmd.id,ok:true,...extra});
+    // Windows parent/child wall clocks can differ by a few milliseconds. Prove a fresh
+    // event is strictly after the session opening on the worker's own clock before emitting it.
+    if((cmd.tipo==='fixture_in'||cmd.tipo==='fixture_audio')&&Number.isSafeInteger(cmd.afterOpenedAt)){
+      await wait(()=>Date.now()>cmd.afterOpenedAt,'fixture worker clock must advance past session opening');
+    }
     if(cmd.tipo==='fixture_in'){ev.emit('messages.upsert',{type:'notify',messages:[{key:{remoteJid:cmd.remoteJid||cmd.phone+'@s.whatsapp.net',senderPn:cmd.remoteJid?.endsWith('@lid')?cmd.phone+'@s.whatsapp.net':undefined,fromMe:false,id:cmd.waId},pushName:'Cliente fixture',message:{conversation:cmd.text}}]});ack();}
     if(cmd.tipo==='fixture_audio'){original({tipo:'entrada',remoteJid:cmd.remoteJid,telefone:cmd.phone,lid:false,nome:'Cliente fixture',texto:'',waId:cmd.waId,midia:{kind:'audio',arquivo:'reception-fixture.ogg',mimetype:'audio/ogg'},receivedAt:cmd.receivedAt??Date.now()});ack();}
     if(cmd.tipo==='fixture_attempts')ack({attempts,held:held.length,presenceStarted});
@@ -69,15 +74,12 @@ if(process.env.WA_NUMERO_ID){
   const attempts=async id=>(await cmd(id,{tipo:'fixture_attempts'})).attempts;
   const row=phone=>db.prepare('SELECT * FROM contacts WHERE phone=?').get(phone);
   const history=id=>db.prepare('SELECT rowid,* FROM messages WHERE contact_id=? ORDER BY rowid').all(id);
-  // These fresh synthetic arrivals must be strictly after the current session's opening tick.
-  const waitPastBoundary=async id=>{
-    const openedAt=getSettingDaUnidade('clara_private_reception_session:'+id)?.session?.openedAt;
-    if(Number.isSafeInteger(openedAt))await wait(()=>Date.now()>openedAt,'fixture clock must advance past session opening');
-  };
+  // Supply the expected boundary to the synthetic worker; do not fabricate receivedAt.
+  const fixtureOpeningTick=id=>getSettingDaUnidade('clara_private_reception_session:'+id)?.session?.openedAt;
   const inbound=async(id,phone,text,remoteJid=undefined)=>{
-    await waitPastBoundary(id);
+    const afterOpenedAt=fixtureOpeningTick(id);
     const waId='fixture-in-'+(++sequence);
-    assert.equal((await cmd(id,{tipo:'fixture_in',phone,text,remoteJid,waId})).ok,true);
+    assert.equal((await cmd(id,{tipo:'fixture_in',phone,text,remoteJid,waId,afterOpenedAt})).ok,true);
     return wait(()=>db.prepare("SELECT rowid,* FROM messages WHERE json_extract(meta_json,'$.waId')=?").get(waId),'incoming persisted');
   };
   const status=(c,n)=>receptionStatus(c,n,verifiedReceptionBinding(c,n));
@@ -170,9 +172,8 @@ if(process.env.WA_NUMERO_ID){
     assert.equal((await attempts(a)).length,count1);
     console.log('PASS_RECEPTION_SESSION_EQUAL_TIME inbound preserved, no admission, no model or sends');
     transcribing=false;
-    await waitPastBoundary(a);
     const oldAudioSession=session.id;
-    await cmd(a,{tipo:'fixture_audio',phone:phoneA,remoteJid:peerA,waId:'fixture-audio-race'});
+    await cmd(a,{tipo:'fixture_audio',phone:phoneA,remoteJid:peerA,waId:'fixture-audio-race',afterOpenedAt:fixtureOpeningTick(a)});
     await wait(()=>transcribing,'transcription admitted');
     await reset();releaseTranscription('Como funciona o atendimento? MARCADOR_AUDIO_ANTIGO');
     const audio=await wait(()=>history(c).find(m=>m.body.includes('MARCADOR_AUDIO_ANTIGO')));

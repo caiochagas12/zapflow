@@ -32,6 +32,15 @@ try {
     await ctx.addCookies(client.cookies().split('; ').filter(Boolean).map(p=>{const i=p.indexOf('=');return {name:p.slice(0,i),value:p.slice(i+1),url:t.base}}));
     return ctx;
   };
+  // Seed restricted roles and authenticated clients before the repeated owner browser reloads.
+  const restrictedClients=[];
+  for(const module of ['configuracoes','agentes']){
+    const role=(await ok('/api/rede/cargos','POST',{nome:'Fixture '+module,icone:'package',cor:'#2563eb',permissoes:{modulos:{painel:['ver'],[module]:['ver']},nivel:4,verValores:false}})).cargo;
+    const email=module+'@readiness-fixture.test',senha='SenhaForte123';
+    await ok('/api/rede/pessoas','POST',{nome:'Fixture '+module,email,senha,acessos:[{tipo:'unidade',alvoId:rede.unidadeAtual.id,cargoId:role.id}]});
+    const scoped=t.novoCliente();assert.equal((await scoped.entrar(email,senha)).status,200);
+    restrictedClients.push([module,scoped]);
+  }
   for(const [width,dark] of [[1440,false],[390,true]]){
     const ctx=await makeContext(t.api,width);
     const page=await ctx.newPage();
@@ -74,11 +83,7 @@ try {
     await expect(panel.getByText('Confirmado',{exact:true})).toHaveCount(7);
     await ctx.close();
   }
-  for(const module of ['configuracoes','agentes']){
-    const role=(await ok('/api/rede/cargos','POST',{nome:'Fixture '+module,icone:'package',cor:'#2563eb',permissoes:{modulos:{painel:['ver'],[module]:['ver']},nivel:4,verValores:false}})).cargo;
-    const email=module+'@readiness-fixture.test',senha='SenhaForte123';
-    await ok('/api/rede/pessoas','POST',{nome:'Fixture '+module,email,senha,acessos:[{tipo:'unidade',alvoId:rede.unidadeAtual.id,cargoId:role.id}]});
-    const scoped=t.novoCliente();assert.equal((await scoped.entrar(email,senha)).status,200);
+  for(const [module,scoped] of restrictedClients){
     const before=requests,ctx=await makeContext(scoped,1440),page=await ctx.newPage();await page.goto('/?tab=settings&section=atendente');await dismissOnboarding(page);
     if(module==='agentes')await expect(page.locator('.agent-reference-workspace')).toBeVisible();
     else await expect(page.getByRole('tab',{name:'Conexões',exact:true})).toBeVisible();
