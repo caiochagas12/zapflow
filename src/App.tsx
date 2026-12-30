@@ -301,15 +301,15 @@ export default function App() {
   const [tab, setTabState] = useState<NavTab>(() => {
     if (entrarDireto) return 'operations';
     const qp = new URLSearchParams(window.location.search).get('tab');
-    if (qp === 'settings' || (qp === 'agents' && !new URLSearchParams(window.location.search).has('section'))) return 'connections';
+    if (qp === 'settings' || (qp === 'agents' && [null,'agentes','skills'].includes(new URLSearchParams(window.location.search).get('section')))) return 'connections';
     if (qp && RETIRED_NAV_TABS.has(qp as NavTab)) return 'dashboard';
     if (qp && NAV_TABS.includes(qp as NavTab)) return qp as NavTab;
     return 'kanban';
   });
   const setTab = useCallback((next: NavTab) => setTabState(RETIRED_NAV_TABS.has(next) ? 'dashboard' : next), []);
   const [dashDays, setDashDays] = useState<number>(30);
-  const [systemSubTab, setSystemSubTab] = useState<SystemSubTab>(()=>{const q=new URLSearchParams(window.location.search),section=q.get('section');return q.get('tab')==='agents'&&!section?'atendente':(['provedores','unidade','chaves','configuracoes','regras','calendario-campos','travas','atendente'].includes(section||'')?section as SystemSubTab:q.get('tab')==='settings'?'configuracoes':'provedores');});
-  const [atlasSettingsFromDock, setAtlasSettingsFromDock] = useState(()=>{const q=new URLSearchParams(window.location.search);return (q.get('tab')==='settings'&&q.get('section')!=='provedores')||(q.get('tab')==='agents'&&!q.has('section'));});
+  const [systemSubTab, setSystemSubTab] = useState<SystemSubTab>(()=>{const q=new URLSearchParams(window.location.search),section=q.get('section');return q.get('tab')==='agents'&&[null,'agentes','skills'].includes(section)?'atendente':(['provedores','unidade','chaves','configuracoes','regras','calendario-campos','travas','atendente'].includes(section||'')?section as SystemSubTab:q.get('tab')==='settings'?'configuracoes':'provedores');});
+  const [atlasSettingsFromDock, setAtlasSettingsFromDock] = useState(()=>{const q=new URLSearchParams(window.location.search);return (q.get('tab')==='settings'&&q.get('section')!=='provedores')||(q.get('tab')==='agents'&&[null,'agentes','skills'].includes(q.get('section')));});
   useEffect(()=>{if(tab!=='connections')setAtlasSettingsFromDock(false);},[tab]);
   const [systemGroup, setSystemGroup] = useState<string>(() => {
     return new URLSearchParams(window.location.search).get('group') || 'whatsapp';
@@ -430,7 +430,7 @@ export default function App() {
   const [toolTestResult, setToolTestResult] = useState<string>('');
 
   // Organização limpa: sub-abas e formulários sob demanda
-  const [agentsSubTab, setAgentsSubTab] = useState<AgentsSubTab>(()=>{const q=new URLSearchParams(window.location.search);return q.get('section')==='atendente'||(q.get('tab')==='agents'&&!q.has('section'))?'agentes':q.get('tab')==='agents'&&AGENTS_SUBS.includes(q.get('section') as AgentsSubTab)?q.get('section') as AgentsSubTab:initialNav.agentsSubTab;});
+  const [agentsSubTab, setAgentsSubTab] = useState<AgentsSubTab>(()=>{const q=new URLSearchParams(window.location.search);return q.get('section')==='atendente'||(q.get('tab')==='agents'&&[null,'agentes','skills'].includes(q.get('section')))?'agentes':q.get('tab')==='agents'&&AGENTS_SUBS.includes(q.get('section') as AgentsSubTab)?q.get('section') as AgentsSubTab:initialNav.agentsSubTab;});
   const [apiNicheFilter, setApiNicheFilter] = useState<string>('todos');
   const [apiSearch, setApiSearch] = useState('');
   const [apiCategory, setApiCategory] = useState('Todas');
@@ -768,7 +768,7 @@ export default function App() {
   useEffect(() => {
     const onPop = () => {
       const q=new URLSearchParams(window.location.search),t=q.get('tab'),section=q.get('section');
-      if(t==='settings'||t==='connections'||(t==='agents'&&!section)){const next=t==='agents'?'atendente':(['provedores','unidade','chaves','configuracoes','regras','calendario-campos','travas','atendente'].includes(section||'')?section as SystemSubTab:t==='settings'?'configuracoes':'provedores');setSystemSubTab(next);if(next==='atendente')setAgentsSubTab('agentes');setTab('connections');return;}
+      if(t==='settings'||t==='connections'||(t==='agents'&&[null,'agentes','skills'].includes(section))){const next=t==='agents'?'atendente':(['provedores','unidade','chaves','configuracoes','regras','calendario-campos','travas','atendente'].includes(section||'')?section as SystemSubTab:t==='settings'?'configuracoes':'provedores');setSystemSubTab(next);if(next==='atendente')setAgentsSubTab('agentes');setTab('connections');return;}
       if(t==='agents'&&AGENTS_SUBS.includes(section as AgentsSubTab))setAgentsSubTab(section as AgentsSubTab);
       setTab(t && NAV_TABS.includes(t as NavTab) ? (t as NavTab) : 'dashboard');
     };
@@ -840,7 +840,7 @@ export default function App() {
   };
   useEffect(()=>{
     if(!eu.carregado)return;
-    if(tab==='agents'&&(agentsSubTab==='agentes'||agentsSubTab==='skills')&&canAttendant){setSystemSubTab('atendente');setTab('connections');}
+    if(tab==='agents'&&(agentsSubTab==='agentes'||agentsSubTab==='skills')&&canAttendant){setSystemSubTab('atendente');setAgentsSubTab('agentes');setTab('connections');}
     if(tab==='connections'&&systemSubTab==='atendente'&&!canAttendant&&canSettings)setSystemSubTab('provedores');
     if(tab==='connections'&&systemSubTab!=='atendente'&&!canSettings&&canAttendant){setSystemSubTab('atendente');setAgentsSubTab('agentes');}
   },[tab,agentsSubTab,systemSubTab,eu.carregado,canSettings,canAttendant,setTab]);
@@ -3207,19 +3207,8 @@ export default function App() {
               className={agentsSubTab === 'consulta' ? 'miolo-flush' : `miolo ${agentsSubTab === 'agentes' || agentsSubTab === 'skills' ? 'agent-reference-workspace' : ''}`}
               style={{ display: 'flex', flexDirection: 'column', gap: agentsSubTab === 'consulta' ? 10 : 14 }}
             >
-              <div className="toolbar-linha" style={agentsSubTab === 'consulta' ? { padding: '0 4px' } : undefined}>
-                <div className="segmentado" role="tablist" aria-label={agentsSubTab === 'agentes' || agentsSubTab === 'skills' ? 'Agentes e skills' : 'Consulta e capacidades'}>
-                  {agentsSubTab === 'agentes' || agentsSubTab === 'skills' ? (
-                    <>
-                      <button type="button" className={agentsSubTab === 'agentes' ? 'active' : ''} onClick={() => setAgentsSubTab('agentes')}>
-                        Atendente ({data.agents.filter(agent => agent.active).length})
-                      </button>
-                      <button type="button" className={agentsSubTab === 'skills' ? 'active' : ''} onClick={() => setAgentsSubTab('skills')}>
-                        Skills ({allAgentSkills.length})
-                      </button>
-                    </>
-                  ) : (
-                    <>
+              {!agentsStage && <div className="toolbar-linha" style={agentsSubTab === 'consulta' ? { padding: '0 4px' } : undefined}>
+                <div className="segmentado" role="tablist" aria-label="Consulta e capacidades">
                   <button
                     type="button"
                     className={agentsSubTab === 'consulta' ? 'active' : ''}
@@ -3248,8 +3237,6 @@ export default function App() {
                   >
                     Nichos
                   </button>
-                    </>
-                  )}
                 </div>
 
                 {agentsSubTab === 'conectadas' && (
@@ -3257,12 +3244,7 @@ export default function App() {
                     <Plus size={15} /> {showNewToolForm ? 'Fechar' : 'Conectar API custom'}
                   </button>
                 )}
-                {agentsSubTab === 'skills' && (
-                  <button className="btn btn-acao" type="button" onClick={() => { setGithubSkillError(''); setGithubSkillPreview(null); setShowGithubImport((v) => !v); }}>
-                    <Github size={15} /> {showGithubImport ? 'Fechar importação' : 'Importar do GitHub'}
-                  </button>
-                )}
-              </div>
+              </div>}
 
               {agentsSubTab === 'consulta' && (
                 <ConsultChat
@@ -3286,7 +3268,7 @@ export default function App() {
                 />
               )}
 
-              {agentsSubTab === 'skills' && (
+              {!agentsStage && agentsSubTab === 'skills' && (
                 <>
                   {skillSaveError && <div className="skill-save-error" role="alert">{skillSaveError}</div>}
                   <section className="skills-hero">
@@ -3737,7 +3719,7 @@ export default function App() {
               )}
 
               {/* SUB-ABA 3: AGENTES CONFIGURADOS + FORMULÁRIO SOB DEMANDA */}
-              {agentsSubTab === 'agentes' && (
+              {agentsStage && (
                 <>
                   <section className="folha" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div className="folha-titulo">Atendente da empresa</div>
@@ -3798,7 +3780,6 @@ export default function App() {
                     <div className="agent-overview-strip">
                     <div className="agent-overview-primary"><strong>{data.agents.filter(agent => agent.active).length}</strong><span>Atendente</span></div>
                     <div className="agent-overview-tile"><strong>{data.agents.filter(agent => agent.active).length}</strong><span>Ativos</span></div>
-                    <div className="agent-overview-tile"><strong>{allAgentSkills.length}</strong><span>Skills</span></div>
                     </div>
                   </section>
                   <div className="agent-workbench">
@@ -3812,7 +3793,7 @@ export default function App() {
                           <span className="agent-folder-name">{agent.name.split(' · ')[0]}</span>
                           <span className="agent-folder-role">{agent.role} <i /> {agent.niche || 'geral'}</span>
                           <span className="agent-folder-prompt">{agent.system_prompt}</span>
-                          <span className="agent-folder-footer"><span>{(agent.skills || []).length} skills vinculadas</span><span className={`agent-dono ${agent.meu ? 'is-meu' : ''}`}>{agent.meu ? 'Seu' : agent.criado_por_nome ? `De ${agent.criado_por_nome.split(' ')[0]}` : 'Da unidade'}</span></span>
+                          <span className="agent-folder-footer"><span className={`agent-dono ${agent.meu ? 'is-meu' : ''}`}>{agent.meu ? 'Seu' : agent.criado_por_nome ? `De ${agent.criado_por_nome.split(' ')[0]}` : 'Da unidade'}</span></span>
                         </button>
                         {agent.podeMexer !== false && <div className="agent-folder-actions">
                           <button className="btn" type="button" onClick={() => { setEditingAgentId(agent.id); setNewAgentName(agent.name); setNewAgentNiche(agent.niche); setNewAgentPrompt(agent.system_prompt); setShowNewAgentForm(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil size={14} /> Editar</button>
@@ -3821,39 +3802,16 @@ export default function App() {
                     ))}
                     {!data.agentRouting?.primaryAgentId && <section className="agent-empty-state"><Bot size={25} /><h3>Selecione o atendente</h3><p>Os perfis antigos permanecem disponíveis para a escolha do gestor.</p></section>}
                   </div>
-                  <div className="agent-reference-section-title"><h3>Da sua biblioteca</h3><button className="agent-text-link" type="button" onClick={() => setAgentsSubTab('skills')}>Ver todas as skills <ArrowUpRight size={14} /></button></div>
-                  <div className="agent-library-preview">
-                    {allAgentSkills.slice(0, 3).map((skill, index) => (
-                      <button
-                        key={skill.id}
-                        type="button"
-                        onClick={() => { setSkillSearch(skill.name); setAgentsSubTab('skills'); }}
-                      >
-                        <span className="agent-library-idx">{String(index + 1).padStart(2, '0')}</span>
-                        <span className="agent-library-body">
-                          <span className="agent-library-head">
-                            <strong>{skill.name}</strong>
-                            <span className="agent-library-cat">{skill.category}</span>
-                          </span>
-                          <small>{skill.description}</small>
-                        </span>
-                        <span className="agent-library-go" aria-hidden="true"><ArrowUpRight size={15} /></span>
-                      </button>
-                    ))}
-                  </div>
                   </div>
                   <aside className="agent-team-summary">
                     <div className="agent-summary-heading"><span>Resumo do atendimento</span><Bot size={19} /></div>
                     <div className="agent-summary-number"><strong>{data.agents.filter(agent => agent.active).length.toString().padStart(2, '0')}</strong><span>atendente ativo<br />na sua operação</span></div>
-                    <div className="agent-summary-section"><span>Distribuição de skills</span>{data.agents.filter(agent => agent.id === data.agentRouting?.primaryAgentId).map((agent, index) => <button key={agent.id} type="button" onClick={() => setSelectedAgentId(agent.id)}>{renderAgentAvatar(agent.name, index)}<span>{agent.name.split(' · ')[0]}<small>{(agent.skills || []).length ? `${(agent.skills || []).length} habilidades vinculadas` : 'Sem skills vinculadas'}</small></span><ArrowUpRight size={14} /></button>)}</div>
-                    <div className="agent-summary-note"><span>Biblioteca</span><strong>{allAgentSkills.length} habilidades disponíveis</strong><p>Abra uma ficha para definir as instruções que cada agente usa no atendimento.</p></div>
-                    <button className="agent-summary-library" type="button" onClick={() => { setSkillSearch(''); setAgentsSubTab('skills'); }}>Explorar skills <ArrowUpRight size={17} /></button>
+                    <div className="agent-summary-section"><span>Perfil ativo</span>{data.agents.filter(agent => agent.id === data.agentRouting?.primaryAgentId).map((agent, index) => <button key={agent.id} type="button" onClick={() => setSelectedAgentId(agent.id)}>{renderAgentAvatar(agent.name, index)}<span>{agent.name.split(' · ')[0]}</span><ArrowUpRight size={14} /></button>)}</div>
                   </aside>
                   </div>
                   {selectedAgentId && (() => {
                     const agent = data.agents.find((item) => item.id === selectedAgentId);
                     if (!agent) return null;
-                    const assignedSkills = agent.skills || [];
                     return (
                       <div className="agent-detail-backdrop" onClick={() => setSelectedAgentId(null)}>
                         <aside className="agent-detail-panel" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true" aria-label={`Ficha do agente ${agent.name}`} onKeyDown={(event) => { if (event.key === 'Escape') setSelectedAgentId(null); }}>
@@ -3865,14 +3823,8 @@ export default function App() {
                             <div className="agent-detail-badges"><span>{agent.role}</span><span>{agent.niche || 'geral'}</span><span className="agent-active-badge">{agent.active ? 'Ativo' : 'Pausado'}</span></div>
                           </header>
                           <div className="agent-detail-scroll">
-                            {skillSaveError && <div className="skill-save-error" role="alert">{skillSaveError}</div>}
-                            <div className="agent-profile-metrics"><div><span>Skills</span><strong>{assignedSkills.length}</strong><small>Vinculadas ao perfil</small></div><div><span>Especialidade</span><strong>{agent.niche || 'Geral'}</strong><small>Contexto de atendimento</small></div><div><span>Status</span><strong>{agent.active ? 'Ativo' : 'Pausado'}</strong><small>Configuração atual</small></div></div>
+                            <div className="agent-profile-metrics"><div><span>Especialidade</span><strong>{agent.niche || 'Geral'}</strong><small>Contexto de atendimento</small></div><div><span>Status</span><strong>{agent.active ? 'Ativo' : 'Pausado'}</strong><small>Configuração atual</small></div></div>
                             <section className="agent-detail-section"><div className="agent-detail-section-title"><span>Resumo</span><button className="btn" type="button" onClick={() => { setEditingAgentId(agent.id); setNewAgentName(agent.name); setNewAgentNiche(agent.niche); setNewAgentPrompt(agent.system_prompt); setShowNewAgentForm(true); setSelectedAgentId(null); window.scrollTo({ top: 0, behavior: 'smooth' }); }}><Pencil size={14} /> Editar perfil</button></div><p className="agent-detail-prompt">{agent.system_prompt}</p></section>
-                            <section className="agent-detail-section"><div className="agent-detail-section-title"><span>Skills da ficha</span><span className="agent-detail-count">{assignedSkills.length} selecionadas</span></div><p className="agent-detail-hint">Ligue uma Skill para incluí-la nas instruções deste agente no WhatsApp.</p><div className="agent-detail-skills">{allAgentSkills.map((skill) => {
-                              const assigned = assignedSkills.includes(skill.id);
-                              return <label className={`agent-detail-skill ${assigned ? 'on' : ''}`} key={skill.id}><input type="checkbox" checked={assigned} disabled={savingSkillAgents.includes(agent.id)} onChange={() => saveAgentSkill(agent.id, skill.id, !assigned)} /><span className="agent-detail-skill-mark">{savingSkillAgents.includes(agent.id) ? '…' : assigned ? '✓' : '+'}</span><span><strong>{skill.name}</strong><small>{skill.category}</small></span></label>;
-                            })}</div></section>
-                            <div className="agent-detail-actions"><button className="btn btn-acao" type="button" onClick={() => { setSkillsAgentFilter(agent.id); setAgentsSubTab('skills'); setSelectedAgentId(null); }}>Abrir biblioteca de Skills</button></div>
                           </div>
                         </aside>
                       </div>

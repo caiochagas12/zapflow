@@ -23,10 +23,9 @@ try {
    if(!m.font.includes('Urbanist')||m.radius<20||m.formRadius<20||m.buttonH<40||m.selectH<40||m.overflow)failures.push(width+': controls or layout');
    await page.screenshot({path:join(evidence,`attendant-${width}-${theme}.png`)});
    await work.locator('.agent-folder-open').first().click();await expect(work.locator('.agent-detail-panel')).toBeVisible();await page.screenshot({path:join(evidence,`attendant-detail-${width}-${theme}.png`)});await work.locator('.agent-detail-close').click();
-   await work.getByRole('button',{name:/^Skills/}).first().click();await expect(work.locator('.skills-hero')).toBeVisible();
-   await page.screenshot({path:join(evidence,`attendant-skills-${width}-${theme}.png`)});
+   if(await work.locator('.skills-hero,.agent-library-preview,.agent-summary-library').count()||await work.getByRole('tablist',{name:'Agentes e skills'}).count())failures.push(width+': retired Skills UI present');
    await ctx.close();
  }
  assert.deepEqual(failures,[],'RED_ATTENDANT_CORBEL_POLISH');
- console.log('GREEN_ATTENDANT_CORBEL_POLISH: background matches Settings; surfaces, controls and layout verified desktop/mobile; profile and Skills preserved.');
+ console.log('GREEN_ATTENDANT_CORBEL_POLISH: background matches Settings; surfaces, controls and layout verified desktop/mobile; profile preserved; retired Skills UI absent.');
 }finally{await browser?.close();t.stop();}

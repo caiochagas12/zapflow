@@ -1015,3 +1015,8 @@ html[data-theme] .app-shell.atlas-shell.atlas-connections-shell.agents-stage{bac
 @media(hover:hover) and (prefers-reduced-motion:no-preference){.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-folder{transition:transform .28s cubic-bezier(.22,1,.36,1),border-color .2s,box-shadow .2s}.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-folder:hover{transform:translateY(-3px);border-color:var(--atlas-line-2);box-shadow:var(--atlas-shadow)}}
 @media(max-width:900px){.atlas-connections-shell.agents-stage .agent-workbench{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.atlas-connections-shell.agents-stage .agent-reference-workspace > .folha{padding:14px}.atlas-connections-shell.agents-stage .agent-reference-workspace .grade-2:has(select[aria-label="Atendente principal"]){grid-template-columns:minmax(0,1fr)}.atlas-connections-shell.agents-stage .agent-reference-workspace .grade-2:has(select[aria-label="Atendente principal"]) button{width:100%}.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-folder-open,.atlas-connections-shell.agents-stage .agent-team-summary{padding:14px}}
+
+/* No separate Skills workspace: keep a deliberate gap between the system tabs and primary card. */
+.atlas-connections-shell.agents-stage .agent-reference-workspace{padding-top:18px}
+.atlas-connections-shell.agents-stage .agent-profile-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:600px){.atlas-connections-shell.agents-stage .agent-reference-workspace{padding-top:12px}.atlas-connections-shell.agents-stage .agent-profile-metrics{grid-template-columns:minmax(0,1fr)}}

@@ -24,12 +24,12 @@ try {
     if(new URL(page.url()).searchParams.get('tab')!=='settings')failures.push(width+': old canonical URL');
     if(await att.count()!==1)failures.push(width+': missing attendant tab');
     else {
-      await att.click();await expect(page.getByRole('tablist',{name:'Agentes e skills'})).toBeVisible();
+      await att.click();await expect(page.locator('.agent-reference-workspace')).toBeVisible();
       await expect(more).not.toHaveAttribute('aria-current','true');
       await expect(page).toHaveURL(/tab=settings.*section=atendente/);
-      await page.reload();await expect(page.getByRole('tablist',{name:'Agentes e skills'})).toBeVisible();await expect(more).not.toHaveAttribute('aria-current','true');
+      await page.reload();await expect(page.locator('.agent-reference-workspace')).toBeVisible();await expect(more).not.toHaveAttribute('aria-current','true');
       await page.screenshot({path:join(evidence,`settings-attendant-${width}.png`)});
-      await page.goto('/?tab=agents');await expect(page.getByRole('tablist',{name:'Agentes e skills'})).toBeVisible();await expect(page).toHaveURL(/tab=settings.*section=atendente/);
+      await page.goto('/?tab=agents');await expect(page.locator('.agent-reference-workspace')).toBeVisible();await expect(page).toHaveURL(/tab=settings.*section=atendente/);
       await page.goto('/?tab=connections');await expect(page.getByRole('heading',{name:'Integrações',exact:true})).toBeVisible();await expect(page).toHaveURL(/tab=settings/);
     }
     await ctx.close();
@@ -49,9 +49,9 @@ try {
     if(module==='configuracoes'){
       await page.getByRole('tab',{name:'Conexões',exact:true}).waitFor();
       await expect(page.getByRole('tab',{name:'Atendente',exact:true})).toHaveCount(0);
-      await expect(page.getByRole('tablist',{name:'Agentes e skills'})).toHaveCount(0);
+      await expect(page.locator('.agent-reference-workspace')).toHaveCount(0);
     }else{
-      await page.getByRole('tablist',{name:'Agentes e skills'}).waitFor();
+      await page.locator('.agent-reference-workspace').waitFor();
       await expect(page.getByRole('tablist',{name:'Módulos do sistema'})).toHaveCount(0);
       await expect(page.getByRole('tab',{name:'API e chaves',exact:true})).toHaveCount(0);
     }
