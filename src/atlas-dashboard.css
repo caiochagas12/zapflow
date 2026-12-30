@@ -957,19 +957,19 @@ html[data-theme] .atlas-secondary-shell .k-kpi,html[data-theme] .atlas-secondary
 .atlas-secondary-shell .ms-seg button:focus-visible,.atlas-secondary-shell .ms-botao:focus-visible,.atlas-secondary-shell .ms-limpar:focus-visible,.atlas-secondary-shell .mapa-controles-grupo button:focus-visible{outline-color:var(--atlas-text);}
 @media(max-width:480px){.atlas-secondary-shell .ms-colocar{padding:16px;}.atlas-secondary-shell .ms-colocar-linha{flex-wrap:wrap;}.atlas-secondary-shell .ms-colocar-linha input{flex:1 1 145px;}.atlas-secondary-shell .ms-colocar-linha button{flex:1 1 auto;}}
 /* Atendente keeps the existing single-agent controls; remove the old folder and lime ornament. */
-html[data-theme] .atlas-secondary-shell .agent-reference-workspace{--agent-paper:var(--atlas-float);--agent-ink:var(--atlas-text);--agent-muted:var(--atlas-muted);--agent-line:var(--atlas-line);--agent-lime:var(--atlas-well);}
-html[data-theme] .atlas-secondary-shell .agent-reference-workspace .agent-folder{border-radius:22px;border:1px solid var(--atlas-line);background:var(--atlas-float);box-shadow:var(--atlas-shadow);}
-html[data-theme] .atlas-secondary-shell .agent-reference-workspace .agent-folder::before{content:none;display:none;}
-.atlas-secondary-shell .agent-reference-workspace .agent-folder-open{border-radius:22px;}
-.atlas-secondary-shell .agent-title-dot{color:var(--atlas-text);}
-.atlas-secondary-shell .agent-reference-workspace .agent-folder-avatar > span{background:var(--atlas-well)!important;color:var(--atlas-text)!important;}
-.atlas-secondary-shell .agent-reference-workspace .agent-folder-prompt{color:var(--atlas-muted);}
-.atlas-secondary-shell .agent-team-summary{background:var(--atlas-float);color:var(--atlas-text);border:1px solid var(--atlas-line);box-shadow:var(--atlas-shadow);border-radius:22px;}
-.atlas-secondary-shell .agent-summary-heading svg{color:var(--atlas-text);}
-.atlas-secondary-shell .agent-summary-number > span,.atlas-secondary-shell .agent-summary-section > span,.atlas-secondary-shell .agent-summary-note > span,.atlas-secondary-shell .agent-summary-section small,.atlas-secondary-shell .agent-summary-note p{color:var(--atlas-muted);}
-.atlas-secondary-shell .agent-summary-section,.atlas-secondary-shell .agent-summary-section button{border-color:var(--atlas-line);color:var(--atlas-text);}
-.atlas-secondary-shell .agent-summary-note{background:var(--atlas-well);}
-.atlas-secondary-shell .agent-summary-library{background:var(--atlas-pill);color:var(--atlas-on-pill);}
+html[data-theme] :is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-reference-workspace{--agent-paper:var(--atlas-float);--agent-ink:var(--atlas-text);--agent-muted:var(--atlas-muted);--agent-line:var(--atlas-line);--agent-lime:var(--atlas-well);}
+html[data-theme] :is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-reference-workspace .agent-folder{border-radius:22px;border:1px solid var(--atlas-line);background:var(--atlas-float);box-shadow:var(--atlas-shadow);}
+html[data-theme] :is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-reference-workspace .agent-folder::before{content:none;display:none;}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-reference-workspace .agent-folder-open{border-radius:22px;}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-title-dot{color:var(--atlas-text);}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-reference-workspace .agent-folder-avatar > span{background:var(--atlas-well)!important;color:var(--atlas-text)!important;}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-reference-workspace .agent-folder-prompt{color:var(--atlas-muted);}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-team-summary{background:var(--atlas-float);color:var(--atlas-text);border:1px solid var(--atlas-line);box-shadow:var(--atlas-shadow);border-radius:22px;}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-heading svg{color:var(--atlas-text);}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-number > span,:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-section > span,:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-note > span,:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-section small,:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-note p{color:var(--atlas-muted);}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-section,:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-section button{border-color:var(--atlas-line);color:var(--atlas-text);}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-note{background:var(--atlas-well);}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-library{background:var(--atlas-pill);color:var(--atlas-on-pill);}
 
 /* Map controls must remain reachable even when the visible viewport is short. */
 html[data-theme] .app-shell.atlas-shell.atlas-secondary-shell.operations-stage,

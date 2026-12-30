@@ -15,7 +15,7 @@ try{
   const page=await ctx.newPage();await page.addInitScript(({theme})=>{sessionStorage.setItem('zf-entrada','empresa');localStorage.setItem('zapflow-theme',theme);},{theme});
   await page.goto('/?tab=dashboard');await dismissOnboarding(page);
   for(const route of routes){
-   await page.goto('/?tab='+route);await page.waitForURL(new RegExp('tab='+route+'(&|$)'));
+   await page.goto('/?tab='+route+(route==='agents'?'&section=consulta':''));await page.waitForURL(new RegExp('tab='+route+'(&|$)'));
    await page.locator('main').waitFor();
    const shell=await page.locator('.atlas-header').count();
    assert.equal(shell,1,'RED_LEGACY_SHELL '+route);
@@ -33,7 +33,7 @@ try{
    await page.screenshot({path:join(evidence,`shell-${route}-${width}-${theme}.png`)});
    console.log('PASS_SHELL',route,width,theme);
   }
-  await page.goto('/?tab=connections');await expect(page.getByRole('heading',{name:'Integrações',exact:true})).toBeVisible();await page.locator('#atlas-mais').click();await page.locator('#atlas-menu').getByRole('button',{name:'Configurações',exact:true}).click();await expect(page.getByRole('heading',{name:'Configurações',exact:true})).toBeVisible();
+  await page.goto('/?tab=connections');await expect(page.getByRole('heading',{name:'Integrações',exact:true})).toBeVisible();await page.locator('.atlas-dock').getByRole('button',{name:'Configurações',exact:true}).click();await expect(page.getByRole('heading',{name:'Configurações',exact:true})).toBeVisible();
   await page.goto('/?tab=rede');await expect(page.getByRole('heading',{name:'Equipe',exact:true})).toBeVisible();await page.locator('#atlas-mais').click();const people=page.locator('#atlas-menu').getByRole('button',{name:'Pessoas e cargos',exact:true});if(await people.getAttribute('aria-expanded')!=='true')await people.click();await expect(page.locator('#atlas-menu').getByRole('button',{name:'Cargos',exact:true})).toBeVisible();await page.keyboard.press('Escape');
   await ctx.close();
  }
