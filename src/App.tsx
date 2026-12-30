@@ -463,7 +463,7 @@ export default function App() {
     sync(); window.addEventListener('scroll', sync, { passive: true });
     return () => window.removeEventListener('scroll', sync);
   }, [tab]);
-  const sidebarMini = sidebarMiniPref && !telaEstreita && tab !== 'dashboard';
+  const sidebarMini = sidebarMiniPref && !telaEstreita && !['dashboard','pedidos','kanban','catalog','customers','inbox','cash','connections'].includes(tab);
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 1024px)');
     const mudou = () => {
@@ -476,8 +476,14 @@ export default function App() {
   useEffect(() => {
     if (!menuAberto) return;
     const tecla = (e: KeyboardEvent) => { if (e.key === 'Escape') { setMenuAberto(false); requestAnimationFrame(() => document.getElementById('atlas-mais')?.focus()); } };
+    const fora = (e: PointerEvent) => {
+      const alvo = e.target as HTMLElement;
+      const popover = document.getElementById('atlas-menu');
+      if (popover && !popover.contains(alvo) && !alvo.closest('#atlas-mais')) setMenuAberto(false);
+    };
     window.addEventListener('keydown', tecla);
-    return () => window.removeEventListener('keydown', tecla);
+    document.addEventListener('pointerdown', fora);
+    return () => { window.removeEventListener('keydown', tecla); document.removeEventListener('pointerdown', fora); };
   }, [menuAberto]);
   const [showContactPanel, setShowContactPanel] = useState(true);
   // No celular a lista e a conversa ocupam a tela inteira, uma de cada vez.
@@ -1856,29 +1862,8 @@ export default function App() {
   );
 
 
-  return (
-    <div className={`app-shell ${atlasDashboard ? 'atlas-shell' : ''} ${atlasOrders ? 'atlas-orders-shell' : ''} ${atlasCatalog ? 'atlas-catalog-shell' : ''} ${atlasCustomers ? 'atlas-customers-shell' : ''} ${atlasInbox ? 'atlas-inbox-shell' : ''} ${atlasFinance ? 'atlas-finance-shell' : ''} ${atlasConnections ? 'atlas-connections-shell' : ''} ${entraNaTela ? 'entra' : ''} ${menuAberto ? 'menu-aberto' : ''} ${sidebarMini ? 'sidebar-mini' : ''} ${consultaStage ? 'consulta-stage' : ''} ${agentsStage ? 'agents-stage' : ''} ${operationsStage ? 'operations-stage' : ''}`}>
-      {(telaEstreita || atlasDashboard) && <button type="button" className="menu-fundo" aria-label="Fechar menu" tabIndex={-1} onClick={() => { setMenuAberto(false); if (atlasDashboard) requestAnimationFrame(() => document.getElementById('atlas-mais')?.focus()); }} />}
-      <div
-        className="sidebar-wrap" id={atlasDashboard ? "atlas-menu" : undefined}
-        inert={(telaEstreita || atlasDashboard) && !menuAberto ? true : undefined}
-        onClickCapture={(e) => {
-          // Na gaveta, escolher um item do menu fecha a gaveta.
-          if ((telaEstreita || atlasDashboard) && (e.target as HTMLElement).closest('.nav-item, .sb-rail-item, .sb-central, .sb-footer-btn') || atlasDashboard && (e.target as HTMLElement).closest('.sb-tool')) setMenuAberto(false);
-        }}
-      >
-        <button
-          className="sb-mid-toggle"
-          type="button"
-          onClick={() => setSidebarMini((v) => !v)}
-          aria-label={sidebarMini ? 'Expandir barra lateral' : 'Recolher barra lateral'}
-          title={sidebarMini ? 'Expandir barra lateral' : 'Recolher barra lateral'}
-        >
-          {sidebarMini ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
-        </button>
-
-        <aside className={`sidebar ${sidebarMini ? 'mini' : ''}`} aria-label="Navegação principal">
-          <div className="brand-bar">
+  const menuBody = (<>
+          <div className="brand-bar" hidden={atlasDashboard}>
             <div className="brand-left">
               <ZapFlowLogo
                 size={42}
@@ -2117,7 +2102,7 @@ export default function App() {
               </span>
             </button>
             <button
-              hidden={!podeAba('dashboard')}
+              hidden={atlasDashboard || !podeAba('dashboard')}
               className={`nav-item ${tab === 'dashboard' ? 'active' : ''}`}
               type="button"
               title="Dashboard"
@@ -2341,7 +2326,7 @@ export default function App() {
             </div>
           ) : null}
           {/* Você: abre o perfil (foto, nome, e-mail, senha, avisos e tema). */}
-          <button type="button" className={`sb-voce ${sidebarMini ? 'is-mini' : ''}`} onClick={() => setPerfilAberto(true)} title="Meu perfil" aria-label="Abrir meu perfil">
+          <button hidden={atlasDashboard} type="button" className={`sb-voce ${sidebarMini ? 'is-mini' : ''}`} onClick={() => setPerfilAberto(true)} title="Meu perfil" aria-label="Abrir meu perfil">
             <Avatar nome={eu.pessoa?.nome || authUser.name || authUser.email} foto={eu.pessoa?.foto ?? null} id={eu.pessoa?.id} tamanho={32} />
             {!sidebarMini && (
               <span className="sb-voce-txt">
@@ -2350,19 +2335,50 @@ export default function App() {
               </span>
             )}
           </button>
-        </aside>
-      </div>
+  </>);
 
-      <main className={`main-area ${consultaStage ? 'consulta-stage-main' : ''}`} inert={atlasDashboard && menuAberto ? true : undefined}>
+  return (
+    <div className={`app-shell ${atlasDashboard ? 'atlas-shell' : ''} ${atlasOrders ? 'atlas-orders-shell' : ''} ${atlasCatalog ? 'atlas-catalog-shell' : ''} ${atlasCustomers ? 'atlas-customers-shell' : ''} ${atlasInbox ? 'atlas-inbox-shell' : ''} ${atlasFinance ? 'atlas-finance-shell' : ''} ${atlasConnections ? 'atlas-connections-shell' : ''} ${entraNaTela ? 'entra' : ''} ${menuAberto ? 'menu-aberto' : ''} ${sidebarMini ? 'sidebar-mini' : ''} ${consultaStage ? 'consulta-stage' : ''} ${agentsStage ? 'agents-stage' : ''} ${operationsStage ? 'operations-stage' : ''}`}>
+      {!atlasDashboard && telaEstreita && <button type="button" className="menu-fundo" aria-label="Fechar menu" tabIndex={-1} onClick={() => { setMenuAberto(false); if (atlasDashboard) requestAnimationFrame(() => document.getElementById('atlas-mais')?.focus()); }} />}
+      {!atlasDashboard && <div
+        className="sidebar-wrap"
+        inert={(telaEstreita || atlasDashboard) && !menuAberto ? true : undefined}
+        onClickCapture={(e) => {
+          // Na gaveta, escolher um item do menu fecha a gaveta.
+          if ((telaEstreita || atlasDashboard) && (e.target as HTMLElement).closest('.nav-item, .sb-rail-item, .sb-central, .sb-footer-btn') || atlasDashboard && (e.target as HTMLElement).closest('.sb-tool')) setMenuAberto(false);
+        }}
+      >
+        <button
+          className="sb-mid-toggle"
+          type="button"
+          onClick={() => setSidebarMini((v) => !v)}
+          aria-label={sidebarMini ? 'Expandir barra lateral' : 'Recolher barra lateral'}
+          title={sidebarMini ? 'Expandir barra lateral' : 'Recolher barra lateral'}
+        >
+          {sidebarMini ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+        </button>
+
+        <aside className={`sidebar ${sidebarMini ? 'mini' : ''}`} aria-label="Navegação principal">
+          {menuBody}
+        </aside>
+      </div>}
+
+      <main className={`main-area ${consultaStage ? 'consulta-stage-main' : ''}`}>
         {/* Topbar minimalista em 1 linha — sem subtítulo (Intellecta + Client Dashboard) */}
         {atlasDashboard ? <header className={`atlas-header ${atlasScrolled ? 'is-scrolled' : ''}`}>
           <div className="atlas-brand"><span className="atlas-mark" aria-hidden>Z</span><span><strong>ZapFlow</strong><small>{data.companyProfile?.companyName || 'Operação local'}</small></span></div>
+          <div className="atlas-nav-shell">
           <AtlasNavigation<NavTab> items={([
             ['dashboard','Dashboard'],['pedidos','Pedidos'],['catalog','Catálogo'],['customers','Clientes'],['cash','Financeiro'],['inbox','Conversas'],['kanban','Produção'],
           ] as const).filter(([id])=>podeAba(id)).map(([id,label])=>({id,label,count:id==='pedidos'?data.orders.filter(o=>o.op_stage!=='cancelado').length:id==='inbox'?(data.unifiedMetrics?.sidebar.inboxAwaiting || data.unifiedMetrics?.sidebar.inboxTotal || data.contacts.length):undefined}))} current={tab} highlightMore={!(tab==='connections'&&atlasSettingsFromDock)} expanded={menuAberto} onNavigate={id=>{setMenuAberto(false);setTab(id);window.scrollTo({top:0,behavior:'instant'});}} onMore={()=>{
             if(menuAberto){setMenuAberto(false);return;}
-            setMenuAberto(true);requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.atlas-shell .nav-list button:not([hidden])')?.focus());
+            setMenuAberto(true);requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('#atlas-menu .nav-list button:not([hidden])')?.focus());
           }}/>
+          <div id="atlas-menu" className="atlas-more-popover" hidden={!menuAberto}
+            onClick={e => { if ((e.target as HTMLElement).closest('.nav-item, .sb-rail-item, .sb-sub-item, .sb-central, .sb-footer-btn, .sb-tool')) setMenuAberto(false); }}>
+            {menuBody}
+          </div>
+          </div>
           <div className="atlas-header-tools">{apiTopo}{perfilTopo}{sairTopo}</div>
         </header> : <header className="moldura">
           <div className="topbar-left">
