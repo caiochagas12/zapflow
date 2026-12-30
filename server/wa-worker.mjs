@@ -39,7 +39,7 @@ function lembrarEnviada(r) {
 }
 
 /** Digita (ou grava) por um tempo proporcional à mensagem antes de mandar, como uma pessoa. */
-function enviarComoGente(jid, conteudo, tamanho = 0, presenca = 'composing', contaEsperada) {
+function enviarComoGente(jid, conteudo, tamanho = 0, presenca = 'composing', contaEsperada, permit = null) {
   const socket=sock;
   const vigente=()=>socket && socket===sock && conectado && contaEsperada && String(socket.user?.id||'').replace(/:\d+@/,'@')===contaEsperada;
   return enfileirar(jid, async () => {
@@ -52,6 +52,8 @@ function enviarComoGente(jid, conteudo, tamanho = 0, presenca = 'composing', con
         if(vigente())await socket.sendPresenceUpdate('paused',jid);
       } catch {}
     }
+    if(!vigente())throw new Error('Sessão WhatsApp mudou antes do envio.');
+    if(permit&&!await permit())throw new Error('Sessão de recepção indisponível.');
     if(!vigente())throw new Error('Sessão WhatsApp mudou antes do envio.');
     return socket.sendMessage(jid, conteudo);
   });
@@ -105,6 +107,7 @@ async function conectar() {
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify' && type !== 'append') return;
+    const receivedAt=Date.now();
     for (const m of messages) {
       if (!m.message) continue;
       const remoteJid = m.key.remoteJid || '';
@@ -134,7 +137,7 @@ async function conectar() {
       const digits=value=>value.replace(/[:@].+$/, '');
       const identity=opaco && pn ? pn : remoteJid;
       const identidadeInvalida=Boolean((senderPn&&!pn)||(senderLid&&!lid)||(opaco&&lid&&digits(lid)!==digits(remoteJid))||(!opaco&&pn&&digits(pn)!==digits(remoteJid)));
-      avisar({ tipo: 'entrada', remoteJid, telefone: digits(identity), lid: opaco&&!pn, identidadeInvalida, nome: m.pushName, texto, waId: m.key.id, midia });
+      avisar({ tipo: 'entrada', remoteJid, telefone: digits(identity), lid: opaco&&!pn, identidadeInvalida, nome: m.pushName, texto, waId: m.key.id, midia, receivedAt });
     }
   });
 }
@@ -144,12 +147,23 @@ function falhou(err) {
   setTimeout(() => process.exit(1), 50);
 }
 
+const permits=new Map();
+function pedirPermissao(id){
+  return new Promise(resolve=>{
+    const timer=setTimeout(()=>{permits.delete(id);resolve(false);},3000);
+    permits.set(id,ok=>{clearTimeout(timer);resolve(ok);});
+    avisar({tipo:'permitir-envio',id});
+  });
+}
 process.on('message', async (cmd) => {
+  if(cmd?.tipo==='permissao-envio'){
+    const p=permits.get(cmd.id);permits.delete(cmd.id);p?.(cmd.ok===true);return;
+  }
   if (cmd?.tipo === 'enviar') {
     try {
       // O áudio atravessa o canal entre processos como bytes: volta a ser Buffer aqui.
       const conteudo = cmd.conteudo?.audio ? { ...cmd.conteudo, audio: Buffer.from(cmd.conteudo.audio) } : cmd.conteudo;
-      const r = await enviarComoGente(cmd.jid, conteudo, cmd.digitacao ?? 0, cmd.presenca || 'composing',cmd.conta);
+      const r = await enviarComoGente(cmd.jid, conteudo, cmd.digitacao ?? 0, cmd.presenca || 'composing',cmd.conta,cmd.exigePermissao?()=>pedirPermissao(cmd.id):null);
       lembrarEnviada(r);
       avisar({ tipo: 'resposta', id: cmd.id, ok: true, waId: r?.key?.id || null });
     } catch (err) {
