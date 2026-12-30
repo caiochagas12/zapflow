@@ -69,7 +69,13 @@ if(process.env.WA_NUMERO_ID){
   const attempts=async id=>(await cmd(id,{tipo:'fixture_attempts'})).attempts;
   const row=phone=>db.prepare('SELECT * FROM contacts WHERE phone=?').get(phone);
   const history=id=>db.prepare('SELECT rowid,* FROM messages WHERE contact_id=? ORDER BY rowid').all(id);
+  // These fresh synthetic arrivals must be strictly after the current session's opening tick.
+  const waitPastBoundary=async id=>{
+    const openedAt=getSettingDaUnidade('clara_private_reception_session:'+id)?.session?.openedAt;
+    if(Number.isSafeInteger(openedAt))await wait(()=>Date.now()>openedAt,'fixture clock must advance past session opening');
+  };
   const inbound=async(id,phone,text,remoteJid=undefined)=>{
+    await waitPastBoundary(id);
     const waId='fixture-in-'+(++sequence);
     assert.equal((await cmd(id,{tipo:'fixture_in',phone,text,remoteJid,waId})).ok,true);
     return wait(()=>db.prepare("SELECT rowid,* FROM messages WHERE json_extract(meta_json,'$.waId')=?").get(waId),'incoming persisted');
@@ -138,6 +144,23 @@ if(process.env.WA_NUMERO_ID){
     setSettingDaUnidade('auto_reply_rules',{...getSettingDaUnidade('auto_reply_rules'),aiDebounceSec:1});
     const count1=(await attempts(a)).length;
     const mediaDir=pastaDeMidia(unit);fs.mkdirSync(mediaDir,{recursive:true});fs.writeFileSync(path.join(mediaDir,'reception-fixture.ogg'),Buffer.from('synthetic audio bytes'));
+    // Exact equality is intentionally ambiguous: preserve the inbound but never admit it to the model.
+    const equalCalls=model.chamadas.length;
+    const openedAt=getSettingDaUnidade('clara_private_reception_session:'+a).session.openedAt;
+    await cmd(a,{tipo:'fixture_audio',phone:phoneA,remoteJid:peerA,waId:'fixture-audio-equal-time',receivedAt:openedAt});
+    await wait(()=>transcribing,'equal timestamp transcription');
+    releaseTranscription('MARCADOR_IGUAL_ABERTURA');
+    const equal=await wait(()=>history(c).find(m=>m.body.includes('MARCADOR_IGUAL_ABERTURA')));
+    const equalMeta=JSON.parse(equal.meta_json);
+    assert.equal(equalMeta.isolatedReceptionSessionId,'unadmitted');
+    assert.equal(equalMeta.isolatedReceptionReady,undefined);
+    assert.equal(status(c,a).authorized,true);
+    assert.equal(status(c,a).session.id,session.id);
+    assert.equal(model.chamadas.length,equalCalls);
+    assert.equal((await attempts(a)).length,count1);
+    console.log('PASS_RECEPTION_SESSION_EQUAL_TIME inbound preserved, no admission, no model or sends');
+    transcribing=false;
+    await waitPastBoundary(a);
     const oldAudioSession=session.id;
     await cmd(a,{tipo:'fixture_audio',phone:phoneA,remoteJid:peerA,waId:'fixture-audio-race'});
     await wait(()=>transcribing,'transcription admitted');
