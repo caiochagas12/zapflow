@@ -1,0 +1,180 @@
+name: CI image benchmark
+
+# Only the explicitly reviewed experiment branch publishes a package.
+# Ordinary pull requests and the required CI/Docker workflows remain unchanged.
+on:
+  push:
+    branches: [ci/win3-image-20261230]
+    paths:
+      - .github/workflows/ci-image-benchmark.yml
+      - ci/deps/Dockerfile
+      - ci/deps/.dockerignore
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-image-benchmark-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'caiochagas12/zapflow' && github.ref == 'refs/heads/ci/win3-image-20261230'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Validate isolated build context and lock
+        run: |
+          test "$(find ci/deps -maxdepth 1 -type f -printf '%f\n' | sort | paste -sd ' ')" = '.dockerignore Dockerfile'
+          test -z "$(find ci/deps -mindepth 1 -type d -o -type l)"
+          node <<'NODE'
+          const fs = require('node:fs');
+          const lock = require('./package-lock.json').packages;
+          const dockerfile = fs.readFileSync('ci/deps/Dockerfile', 'utf8');
+          const core = lock['node_modules/playwright-core'];
+          const playwright = lock['node_modules/playwright'];
+          if (core.version !== '1.66.0' || playwright.version !== core.version) throw Error('Playwright version changed');
+          if (!dockerfile.includes(core.resolved) || !dockerfile.includes(Buffer.from(core.integrity.split('-')[1], 'base64').toString('hex'))) throw Error('CI image lock mismatch');
+          NODE
+      - name: Authenticate to authorized package registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Build and publish dependency-only image
+        id: image
+        run: |
+          docker buildx version
+          repo=ghcr.io/caiochagas12/zapflow-ci-deps
+          docker buildx build --platform linux/amd64 --provenance=false --push \
+            --tag "$repo:sha-$GITHUB_SHA" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --metadata-file "$RUNNER_TEMP/ci-image.json" ci/deps
+          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/ci-image.json")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "image=$repo@$digest" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          manifest=$(docker buildx imagetools inspect --raw "$repo@$digest")
+          if jq -e '.manifests' >/dev/null <<<"$manifest"; then
+            child=$(jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest' <<<"$manifest")
+            manifest=$(docker buildx imagetools inspect --raw "$repo@$child")
+          fi
+          bytes=$(jq -er '[.layers[].size] | add' <<<"$manifest")
+          printf 'Image: %s@%s\nCompressed layer bytes: %s\n' "$repo" "$digest" "$bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Attest exact published digest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ghcr.io/caiochagas12/zapflow-ci-deps
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+      - name: Verify trusted source and digest before consuming image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          gh attestation verify "oci://$IMAGE" --repo caiochagas12/zapflow \
+            --signer-workflow caiochagas12/zapflow/.github/workflows/ci-image-benchmark.yml \
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+      - name: Remove registry credentials
+        if: always()
+        run: docker logout ghcr.io
+
+  benchmark:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.publish.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - name: Verify native tools (install original dependencies only on failure)
+        run: |
+          sha256sum /etc/zapflow-ci-packages.txt
+          tools_ready() {
+            python3 --version && pdftotext -v && pdftoppm -v && tesseract --version &&
+              tesseract --list-langs | grep -Fx eng &&
+              tesseract --list-langs | grep -Fx por
+          }
+          if ! tools_ready; then
+            echo 'FALLBACK: native tool dependencies missing'
+            apt-get update
+            apt-get install -y --no-install-recommends python3 poppler-utils tesseract-ocr tesseract-ocr-por tesseract-ocr-eng
+            tools_ready
+          fi
+      - run: npm ci
+      - name: Verify Node and test inventory
+        env:
+          EXPECTED_NODE_MAJOR: ${{ matrix.node }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          node -e "if (process.versions.node.split('.')[0] !== process.env.EXPECTED_NODE_MAJOR) throw Error('Wrong Node version'); console.log(process.version)"
+          node scripts/run-tests.mjs --list | node -e "const f=JSON.parse(require('node:fs').readFileSync(0)); if (f.length !== 234) throw Error('Unexpected benchmark scope: '+f.length); console.log('All test files: '+f.length)"
+          node scripts/run-tests.mjs --list --shard="$SHARD/4"
+      - run: npm run typecheck
+        if: matrix.shard == 1
+      - run: npm run build
+      - name: Install locked Chromium shell and verify real runtime
+        run: |
+          test "$(node -p "require('playwright/package.json').version")" = "$(cat /etc/zapflow-ci-playwright-version)"
+          # run-tests strips HOME and PLAYWRIGHT_BROWSERS_PATH from child processes.
+          # Install and launch with the same Unix home lookup as those children.
+          browser_smoke() {
+            env -u HOME -u PLAYWRIGHT_BROWSERS_PATH node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { chromium } from 'playwright';
+          const browser = await chromium.launch({ headless: true });
+          try {
+            const page = await browser.newPage();
+            await page.setContent('<h1>Teste de impressão: português</h1>');
+            assert.match(await page.locator('h1').textContent(), /português/);
+            const png = await page.screenshot();
+            const pdf = await page.pdf();
+            assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+            assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+            assert.ok(png.length > 100 && pdf.length > 100);
+            console.log('Locked headless shell rendered PNG and PDF');
+          } finally { await browser.close(); }
+          NODE
+          }
+          if ! env -u HOME -u PLAYWRIGHT_BROWSERS_PATH node node_modules/playwright/cli.js install --only-shell chromium || ! browser_smoke; then
+            echo 'FALLBACK: installing original full Chromium dependencies'
+            env -u HOME -u PLAYWRIGHT_BROWSERS_PATH node node_modules/playwright/cli.js install --with-deps --only-shell chromium
+            browser_smoke
+          fi
+      - run: npm test -- --shard=${{ matrix.shard }}/4
+      - name: Scan repository for secrets
+        if: matrix.shard == 1
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
