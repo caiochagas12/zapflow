@@ -23,11 +23,6 @@
 }
 .app-shell.atlas-shell { display:block; min-height:100vh; overflow-x:clip; }
 .atlas-shell > .main-area { width:min(100%,1600px); max-width:1600px; margin:auto; padding:28px 26px 48px 104px; }
-.atlas-shell > .sidebar-wrap { position:fixed; display:block; padding:12px; inset:0 auto 0 0; width:min(310px,calc(100vw - 24px)); height:100dvh; z-index:205; transform:translateX(-108%); visibility:hidden; transition:transform 180ms ease, visibility 180ms; }
-.atlas-shell.menu-aberto > .sidebar-wrap { transform:translateX(0); visibility:visible; }
-.atlas-shell > .sidebar-wrap .sb-mid-toggle { display:none; }
-.atlas-shell > .menu-fundo { display:block; position:fixed; inset:0; z-index:204; background:rgba(0,0,0,.35); border:0; opacity:0; pointer-events:none; transition:opacity 180ms ease; }
-.atlas-shell.menu-aberto > .menu-fundo { opacity:1; pointer-events:auto; }
 .atlas-header { position:sticky; top:0; z-index:calc(var(--z-aviso) - 1); padding:10px 0; background:transparent; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:18px; margin-bottom:26px; }
 .atlas-header.is-scrolled { background:color-mix(in srgb,var(--atlas-bg) 85%,transparent); backdrop-filter:blur(18px); }
 .atlas-brand { display:flex; align-items:center; gap:11px; min-width:0; }
@@ -202,7 +197,7 @@
   .atlas-lista button { gap:6px; }
   .atlas-lista em { font-size:11px; max-width:24%; }
 }
-@media (prefers-reduced-motion:reduce) { .atlas-shell > .sidebar-wrap,.atlas-shell > .menu-fundo { transition:none; } }
+@media (prefers-reduced-motion:reduce) { .atlas-more-popover { animation:none; } }
 
 .atlas-header-tools .topbar-circle-btn,.atlas-header-tools .topbar-profile-btn { background:var(--atlas-glass-2); color:var(--atlas-text); border-color:var(--atlas-line-2); box-shadow:none; }
 .atlas-dock { position:fixed; top:50%; transform:translateY(-50%); left:max(20px,calc((100vw - 1600px)/2 + 20px)); z-index:50; display:flex; flex-direction:column; gap:4px; padding:8px; width:60px; border-radius:999px; background:#121212; color:#f6f6f4; box-shadow:0 20px 40px -18px rgba(0,0,0,.5); }
@@ -849,3 +844,137 @@ html.atlas-theme-transition::view-transition-old(root),html.atlas-theme-transiti
 .atlas-clara-test-dialog [role=alert],.atlas-clara-test-session [role=alert]{color:var(--erro);}
 .atlas-clara-test-dialog .atlas-clara-test-actions{justify-content:flex-end;}
 @media(max-width:480px){.atlas-clara-test-dialog{padding:20px;}.atlas-clara-test-dialog .atlas-clara-test-actions .btn{flex:1 1 100%;}}
+
+/* Corbel: secondary navigation is anchored to the pill, not a page-blocking drawer. */
+.atlas-nav-shell { position:relative; min-width:0; }
+.atlas-more-popover { position:absolute; top:calc(100% + 10px); right:0; width:min(298px,calc(100vw - 32px)); max-height:min(510px,calc(100dvh - 185px)); overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:5px; border:1px solid var(--atlas-rim); border-radius:20px; padding:8px; background:var(--atlas-float); color:var(--atlas-text); box-shadow:0 18px 42px -14px rgba(0,0,0,.25); z-index:5; animation:atlas-more-in .18s cubic-bezier(.22,1,.36,1); }
+.atlas-more-popover[hidden],.atlas-more-popover [hidden] { display:none!important; }
+@keyframes atlas-more-in { from{opacity:0;transform:translateY(-5px)} to{opacity:1;transform:translateY(0)} }
+.atlas-more-popover > .nav-list { order:-3; flex:none; padding:0; gap:1px; overflow:visible; }
+.atlas-more-popover > .sb-rail { order:-2; flex:none; gap:1px; padding:0; }
+.atlas-more-popover > .sb-divider { display:none; }
+.atlas-more-popover .sb-secao { font:600 11px/1.2 Urbanist,sans-serif; color:var(--atlas-muted); margin:8px 9px 3px; }
+.atlas-more-popover .nav-item,.atlas-more-popover .sb-rail-item,.atlas-more-popover .sb-central,.atlas-more-popover .sb-footer-btn { min-height:40px; padding:8px 10px; margin:0; border:0; border-radius:11px; font:600 13px/1.3 Urbanist,sans-serif; color:var(--atlas-text); background:transparent; box-shadow:none; }
+.atlas-more-popover .nav-item:hover,.atlas-more-popover .sb-rail-item:hover,.atlas-more-popover .sb-central:hover,.atlas-more-popover .sb-footer-btn:hover,.atlas-more-popover .nav-item.active,.atlas-more-popover .sb-rail-item.active { background:var(--atlas-well); }
+.atlas-more-popover .nav-item-left,.atlas-more-popover .sb-rail-item { gap:11px; }
+.atlas-more-popover .sb-rail-ico { color:var(--atlas-text); background:transparent; border:none; width:auto; height:auto; }
+.atlas-more-popover .sb-footer { position:static; margin:0; padding:5px 0 0; border-top:1px solid var(--atlas-line); }
+.atlas-more-popover .sb-tools { justify-content:flex-start; gap:8px; border:0; padding:4px 8px; }
+.atlas-more-popover .sb-tool { color:var(--atlas-text); background:var(--atlas-well); border:0; box-shadow:none; }
+.atlas-more-popover .rede-switch { margin:0; }
+.atlas-more-popover .rede-switch-pop { position:static; width:100%; min-width:0; margin-top:5px; }
+.atlas-more-popover .sb-central { border-top:1px solid var(--atlas-line); }
+.atlas-more-popover button:focus-visible { outline:2px solid var(--atlas-text); outline-offset:-2px; }
+@media(max-width:1024px){.atlas-nav-shell{width:100%;order:3;}}
+@media(prefers-reduced-motion:reduce){.atlas-more-popover{animation:none;}}
+
+/* Shared Corbel visual shell for every remaining unit destination. */
+.app-shell.atlas-secondary-shell {
+  --fundo:var(--atlas-bg); --superficie:var(--atlas-float); --rebaixo:var(--atlas-well); --hover:var(--atlas-well);
+  --tinta-1:var(--atlas-text); --tinta-2:var(--atlas-muted); --tinta-3:var(--atlas-faint);
+  --linha:var(--atlas-line); --linha-forte:var(--atlas-line-2);
+  --acao:var(--atlas-pill); --acao-texto:var(--atlas-on-pill); --acao-hover:var(--atlas-pill); --acao-suave:var(--atlas-well);
+  --fonte-texto:Urbanist,'Avenir Next',Avenir,'Segoe UI',sans-serif; --fonte-titulo:var(--fonte-texto);
+  --raio-controle:14px; --raio-card:22px; --sombra-card:var(--atlas-shadow);
+}
+html[data-theme] .app-shell.atlas-shell.atlas-secondary-shell { background:var(--atlas-canvas); }
+html[data-theme] .app-shell.atlas-shell.atlas-secondary-shell > .main-area { background:transparent; }
+.atlas-secondary-shell .atlas-header,.atlas-secondary-shell .atlas-secondary-title { flex:none; }
+.atlas-secondary-shell .miolo,.atlas-secondary-shell .miolo-flush { min-width:0; padding-inline:0; }
+.atlas-secondary-shell .segmentado { border:0; padding:4px; border-radius:999px; background:var(--atlas-well); box-shadow:none; max-width:100%; }
+.atlas-secondary-shell .segmentado button { border-radius:999px; font-weight:600; color:var(--atlas-muted); }
+.atlas-secondary-shell .segmentado button.active { color:var(--atlas-text); background:var(--atlas-float); box-shadow:0 2px 5px rgba(0,0,0,.12); }
+.atlas-secondary-shell .btn,.atlas-secondary-shell .zf-button { border-radius:999px; font-family:var(--fonte-texto); }
+.atlas-secondary-shell :is(.input,input[type=search],select) { font-family:var(--fonte-texto); }
+.atlas-secondary-shell :is(.bento-card,.painel,.proposal-kanban-column) { border-radius:22px; }
+.atlas-secondary-shell .atlas-header .atlas-tabs { min-width:0; }
+@media(max-width:600px){.atlas-secondary-shell .segmentado{flex-wrap:wrap;border-radius:16px;}.atlas-secondary-shell .segmentado button{flex:1 1 auto;}}
+
+.atlas-secondary-empty{padding:32px;border-radius:22px;background:var(--atlas-glass);border:1px solid var(--atlas-line);color:var(--atlas-muted);text-align:center;}
+
+/* Agenda: the old electric-blue/lime card is replaced by Corbel's neutral surfaces. */
+.atlas-secondary-shell .cal-active-card { color:var(--atlas-text); background:var(--atlas-glass-2); border:1px solid var(--atlas-rim); box-shadow:var(--atlas-shadow); border-radius:22px; }
+.atlas-secondary-shell .cal-mes,.atlas-secondary-shell .cal-semana { color:var(--atlas-text); }
+.atlas-secondary-shell .cal-nav-btn,.atlas-secondary-shell .cal-dia { color:var(--atlas-text); background:var(--atlas-well); border-color:var(--atlas-line); }
+.atlas-secondary-shell .cal-dia:hover,.atlas-secondary-shell .cal-nav-btn:hover { background:var(--atlas-glass-2); }
+.atlas-secondary-shell .cal-dia.fora { color:var(--atlas-faint); background:transparent; }
+.atlas-secondary-shell .cal-dia.selecionado { background:var(--atlas-pill); color:var(--atlas-on-pill); }
+.atlas-secondary-shell .cal-dia-ponto { background:var(--atlas-positive); }
+.atlas-secondary-shell .cal-dia.selecionado .cal-dia-ponto { background:var(--atlas-on-pill); }
+/* Consulta: keep history and composer usable; final legacy CSS forced two columns on phones. */
+.atlas-secondary-shell .zf-history { background:var(--atlas-glass); border:1px solid var(--atlas-line); border-radius:18px; }
+.atlas-secondary-shell .zf-composer { background:var(--atlas-glass-2); border-color:var(--atlas-line-2); border-radius:20px; }
+@media(max-width:900px){
+  html[data-theme] .app-shell.atlas-shell.atlas-secondary-shell.consulta-stage,
+  html[data-theme] .app-shell.atlas-shell.atlas-secondary-shell.consulta-stage > .main-area{height:auto;min-height:100dvh;overflow:visible;}
+  .atlas-secondary-shell.consulta-stage .miolo-flush{overflow:visible;}
+  .atlas-secondary-shell .zf-consult,.atlas-secondary-shell .zf-consult.history-collapsed{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(400px,1fr);height:auto;max-height:none;min-height:420px;gap:12px;overflow:visible;}
+  .atlas-secondary-shell .zf-consult.history-collapsed{grid-template-rows:minmax(400px,1fr);}
+  .atlas-secondary-shell .zf-history{max-height:160px;min-width:0;}
+  .atlas-secondary-shell .zf-main{min-width:0;min-height:400px;}
+  .atlas-secondary-shell .zf-intel-bar,.atlas-secondary-shell .zf-intel-bar-left{flex-wrap:wrap;}
+}
+
+.atlas-secondary-shell .pg-btn{border-radius:999px;}.atlas-secondary-shell .pg-btn.is-primario{background:var(--atlas-pill);color:var(--atlas-on-pill);border-color:var(--atlas-pill);}
+
+.atlas-secondary-shell .atlas-query-mark{width:64px;height:64px;border-radius:20px;font-size:36px;box-shadow:var(--atlas-shadow);}.atlas-secondary-shell .zf-hero h2 em,html[data-theme='dark'] .atlas-secondary-shell .zf-hero h2 em{color:var(--atlas-text);background:none;animation:none;filter:none;will-change:auto;-webkit-background-clip:border-box;background-clip:border-box;-webkit-text-fill-color:currentColor;}
+
+/* Residual Corbel migration: shared card kit and forms, scoped to unit secondary pages. */
+.atlas-secondary-shell { color-scheme:light; --k-fundo:var(--atlas-bg); --k-card:var(--atlas-float); --k-card-2:var(--atlas-well); --k-borda:var(--atlas-line); --k-sombra:var(--atlas-shadow); --k-sombra-hover:var(--atlas-shadow); --k-tinta:var(--atlas-text); --k-tinta-2:var(--atlas-muted); --k-tinta-3:var(--atlas-faint); --k-lima:var(--atlas-on-pill); }
+html[data-theme='dark'] .atlas-secondary-shell{color-scheme:dark;}
+html[data-theme] .atlas-secondary-shell .k-kpi,html[data-theme] .atlas-secondary-shell .k-painel{background:var(--atlas-float);border-color:var(--atlas-line);border-radius:22px;box-shadow:var(--atlas-shadow);}
+.atlas-secondary-shell .k-ico.tom-neutro{background:var(--atlas-well);color:var(--atlas-text);}
+.atlas-secondary-shell :is(input,textarea,select){accent-color:var(--atlas-pill);}
+.atlas-secondary-shell :is(.input,.pg-form input,.pg-form select,.pg-form textarea):focus-visible{border-color:var(--atlas-line-2);outline:2px solid var(--atlas-text);outline-offset:1px;box-shadow:none;}
+.atlas-secondary-shell .pg-form{border-radius:22px;}
+.atlas-secondary-shell .ag-status-left{min-width:0;max-width:100%;}
+.atlas-secondary-shell .ag-status-left .fin-status-dot{white-space:normal;min-width:0;max-width:100%;overflow-wrap:anywhere;align-items:flex-start;}
+.atlas-secondary-shell .ag-status-left .fin-status-dot::before{flex:none;margin-top:6px;}
+.atlas-secondary-shell .ag-status-left .fin-status-dot.tone-warn::before{background:var(--alerta);}
+.atlas-secondary-shell .proposal-drawer{background:var(--atlas-float);color:var(--atlas-text);border-color:var(--atlas-line);}
+@media(min-width:601px){.atlas-secondary-shell .proposal-drawer{border-radius:22px 0 0 22px;}}
+/* The map canvas keeps its independent night/day switch; CRM chrome follows the app theme. */
+.atlas-secondary-shell .op-palco{--op-fundo:var(--atlas-float);--op-vidro:var(--atlas-well);--op-fio:var(--atlas-line);--op-fio-forte:var(--atlas-line-2);--op-verde:var(--atlas-positive);--op-ambar:var(--alerta);--op-vermelho:var(--atlas-negative);--superficie:var(--atlas-float);--rebaixo:var(--atlas-well);--hover:var(--atlas-well);--linha:var(--atlas-line);--linha-forte:var(--atlas-line-2);--acao:var(--atlas-pill);--acao-hover:var(--atlas-pill);--acao-suave:var(--atlas-well);--acao-texto:var(--atlas-on-pill);background:var(--atlas-float);border:1px solid var(--atlas-line);border-radius:22px;box-shadow:var(--atlas-shadow);}
+.atlas-secondary-shell .op-palco :is(.op-nome,.op-num-valor,.rede-resumo strong){color:var(--atlas-text);}
+.atlas-secondary-shell .op-monograma{background:var(--atlas-pill);box-shadow:none;border-radius:13px;}
+.atlas-secondary-shell .op-monograma span{color:var(--atlas-on-pill);}
+.atlas-secondary-shell .op-estado li + li,.atlas-secondary-shell .op-numeros,.atlas-secondary-shell .op-conteudo:has(> .op-mapa){border-color:var(--atlas-line);}
+.atlas-secondary-shell .op-estado button:hover{color:var(--atlas-text);}
+.atlas-secondary-shell .op-estado button.is-ruim,.atlas-secondary-shell .op-estado button.is-ruim svg{color:var(--atlas-negative);}
+.atlas-secondary-shell .op-num.is-alerta .op-num-valor,.atlas-secondary-shell .op-estado li.is-atencao,.atlas-secondary-shell .op-estado li.is-atencao svg{color:var(--alerta);}
+.atlas-secondary-shell .op-estado-vivo i{background:var(--atlas-positive);}
+.atlas-secondary-shell .op-palco .mapa-vivo.is-preencher,.atlas-secondary-shell .op-palco .mapa-vivo.is-preencher .mapa-palco{background:var(--atlas-bg);}
+.atlas-secondary-shell .op-palco .mapa-palco{--m-fundo:var(--atlas-float);--m-borda:var(--atlas-line-2);--m-tinta:var(--atlas-text);--m-tinta-2:var(--atlas-muted);--m-tinta-3:var(--atlas-faint);--m-hover:var(--atlas-well);--m-on:var(--atlas-pill);--m-on-tinta:var(--atlas-on-pill);}
+.atlas-secondary-shell .op-palco .mapa-dica{top:auto;bottom:14px;max-width:calc(100% - 90px);text-align:center;white-space:normal;border-radius:14px;line-height:1.35;}
+.atlas-secondary-shell .op-palco .ms-nota{bottom:65px;max-width:calc(100% - 70px);}
+.atlas-secondary-shell .ms-seg,.atlas-secondary-shell .ms-botao,.atlas-secondary-shell .mapa-controles-grupo{border-radius:999px;}
+.atlas-secondary-shell .ms-seg button + button{border-left-color:transparent;}
+.atlas-secondary-shell .ms-pop,.atlas-secondary-shell .ms-colocar{border-radius:20px;background:var(--atlas-float);box-shadow:var(--atlas-shadow);}
+.atlas-secondary-shell .ms-colocar-pino{color:var(--atlas-text);border-radius:13px;}
+.atlas-secondary-shell .ms-colocar-linha input{border-radius:12px;}
+.atlas-secondary-shell .ms-colocar-linha button{border-radius:999px;background:var(--atlas-pill);color:var(--atlas-on-pill);}
+.atlas-secondary-shell .ms-colocar-linha input:focus{border-color:var(--atlas-text);}
+.atlas-secondary-shell .ms-seg button:focus-visible,.atlas-secondary-shell .ms-botao:focus-visible,.atlas-secondary-shell .ms-limpar:focus-visible,.atlas-secondary-shell .mapa-controles-grupo button:focus-visible{outline-color:var(--atlas-text);}
+@media(max-width:480px){.atlas-secondary-shell .ms-colocar{padding:16px;}.atlas-secondary-shell .ms-colocar-linha{flex-wrap:wrap;}.atlas-secondary-shell .ms-colocar-linha input{flex:1 1 145px;}.atlas-secondary-shell .ms-colocar-linha button{flex:1 1 auto;}}
+/* Atendente keeps the existing single-agent controls; remove the old folder and lime ornament. */
+html[data-theme] .atlas-secondary-shell .agent-reference-workspace{--agent-paper:var(--atlas-float);--agent-ink:var(--atlas-text);--agent-muted:var(--atlas-muted);--agent-line:var(--atlas-line);--agent-lime:var(--atlas-well);}
+html[data-theme] .atlas-secondary-shell .agent-reference-workspace .agent-folder{border-radius:22px;border:1px solid var(--atlas-line);background:var(--atlas-float);box-shadow:var(--atlas-shadow);}
+html[data-theme] .atlas-secondary-shell .agent-reference-workspace .agent-folder::before{content:none;display:none;}
+.atlas-secondary-shell .agent-reference-workspace .agent-folder-open{border-radius:22px;}
+.atlas-secondary-shell .agent-title-dot{color:var(--atlas-text);}
+.atlas-secondary-shell .agent-reference-workspace .agent-folder-avatar > span{background:var(--atlas-well)!important;color:var(--atlas-text)!important;}
+.atlas-secondary-shell .agent-reference-workspace .agent-folder-prompt{color:var(--atlas-muted);}
+.atlas-secondary-shell .agent-team-summary{background:var(--atlas-float);color:var(--atlas-text);border:1px solid var(--atlas-line);box-shadow:var(--atlas-shadow);border-radius:22px;}
+.atlas-secondary-shell .agent-summary-heading svg{color:var(--atlas-text);}
+.atlas-secondary-shell .agent-summary-number > span,.atlas-secondary-shell .agent-summary-section > span,.atlas-secondary-shell .agent-summary-note > span,.atlas-secondary-shell .agent-summary-section small,.atlas-secondary-shell .agent-summary-note p{color:var(--atlas-muted);}
+.atlas-secondary-shell .agent-summary-section,.atlas-secondary-shell .agent-summary-section button{border-color:var(--atlas-line);color:var(--atlas-text);}
+.atlas-secondary-shell .agent-summary-note{background:var(--atlas-well);}
+.atlas-secondary-shell .agent-summary-library{background:var(--atlas-pill);color:var(--atlas-on-pill);}
+
+/* Map controls must remain reachable even when the visible viewport is short. */
+html[data-theme] .app-shell.atlas-shell.atlas-secondary-shell.operations-stage,
+html[data-theme] .app-shell.atlas-shell.atlas-secondary-shell.operations-stage > .main-area{height:auto;min-height:100dvh;overflow:visible;}
+.atlas-secondary-shell.operations-stage .op-palco:has(.op-mapa){flex:none;min-height:0;}
+.atlas-secondary-shell.operations-stage .op-conteudo:has(> .op-mapa){flex:none;min-height:540px;}
+.atlas-secondary-shell.operations-stage .op-mapa .ms{min-height:540px;}
+@media(max-width:600px){.atlas-secondary-shell.operations-stage .op-conteudo:has(> .op-mapa),.atlas-secondary-shell.operations-stage .op-mapa .ms{min-height:610px;}}

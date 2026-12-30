@@ -57,9 +57,21 @@ try{
    for(const label of ['Clientes','Pedidos','Catálogo','Financeiro','Conversas','Produção']) await expect(menu.getByRole('button',{name:label,exact:true})).toHaveCount(0);
    await expect(menu.getByRole('button',{name:'Calendário',exact:true})).toBeVisible();
    for(const nome of ['Orçamentos','Agenda']) await expect(menu.getByRole('button',{name:new RegExp('^'+nome)})).toBeVisible();
+   if(role==='restricted'){
+     for(const label of ['Contratos','Integrações','Agentes','Configurações','Pessoas e cargos','Fluxograma','Consulta','Sala ao vivo','Início','Processos','Rastreamento','Chat da equipe','Gestão']) await expect(menu.getByRole('button',{name:label,exact:true})).toHaveCount(0);
+   }
    await page.keyboard.press('Escape');
    await expect(mais).toHaveAttribute('aria-expanded','false');
    await expect(mais).toBeFocused();
+   if(role==='restricted'){
+     for(const route of ['mesa','processos','tracking','chat','gestao']){
+       await page.goto('/?tab='+route);
+       await expect(page).toHaveURL(/tab=dashboard/);
+       await expect(page.getByRole('region',{name:'Painel da unidade'})).toBeVisible();
+       await expect(nav.getByRole('button',{name:'Financeiro',exact:true})).toHaveCount(0);
+     }
+     console.log('PASS_RESTRICTED_RETIRED_FALLBACK',width);
+   }
    assert.deepEqual(errors,[]);
    await context.close();
  }

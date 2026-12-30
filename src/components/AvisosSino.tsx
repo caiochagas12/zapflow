@@ -33,7 +33,7 @@ const quando = (iso: string) => {
   return new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
 };
 
-export function AvisosSino({ onAbrir }: { onAbrir: (destino: DestinoAviso) => void }) {
+export function AvisosSino({ onAbrir, destinoDisponivel = () => true }: { onAbrir: (destino: DestinoAviso) => void; destinoDisponivel?: (destino: DestinoAviso) => boolean }) {
   const [dados, setDados] = useState<{ avisos: Aviso[]; naoLidos: number }>({ avisos: [], naoLidos: 0 });
   const [aberto, setAberto] = useState(false);
   const [verWhats, setVerWhats] = useState(false);
@@ -115,7 +115,8 @@ export function AvisosSino({ onAbrir }: { onAbrir: (destino: DestinoAviso) => vo
           {dados.avisos.length ? (
             <ul className={`sino-lista${todosAgora ? ' is-todos' : ''}`}>
               {dados.avisos.map((a, i) => {
-                const destino = destinoDoAviso(a);
+                const candidato = destinoDoAviso(a);
+                const destino = candidato && destinoDisponivel(candidato) ? candidato : null;
                 return (
                   <li key={a.id} style={{ ['--i' as string]: Math.min(i, 10) }}>
                     <button

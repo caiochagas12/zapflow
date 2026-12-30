@@ -120,7 +120,21 @@ try {
     await page.goto('/?tab=agents',{waitUntil:'domcontentloaded'});
     const skip=page.locator('.nv').getByRole('button',{name:'Pular',exact:true}).first();
     try { await skip.waitFor({state:'visible',timeout:5000});await skip.click(); } catch(error) { if (error.name!=='TimeoutError')throw error; }
-    await page.locator('button[title="Agentes"]').click();
+    const abrirAgentes=async()=>{
+      const more=page.locator('#atlas-mais');
+      const legacy=page.locator('button[title="Agentes"]');
+      await expect(more.or(legacy).filter({visible:true}).first()).toBeVisible();
+      if(await more.isVisible()){
+        if(await more.getAttribute('aria-expanded')!=='true') await more.click();
+        const item=page.locator('#atlas-menu').getByRole('button',{name:'Agentes',exact:true});
+        await expect(item).toBeVisible();
+        await item.click();
+      }else{
+        await expect(legacy).toBeVisible();
+        await legacy.click();
+      }
+    };
+    await abrirAgentes();
     const selector=page.getByRole('combobox',{name:'Atendente principal'});
     await expect(selector).toHaveValue(daVera.id,{timeout:15000});
     await expect(page.locator('.agent-folder')).toHaveCount(1);
@@ -131,7 +145,7 @@ try {
     await page.getByRole('button',{name:'Selecionar atendente',exact:true}).click();
     await expect(page.locator('.agent-folder')).toContainText(daUnidade.name);
     await page.reload({waitUntil:'domcontentloaded'});
-    await page.locator('button[title="Agentes"]').click();
+    await abrirAgentes();
     await expect(page.getByRole('combobox',{name:'Atendente principal'})).toHaveValue(daUnidade.id);
     await expect(page.locator('.agent-folder')).toHaveCount(1);
     console.log('PASS Chromium: seleção explícita, apenas um perfil, preservado após recarregar.');

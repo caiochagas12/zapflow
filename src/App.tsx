@@ -85,7 +85,7 @@ import { AuthGate, type AuthUser } from './components/AuthGate';
 import { RedeSwitcher } from './components/RedeSwitcher';
 import { RedeModule } from './components/RedeModule';
 import { CentralMultiempresa, EscolhaEntrada } from './components/CentralMultiempresa';
-import { ChatInterno, useChatNaoLidas } from './components/ChatInterno';
+import { ChatInterno } from './components/ChatInterno';
 import { MapaDaUnidade } from './components/MapaModule';
 import { PainelUnidade } from './components/PainelUnidade';
 import { MaisItens, useAosPoucos } from './components/ui/AosPoucos';
@@ -173,10 +173,8 @@ type ConnSubTab = 'wa' | 'voice' | 'ai' | 'mcp';
 type CashSubTab = 'visao' | 'pix' | 'custos' | 'estoque' | 'previa';
 
 const NAV_TABS: NavTab[] = [
-  'mesa',
   'equipe',
   'dashboard',
-  'gestao',
   'inbox',
   'kanban',
   'pedidos',
@@ -184,8 +182,6 @@ const NAV_TABS: NavTab[] = [
   'proposals',
   'contratos',
   'customers',
-  'processos',
-  'tracking',
   'cash',
   'workflow',
   'agents',
@@ -194,8 +190,8 @@ const NAV_TABS: NavTab[] = [
   'meetings',
   'connections',
   'rede',
-  'chat',
 ];
+const RETIRED_NAV_TABS = new Set<NavTab>(['mesa','processos','tracking','chat','gestao']);
 const AGENTS_SUBS: AgentsSubTab[] = ['consulta', 'mapa', 'biblioteca', 'conectadas', 'agentes', 'skills'];
 const CONN_SUBS: ConnSubTab[] = ['wa', 'voice', 'ai', 'mcp'];
 const CASH_SUBS: CashSubTab[] = ['visao', 'pix', 'custos', 'estoque', 'previa'];
@@ -210,13 +206,13 @@ function loadNavState(): {
   try {
     const raw = JSON.parse(localStorage.getItem(NAV_STORAGE_KEY) || '{}');
     return {
-      tab: NAV_TABS.includes(raw.tab) ? raw.tab : 'mesa',
+      tab: NAV_TABS.includes(raw.tab) ? raw.tab : 'dashboard',
       agentsSubTab: AGENTS_SUBS.includes(raw.agentsSubTab) ? raw.agentsSubTab : 'consulta',
       connSubTab: CONN_SUBS.includes(raw.connSubTab) ? raw.connSubTab : 'wa',
       cashSubTab: CASH_SUBS.includes(raw.cashSubTab) ? raw.cashSubTab : 'visao',
     };
   } catch {
-    return { tab: 'mesa', agentsSubTab: 'consulta', connSubTab: 'wa', cashSubTab: 'visao' };
+    return { tab: 'dashboard', agentsSubTab: 'consulta', connSubTab: 'wa', cashSubTab: 'visao' };
   }
 }
 
@@ -302,12 +298,14 @@ export default function App() {
       else if (ir.tipo === 'cliente') setClienteParaAbrir(ir.id);
     } catch {}
   }, []);
-  const [tab, setTab] = useState<NavTab>(() => {
+  const [tab, setTabState] = useState<NavTab>(() => {
     if (entrarDireto) return 'operations';
     const qp = new URLSearchParams(window.location.search).get('tab');
+    if (qp && RETIRED_NAV_TABS.has(qp as NavTab)) return 'dashboard';
     if (qp && NAV_TABS.includes(qp as NavTab)) return qp as NavTab;
     return 'kanban';
   });
+  const setTab = useCallback((next: NavTab) => setTabState(RETIRED_NAV_TABS.has(next) ? 'dashboard' : next), []);
   const [dashDays, setDashDays] = useState<number>(30);
   const [systemSubTab, setSystemSubTab] = useState<SystemSubTab>('provedores');
   const [atlasSettingsFromDock, setAtlasSettingsFromDock] = useState(false);
@@ -458,12 +456,11 @@ export default function App() {
   const [menuAberto, setMenuAberto] = useState(false);
   const [atlasScrolled, setAtlasScrolled] = useState(false);
   useEffect(() => {
-    if (tab !== 'dashboard' && tab !== 'pedidos' && tab !== 'kanban' && tab !== 'catalog') return;
     const sync = () => setAtlasScrolled(window.scrollY > 2);
     sync(); window.addEventListener('scroll', sync, { passive: true });
     return () => window.removeEventListener('scroll', sync);
   }, [tab]);
-  const sidebarMini = sidebarMiniPref && !telaEstreita && tab !== 'dashboard';
+  const sidebarMini = sidebarMiniPref && !telaEstreita && !NAV_TABS.includes(tab);
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 1024px)');
     const mudou = () => {
@@ -476,8 +473,14 @@ export default function App() {
   useEffect(() => {
     if (!menuAberto) return;
     const tecla = (e: KeyboardEvent) => { if (e.key === 'Escape') { setMenuAberto(false); requestAnimationFrame(() => document.getElementById('atlas-mais')?.focus()); } };
+    const fora = (e: PointerEvent) => {
+      const alvo = e.target as HTMLElement;
+      const popover = document.getElementById('atlas-menu');
+      if (popover && !popover.contains(alvo) && !alvo.closest('#atlas-mais')) setMenuAberto(false);
+    };
     window.addEventListener('keydown', tecla);
-    return () => window.removeEventListener('keydown', tecla);
+    document.addEventListener('pointerdown', fora);
+    return () => { window.removeEventListener('keydown', tecla); document.removeEventListener('pointerdown', fora); };
   }, [menuAberto]);
   const [showContactPanel, setShowContactPanel] = useState(true);
   // No celular a lista e a conversa ocupam a tela inteira, uma de cada vez.
@@ -822,8 +825,7 @@ export default function App() {
   // Gestão é ferramenta de quem toca a unidade: o dono, quem gerencia a equipe e o Financeiro (a visão dele).
   const veGestao = !eu.carregado || eu.dono || eu.gerenciaEquipe || podeNoCargo(eu, 'financeiro');
   const podeAba = (t: NavTab) =>
-    t === 'chat' || t === 'mesa' || t === 'equipe' ? true : t === 'rede' ? podeRede : t === 'operations' ? veSala || veFicha : t === 'gestao' ? veGestao : (MODULO_DA_ABA[t] || []).some((m) => podeNoCargo(eu, m));
-  const chatNaoLidas = useChatNaoLidas(Boolean(authUser), true);
+    RETIRED_NAV_TABS.has(t) ? false : t === 'equipe' ? true : t === 'rede' ? podeRede : t === 'operations' ? veSala || veFicha : t === 'gestao' ? veGestao : (MODULO_DA_ABA[t] || []).some((m) => podeNoCargo(eu, m));
   // Mural sem ciência + convites sem resposta: o número em "Calendário e mural".
   const [equipePendentes, setEquipePendentes] = useState(0);
   useEffect(() => {
@@ -1773,7 +1775,9 @@ export default function App() {
   const atlasInbox = tab === 'inbox';
   const atlasFinance = tab === 'cash';
   const atlasConnections = tab === 'connections';
-  const atlasDashboard = tab === 'dashboard' || atlasOrders || atlasCatalog || atlasCustomers || atlasInbox || atlasFinance || atlasConnections;
+  const atlasPrimaryPage = tab === 'dashboard' || atlasOrders || atlasCatalog || atlasCustomers || atlasInbox || atlasFinance || atlasConnections;
+  const atlasDashboard = NAV_TABS.includes(tab);
+  const atlasSecondary = atlasDashboard && !atlasPrimaryPage;
   const temaTopo = (
 <div className="topbar-theme-pill" role="group" aria-label="Alternar tema">
             <button
@@ -1797,6 +1801,7 @@ export default function App() {
           </div>
   );
   const avisosTopo = (<AvisosSino
+              destinoDisponivel={d => d.tipo !== 'processo' && d.tipo !== 'gestao'}
               onAbrir={(d) => {
                 if (d.tipo === 'cliente') {
                   setClienteParaAbrir(d.id);
@@ -1856,29 +1861,8 @@ export default function App() {
   );
 
 
-  return (
-    <div className={`app-shell ${atlasDashboard ? 'atlas-shell' : ''} ${atlasOrders ? 'atlas-orders-shell' : ''} ${atlasCatalog ? 'atlas-catalog-shell' : ''} ${atlasCustomers ? 'atlas-customers-shell' : ''} ${atlasInbox ? 'atlas-inbox-shell' : ''} ${atlasFinance ? 'atlas-finance-shell' : ''} ${atlasConnections ? 'atlas-connections-shell' : ''} ${entraNaTela ? 'entra' : ''} ${menuAberto ? 'menu-aberto' : ''} ${sidebarMini ? 'sidebar-mini' : ''} ${consultaStage ? 'consulta-stage' : ''} ${agentsStage ? 'agents-stage' : ''} ${operationsStage ? 'operations-stage' : ''}`}>
-      {(telaEstreita || atlasDashboard) && <button type="button" className="menu-fundo" aria-label="Fechar menu" tabIndex={-1} onClick={() => { setMenuAberto(false); if (atlasDashboard) requestAnimationFrame(() => document.getElementById('atlas-mais')?.focus()); }} />}
-      <div
-        className="sidebar-wrap" id={atlasDashboard ? "atlas-menu" : undefined}
-        inert={(telaEstreita || atlasDashboard) && !menuAberto ? true : undefined}
-        onClickCapture={(e) => {
-          // Na gaveta, escolher um item do menu fecha a gaveta.
-          if ((telaEstreita || atlasDashboard) && (e.target as HTMLElement).closest('.nav-item, .sb-rail-item, .sb-central, .sb-footer-btn') || atlasDashboard && (e.target as HTMLElement).closest('.sb-tool')) setMenuAberto(false);
-        }}
-      >
-        <button
-          className="sb-mid-toggle"
-          type="button"
-          onClick={() => setSidebarMini((v) => !v)}
-          aria-label={sidebarMini ? 'Expandir barra lateral' : 'Recolher barra lateral'}
-          title={sidebarMini ? 'Expandir barra lateral' : 'Recolher barra lateral'}
-        >
-          {sidebarMini ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
-        </button>
-
-        <aside className={`sidebar ${sidebarMini ? 'mini' : ''}`} aria-label="Navegação principal">
-          <div className="brand-bar">
+  const menuBody = (<>
+          <div className="brand-bar" hidden={atlasDashboard}>
             <div className="brand-left">
               <ZapFlowLogo
                 size={42}
@@ -1906,18 +1890,8 @@ export default function App() {
           <RedeSwitcher mini={sidebarMini} onGerenciar={() => (multiDono ? irPara('central') : abrirRede())} />
 
           <nav className="nav-list" aria-label="Menu principal">
-            {!sidebarMini && <p className="sb-secao">Principal</p>}
-            <button
-              className={`nav-item ${tab === 'mesa' ? 'active' : ''}`}
-              type="button"
-              title={mesaTitle}
-              onClick={() => setTab('mesa')}
-            >
-              <span className="nav-item-left">
-                <Sun size={17} />
-                {!sidebarMini && mesaTitle}
-              </span>
-            </button>
+            {!sidebarMini && !atlasDashboard && <p className="sb-secao">Principal</p>}
+
             <button
               hidden={atlasDashboard || !podeAba('kanban')}
               className={`nav-item ${tab === 'kanban' ? 'active' : ''}`}
@@ -2053,30 +2027,8 @@ export default function App() {
               </span>
               {!sidebarMini && <span className="nav-count">{data.unifiedMetrics?.sidebar.customers ?? data.contacts.length}</span>}
             </button>
-            <button
-              hidden={!podeAba('processos')}
-              className={`nav-item ${tab === 'processos' ? 'active' : ''}`}
-              type="button"
-              title="Processos"
-              onClick={() => setTab('processos')}
-            >
-              <span className="nav-item-left">
-                <ListChecks size={17} />
-                {!sidebarMini && 'Processos'}
-              </span>
-            </button>
-            <button
-              hidden={!podeAba('tracking')}
-              className={`nav-item ${tab === 'tracking' ? 'active' : ''}`}
-              type="button"
-              title="Rastreamento"
-              onClick={() => setTab('tracking')}
-            >
-              <span className="nav-item-left">
-                <Radar size={17} />
-                {!sidebarMini && 'Rastreamento'}
-              </span>
-            </button>
+
+
             {!sidebarMini && <p className="sb-secao">Equipe</p>}
             <button
               className={`nav-item ${tab === 'equipe' ? 'active' : ''}`}
@@ -2091,33 +2043,10 @@ export default function App() {
               {!sidebarMini && equipePendentes > 0 && <span className="nav-badge-red" title="Avisos do mural e convites esperando você">{equipePendentes}</span>}
               {sidebarMini && equipePendentes > 0 && <span className="nav-badge-dot">{equipePendentes}</span>}
             </button>
+
+
             <button
-              className={`nav-item ${tab === 'chat' ? 'active' : ''}`}
-              type="button"
-              title={chatNaoLidas ? `Chat da equipe: ${chatNaoLidas} não lidas` : 'Chat da equipe'}
-              onClick={() => setTab('chat')}
-            >
-              <span className="nav-item-left">
-                <MessagesSquare size={17} />
-                {!sidebarMini && 'Chat da equipe'}
-              </span>
-              {!sidebarMini && chatNaoLidas > 0 && <span className="nav-badge-red">{chatNaoLidas > 99 ? '99+' : chatNaoLidas}</span>}
-              {sidebarMini && chatNaoLidas > 0 && <span className="nav-badge-dot">{chatNaoLidas > 99 ? '99+' : chatNaoLidas}</span>}
-            </button>
-            <button
-              hidden={!podeAba('gestao')}
-              className={`nav-item ${tab === 'gestao' ? 'active' : ''}`}
-              type="button"
-              title="Central de gestão"
-              onClick={() => setTab('gestao')}
-            >
-              <span className="nav-item-left">
-                <Gauge size={17} />
-                {!sidebarMini && 'Gestão'}
-              </span>
-            </button>
-            <button
-              hidden={!podeAba('dashboard')}
+              hidden={atlasDashboard || !podeAba('dashboard')}
               className={`nav-item ${tab === 'dashboard' ? 'active' : ''}`}
               type="button"
               title="Dashboard"
@@ -2252,6 +2181,8 @@ export default function App() {
               title="Configurações (Conexões, API, Travas e Tema)"
               data-guia="configuracoes"
               onClick={() => {
+                setAtlasSettingsFromDock(true);
+                setSystemSubTab('configuracoes');
                 setTab('connections');
               }}
             >
@@ -2341,7 +2272,7 @@ export default function App() {
             </div>
           ) : null}
           {/* Você: abre o perfil (foto, nome, e-mail, senha, avisos e tema). */}
-          <button type="button" className={`sb-voce ${sidebarMini ? 'is-mini' : ''}`} onClick={() => setPerfilAberto(true)} title="Meu perfil" aria-label="Abrir meu perfil">
+          <button hidden={atlasDashboard} type="button" className={`sb-voce ${sidebarMini ? 'is-mini' : ''}`} onClick={() => setPerfilAberto(true)} title="Meu perfil" aria-label="Abrir meu perfil">
             <Avatar nome={eu.pessoa?.nome || authUser.name || authUser.email} foto={eu.pessoa?.foto ?? null} id={eu.pessoa?.id} tamanho={32} />
             {!sidebarMini && (
               <span className="sb-voce-txt">
@@ -2350,19 +2281,50 @@ export default function App() {
               </span>
             )}
           </button>
-        </aside>
-      </div>
+  </>);
 
-      <main className={`main-area ${consultaStage ? 'consulta-stage-main' : ''}`} inert={atlasDashboard && menuAberto ? true : undefined}>
+  return (
+    <div className={`app-shell ${atlasDashboard ? 'atlas-shell' : ''} ${atlasSecondary ? 'atlas-secondary-shell' : ''} ${atlasOrders ? 'atlas-orders-shell' : ''} ${atlasCatalog ? 'atlas-catalog-shell' : ''} ${atlasCustomers ? 'atlas-customers-shell' : ''} ${atlasInbox ? 'atlas-inbox-shell' : ''} ${atlasFinance ? 'atlas-finance-shell' : ''} ${atlasConnections ? 'atlas-connections-shell' : ''} ${entraNaTela ? 'entra' : ''} ${menuAberto ? 'menu-aberto' : ''} ${sidebarMini ? 'sidebar-mini' : ''} ${consultaStage ? 'consulta-stage' : ''} ${agentsStage ? 'agents-stage' : ''} ${operationsStage ? 'operations-stage' : ''}`}>
+      {!atlasDashboard && telaEstreita && <button type="button" className="menu-fundo" aria-label="Fechar menu" tabIndex={-1} onClick={() => { setMenuAberto(false); if (atlasDashboard) requestAnimationFrame(() => document.getElementById('atlas-mais')?.focus()); }} />}
+      {!atlasDashboard && <div
+        className="sidebar-wrap"
+        inert={(telaEstreita || atlasDashboard) && !menuAberto ? true : undefined}
+        onClickCapture={(e) => {
+          // Na gaveta, escolher um item do menu fecha a gaveta.
+          if ((telaEstreita || atlasDashboard) && (e.target as HTMLElement).closest('.nav-item, .sb-rail-item, .sb-central, .sb-footer-btn') || atlasDashboard && (e.target as HTMLElement).closest('.sb-tool')) setMenuAberto(false);
+        }}
+      >
+        <button
+          className="sb-mid-toggle"
+          type="button"
+          onClick={() => setSidebarMini((v) => !v)}
+          aria-label={sidebarMini ? 'Expandir barra lateral' : 'Recolher barra lateral'}
+          title={sidebarMini ? 'Expandir barra lateral' : 'Recolher barra lateral'}
+        >
+          {sidebarMini ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+        </button>
+
+        <aside className={`sidebar ${sidebarMini ? 'mini' : ''}`} aria-label="Navegação principal">
+          {menuBody}
+        </aside>
+      </div>}
+
+      <main className={`main-area ${consultaStage ? 'consulta-stage-main' : ''}`}>
         {/* Topbar minimalista em 1 linha — sem subtítulo (Intellecta + Client Dashboard) */}
         {atlasDashboard ? <header className={`atlas-header ${atlasScrolled ? 'is-scrolled' : ''}`}>
           <div className="atlas-brand"><span className="atlas-mark" aria-hidden>Z</span><span><strong>ZapFlow</strong><small>{data.companyProfile?.companyName || 'Operação local'}</small></span></div>
+          <div className="atlas-nav-shell">
           <AtlasNavigation<NavTab> items={([
             ['dashboard','Dashboard'],['pedidos','Pedidos'],['catalog','Catálogo'],['customers','Clientes'],['cash','Financeiro'],['inbox','Conversas'],['kanban','Produção'],
           ] as const).filter(([id])=>podeAba(id)).map(([id,label])=>({id,label,count:id==='pedidos'?data.orders.filter(o=>o.op_stage!=='cancelado').length:id==='inbox'?(data.unifiedMetrics?.sidebar.inboxAwaiting || data.unifiedMetrics?.sidebar.inboxTotal || data.contacts.length):undefined}))} current={tab} highlightMore={!(tab==='connections'&&atlasSettingsFromDock)} expanded={menuAberto} onNavigate={id=>{setMenuAberto(false);setTab(id);window.scrollTo({top:0,behavior:'instant'});}} onMore={()=>{
             if(menuAberto){setMenuAberto(false);return;}
-            setMenuAberto(true);requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.atlas-shell .nav-list button:not([hidden])')?.focus());
+            setMenuAberto(true);requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('#atlas-menu .nav-list button:not([hidden])')?.focus());
           }}/>
+          <div id="atlas-menu" className="atlas-more-popover" hidden={!menuAberto}
+            onClick={e => { const row = (e.target as HTMLElement).closest('.nav-item, .sb-rail-item, .sb-sub-item, .sb-central, .sb-footer-btn, .sb-tool'); if (row && !row.matches('.sb-rail-item.active[aria-expanded]')) setMenuAberto(false); }}>
+            {menuBody}
+          </div>
+          </div>
           <div className="atlas-header-tools">{apiTopo}{perfilTopo}{sairTopo}</div>
         </header> : <header className="moldura">
           <div className="topbar-left">
@@ -2385,13 +2347,13 @@ export default function App() {
         </header>}
 
         {atlasDashboard && <nav className="atlas-dock" aria-label="Atalhos do painel">
-          <button type="button" title="Início operacional" aria-label="Início operacional" onClick={() => setTab('mesa')}><LayoutDashboard size={18} strokeWidth={1.7}/></button>
           {podeAba('connections') && <button type="button" title="Configurações" aria-label="Configurações" aria-current={tab==='connections'&&atlasSettingsFromDock?'page':undefined} onClick={() => {setAtlasSettingsFromDock(true);setSystemSubTab('configuracoes');setTab('connections');}}><Settings size={18} strokeWidth={1.7}/></button>}
           {podeNoCargo(eu,'consulta') && <button type="button" title="Consulta" aria-label="Consulta" onClick={() => { setTab('agents'); setAgentsSubTab('consulta'); setShowNewToolForm(false); }}><Bot size={18} strokeWidth={1.7}/></button>}
           <hr aria-hidden/>
           {avisosTopo}
           <button type="button" title={theme === 'dark' ? 'Tema claro' : 'Tema escuro'} aria-label={theme === 'dark' ? 'Tema claro' : 'Tema escuro'} onClick={e=>toggleAtlasTheme(e.currentTarget)}><span className="atlas-theme-icon" key={theme} aria-hidden>{theme === 'dark' ? <Sun size={18} strokeWidth={1.7}/> : <Moon size={18} strokeWidth={1.7}/>}</span></button>
         </nav>}
+        {atlasSecondary && <div className="atlas-pedido-titulo atlas-secondary-title"><AtlasRiseTitle key={tab} text={meta.title}/>{acoesTopo}</div>}
         <React.Suspense fallback={<TelaCarregando />}>
         {/* TELA 0: DASHBOARD — Fonte única unificada com o Financeiro 3.0 */}
         {tab === 'dashboard' && (
@@ -3167,6 +3129,7 @@ export default function App() {
         )}
 
         {/* TELA 3: FLUXOGRAMA — Estrutura dominante: Mesa de desenho técnico */}
+        {tab === 'workflow' && !data.workflows[0] && <section className="atlas-secondary-empty" aria-label="Fluxograma vazio">Nenhum fluxograma disponível.</section>}
         {tab === 'workflow' && data.workflows[0] && (
           <div className="miolo-flush">
             <WorkflowCanvas
@@ -3413,7 +3376,8 @@ export default function App() {
                 <NicheCrmHub
                   playbooks={playbooks}
                   catalog={catalog}
-                  onOpenModule={(moduleId) => setTab(moduleId as NavTab)}
+                  canOpenModule={moduleId => NAV_TABS.includes(moduleId as NavTab) && podeAba(moduleId as NavTab)}
+                  onOpenModule={moduleId => { if (NAV_TABS.includes(moduleId as NavTab) && podeAba(moduleId as NavTab)) setTab(moduleId as NavTab); }}
                   onFocusNicheApis={(nicheId) => {
                     setApiNicheFilter(nicheId);
                     setAgentsSubTab('biblioteca');
@@ -4051,10 +4015,6 @@ export default function App() {
               setClienteParaAbrir(id);
               setTab('customers');
             }}
-            abrirProcesso={(id: string) => {
-              setProcessoParaAbrir(id);
-              setTab('processos');
-            }}
             abrirPropostas={() => setTab('proposals')}
           />
         )}
@@ -4091,8 +4051,9 @@ export default function App() {
           <OperationsRoom
             data={{ ...data, agents: data.agents.filter(agent => agent.active && agent.id === data.agentRouting?.primaryAgentId) }}
             allAgentSkills={allAgentSkills}
+            canNavigateTab={nextTab => NAV_TABS.includes(nextTab as NavTab) && podeAba(nextTab as NavTab)}
             onNavigateTab={(nextTab, subTab) => {
-              if (NAV_TABS.includes(nextTab as NavTab)) {
+              if (NAV_TABS.includes(nextTab as NavTab) && podeAba(nextTab as NavTab)) {
                 setTab(nextTab as NavTab);
                 if (nextTab === 'agents' && subTab && AGENTS_SUBS.includes(subTab as AgentsSubTab)) {
                   setAgentsSubTab(subTab as AgentsSubTab);

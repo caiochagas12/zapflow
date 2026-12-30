@@ -24,6 +24,7 @@ interface OperationsRoomProps {
   data: BootstrapData;
   allAgentSkills: AgentSkillItem[];
   onNavigateTab: (tab: string, subTab?: string) => void;
+  canNavigateTab: (tab: string) => boolean;
   onOpenAgent: (agentId: string) => void;
   onRefreshBootstrap: () => Promise<void>;
   showToast: (msg: string) => void;
@@ -268,6 +269,7 @@ export const OperationsRoom: React.FC<OperationsRoomProps> = ({
   data,
   allAgentSkills,
   onNavigateTab,
+  canNavigateTab,
   onOpenAgent,
   onRefreshBootstrap,
   showToast,
@@ -1422,13 +1424,13 @@ export const OperationsRoom: React.FC<OperationsRoomProps> = ({
                     )}
                   </div>
 
-                  <button
+                  {canNavigateTab(selectedRoom.targetTab) && <button
                     type="button"
                     className="btn btn-acao ops-inspector-cta"
                     onClick={() => onNavigateTab(selectedRoom.targetTab, selectedRoom.targetSubTab)}
                   >
                     Abrir {selectedRoom.title} <ArrowUpRight size={15} />
-                  </button>
+                  </button>}
                 </div>
               );
             })()}

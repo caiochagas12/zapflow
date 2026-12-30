@@ -61,7 +61,7 @@ function Pill({ s }: { s: Situacao }) {
 
 const STATUS_PARCELA: Record<string, string> = { planned: 'prevista', pending: 'a receber', partial: 'parcial', paid: 'paga', overdue: 'vencida', canceled: 'cancelada', refunded: 'estornada' };
 
-function Ficha({ id, voltar, abrirCliente, abrirProcesso, abrirPropostas, onMudou }: { id: string; voltar: () => void; abrirCliente: (id: string) => void; abrirProcesso: (id: string) => void; abrirPropostas: () => void; onMudou: () => unknown }) {
+function Ficha({ id, voltar, abrirCliente, abrirProcesso, abrirPropostas, onMudou }: { id: string; voltar: () => void; abrirCliente: (id: string) => void; abrirProcesso?: (id: string) => void; abrirPropostas: () => void; onMudou: () => unknown }) {
   const [c, setC] = useState<Detalhe | null>(null);
   const [erro, setErro] = useState('');
   const [encerrando, setEncerrando] = useState(false);
@@ -220,7 +220,7 @@ function Ficha({ id, voltar, abrirCliente, abrirProcesso, abrirPropostas, onMudo
               {c.processos.map((p) => (
                 <li key={p.id}>
                   <div className="hr-linha">
-                    <button type="button" className="cart-link" onClick={() => abrirProcesso(p.id)}>{p.numero} · {p.titulo}</button>
+                    {abrirProcesso ? <button type="button" className="cart-link" onClick={() => abrirProcesso(p.id)}>{p.numero} · {p.titulo}</button> : <span>{p.numero} · {p.titulo}</span>}
                     <span className="hr-o-que">{p.status.replace('_', ' ')}{p.concluido_em ? ` em ${dataBr(p.concluido_em.slice(0, 10))}` : ''}</span>
                   </div>
                 </li>
@@ -248,7 +248,7 @@ function Ficha({ id, voltar, abrirCliente, abrirProcesso, abrirPropostas, onMudo
   );
 }
 
-export function ContratosModule({ abrirCliente, abrirProcesso, abrirPropostas }: { abrirCliente: (id: string) => void; abrirProcesso: (id: string) => void; abrirPropostas: () => void }) {
+export function ContratosModule({ abrirCliente, abrirProcesso, abrirPropostas }: { abrirCliente: (id: string) => void; abrirProcesso?: (id: string) => void; abrirPropostas: () => void }) {
   const [lista, setLista] = useState<Linha[] | null>(null);
   const [filtro, setFiltro] = useState<Situacao | 'todos'>('todos');
   const [busca, setBusca] = useState('');
