@@ -11,8 +11,8 @@ type Session = { id: string; status: 'active' | 'paused' | 'expired' | 'revoked'
 type SessionState = { eligible: boolean; authorized: boolean; canStart: boolean; authorizedUntil: string | null; session: Session | null };
 
 const ACTIONS: Record<Action, { label: string; description: string }> = {
-  authorize: { label: 'Autorizar este contato', description: 'Autoriza somente este contato verificado, por até 2 horas. Não inicia a Clara nem ativa respostas automáticas gerais.' },
-  start: { label: 'Iniciar sessão de teste', description: 'Inicia a recepção isolada por até 1 hora, limitada à autorização. O histórico anterior permanece e o contexto da Clara começa de novo.' },
+  authorize: { label: 'Autorizar este contato', description: 'Autoriza somente este contato verificado, por até 15 minutos. Não inicia a Clara nem ativa respostas automáticas gerais.' },
+  start: { label: 'Iniciar sessão de teste', description: 'Inicia a recepção isolada por até 15 minutos, limitada à autorização. O histórico anterior permanece e o contexto da Clara começa de novo.' },
   reset: { label: 'Nova sessão de teste', description: 'Reinicia o contexto da Clara sem apagar o histórico da conversa. Não prolonga o prazo nem concede nova autorização.' },
   pause: { label: 'Pausar sessão de teste', description: 'Pausa somente este piloto. A pausa geral da conversa não será alterada.' },
   resume: { label: 'Retomar sessão de teste', description: 'Retoma somente este piloto, quando autorizado. A pausa geral da conversa não será alterada.' },

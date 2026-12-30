@@ -4,7 +4,7 @@ import { scheduleBackground, runBackground } from './shutdown.mjs';
 // (palavra-chave, boas-vindas, fora do horário) e, se nada bater, a IA.
 import { db, getSetting, setSetting, uid, unidadeAtualId, naUnidade } from './db.mjs';
 import { processIncomingMessage } from './ai.mjs';
-import { claraPilotMode, numberAutomationAllowed, currentReceptionSession, updateReceptionSession, pauseReceptionReview, invalidateReceptionOrigin } from './clara-pilot.mjs';
+import { claraPilotMode, numberAutomationAllowed, currentReceptionSession, updateReceptionSession, pauseReceptionReview, invalidateReceptionOrigin, receptionEmergencyStopped } from './clara-pilot.mjs';
 import { classifyScopeReview, reviewInbound, scopeReviewContinuation, isScopeReviewPause, pauseForScopeReview } from './scope-review.mjs';
 import { contatoPorTelefone, contatoWhatsAppOpaco } from './telefone.mjs';
 import { claimApprovalContinuation, consumeApproval, getApproval, markContinuation, requireApprovalRecovery } from './human-approval.mjs';
@@ -462,16 +462,14 @@ async function replyWithReception(contactId,send,options){
   const anchor=latestMessageRow(contactId);
   const ticket=aiTurn.get(key)||0;
   const current=()=>{
-    const guard=getSetting('guardrails_config',null);
-    const kill=guard?.pausa?.ligado===true&&(!Array.isArray(guard._configured)||guard._configured.includes('pausa'));
-    return Boolean(!kill&&getAutoReplyConfig().aiFallback&&getSetting('ai_config',{}).autoReply!==false&&admitted()&&(aiTurn.get(key)||0)===ticket&&!updatedSince(contactId,anchor));
+    return Boolean(!receptionEmergencyStopped()&&getSetting('ai_config',{}).autoReply!==false&&admitted()&&(aiTurn.get(key)||0)===ticket&&!updatedSince(contactId,anchor));
   };
   const pause=(reason,meta={})=>current()?pauseReceptionReview(contactId,numeroId,session.id,verify(),reason,sourceRow,meta):{stale:true,replyText:null};
   const scope=scopeReviewContinuation(pending);
   if(scope.reason||pending.some(m=>isCancellationRequest(m.body)))return pause(scope.reason||'Cancelamento exige revisão humana.');
   const blocked=operationalGuardrailBlock(contact,{ai:true});
   if(blocked){recordGuardrailBlock(contactId,blocked);return {blocked:true,replyText:null};}
-  if(!getAutoReplyConfig().aiFallback||getSetting('ai_config',{}).autoReply===false)return {blocked:true,replyText:null};
+  if(receptionEmergencyStopped()||getSetting('ai_config',{}).autoReply===false)return {blocked:true,replyText:null};
   aiGenerationInFlight.add(key);
   try{
     const input=pending.slice(-20).map(m=>String(m.body||'').trim()).filter(Boolean).join('\n');

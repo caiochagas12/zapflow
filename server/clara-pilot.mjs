@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
-import { db, getSettingDaUnidade, setSettingDaUnidade, unidadeAtualId } from './db.mjs';
+import { db, getSetting, getSettingDaUnidade, setSettingDaUnidade, unidadeAtualId } from './db.mjs';
 
 const key = id => `clara_pilot_number:${id}`;
 const sessionKey = id => `clara_private_reception_session:${id}`;
 export const invalidateReceptionGrant = id => setSettingDaUnidade(sessionKey(id),null);
 const boot = crypto.randomUUID();
-const grantMs = 120 * 60_000;
-const sessionMs = 60 * 60_000;
+const grantMs = 15 * 60_000;
+const sessionMs = 15 * 60_000;
 export const claraPilotMode = id => id ? getSettingDaUnidade(key(id), null) : null;
 export function setClaraPilotMode(id, mode) {
   if (!['off','assisted','order_review','isolated_reception'].includes(mode)) throw new Error('Modo de piloto invalido.');
@@ -31,7 +31,15 @@ export function receptionBinding(route) {
   if(route?.kind!=='phone'||!route.identity||!route.peer||!route.unitId||!route.numeroId||!route.account||!route.generation)return null;
   return crypto.createHash('sha256').update(JSON.stringify([route.identity,route.peer,route.unitId,route.numeroId,route.account,route.generation])).digest('hex');
 }
+export function receptionEmergencyStopped(){
+  const guard=getSetting('guardrails_config',null);
+  return guard?.pausa?.ligado===true&&(!Array.isArray(guard._configured)||guard._configured.includes('pausa'));
+}
+export function invalidateAllReceptionGrants(){
+  for(const {key} of db.prepare("SELECT key FROM settings WHERE key LIKE 'clara_private_reception_session:%'").all())invalidateReceptionGrant(key.slice('clara_private_reception_session:'.length));
+}
 function validNumberContact(contactId,numeroId){
+  if(receptionEmergencyStopped())return null;
   if(claraPilotMode(numeroId)!=='isolated_reception')return null;
   const contact=db.prepare('SELECT * FROM contacts WHERE id=?').get(contactId);
   const number=db.prepare('SELECT ativo,provedor FROM wa_numeros WHERE id=?').get(numeroId);
@@ -62,7 +70,7 @@ export function receptionStatus(contactId,numeroId,binding){
   const valid=authorized&&eligible&&state.grant.binding===binding;
   const existing=own&&state.session&&Number.isFinite(state.session.expiresAt)?state.session:null;
   const session=existing?{id:existing.id,status:existing.revoked?'revoked':!aliveSession(state,existing.id)||!valid?'expired':existing.paused||globalChanged(contact,existing)?'paused':'active',expiresAt:new Date(existing.expiresAt).toISOString(),reviewRequired:Boolean(existing.reviewRow)}:null;
-  return {eligible,canStart:Boolean(valid&&(!existing||!aliveSession(state,existing.id))),authorized,authorizedUntil:authorized?new Date(state.grant.expiresAt).toISOString():null,reason:eligible&&(!authorized||valid)?null:'Vínculo do destinatário ou autorização indisponível. Confira no WhatsApp original e na configuração do número.',session};
+  return {eligible,canStart:Boolean(valid&&!existing),authorized,authorizedUntil:authorized?new Date(state.grant.expiresAt).toISOString():null,reason:eligible&&(!authorized||valid)?null:'Vínculo do destinatário ou autorização indisponível. Confira no WhatsApp original e na configuração do número.',session};
 }
 export function authorizedReceptionSession(contactId,numeroId,binding,{allowPaused=false}={}){
   const state=stateOf(numeroId);
@@ -95,7 +103,7 @@ export function changeReceptionSession(contactId,numeroId,{action,sessionId,bind
   if(!own||!aliveGrant(state)||state.grant.binding!==binding)throw error('Autorize o contato novamente.');
   const existing=state.session;
   if(action==='start'){
-    if(existing&&aliveSession(state,existing.id))throw error('Sessão ativa; atualize a conversa.');
+    if(existing)throw error('Sessão ativa; atualize a conversa.');
   }else if(!aliveSession(state,sessionId))throw error('Sessão ausente, expirada ou alterada.');
   if(action==='start'||action==='reset'){
     const boundary=db.prepare('SELECT COALESCE(MAX(rowid),0) n FROM messages WHERE contact_id=?').get(contactId).n;
