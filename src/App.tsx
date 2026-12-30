@@ -3150,7 +3150,8 @@ export default function App() {
 
         {/* TELA 4: NICHOS + CAPACIDADES CRM (mapa → biblioteca → conectadas → agentes) */}
         {tab === 'agents' && (() => {
-          const catalog = data.apiCatalog || [];
+          // Curadoria de apresentação; o catálogo de execução e conexões existentes permanecem intactos.
+          const catalog = (data.apiCatalog || []).filter(item => ['cat_cnpj', 'cat_cep', 'cat_viacep', 'cat_ncm'].includes(item.id));
           const playbooks = data.nichePlaybooks || [];
           const nicheOptions = [
             { id: 'todos', label: 'Todos os nichos' },
@@ -3176,10 +3177,6 @@ export default function App() {
           const connectedNames = new Set(
             data.customTools.map((t) => String(t.name || '').trim().toLowerCase()).filter(Boolean)
           );
-          const catalogConnectedCount = catalog.filter((item) =>
-            connectedNames.has(String(item.name || '').trim().toLowerCase()) ||
-            connectedUrls.has(item.url)
-          ).length;
 
           return (
             <div
@@ -3218,7 +3215,7 @@ export default function App() {
                     className={agentsSubTab === 'conectadas' ? 'active' : ''}
                     onClick={() => setAgentsSubTab('conectadas')}
                   >
-                    Conectadas ({catalogConnectedCount})
+                    Conectadas ({data.customTools.length})
                   </button>
                   <button
                     type="button"
@@ -3397,7 +3394,7 @@ export default function App() {
                     <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: 420 }}>
                       <input
                         className="input"
-                        placeholder="Buscar por uso no CRM (frete, CNPJ, funil, ROAS...)"
+                        placeholder="Buscar CNPJ, CEP ou NCM"
                         value={apiSearch}
                         onChange={(e) => setApiSearch(e.target.value)}
                         style={{ paddingLeft: 36 }}
@@ -3405,22 +3402,6 @@ export default function App() {
                       <Search size={15} style={{ position: 'absolute', left: 12, top: 14, color: 'var(--tinta-3)', pointerEvents: 'none' }} />
                     </div>
                     <span className="selo selo-ok">{filteredCatalog.length} capacidades neste filtro</span>
-                    <button
-                      className="btn btn-acao"
-                      type="button"
-                      onClick={async () => {
-                        const r = await fetch('/api/custom-tools/connect-catalog', { method: 'POST' });
-                        const out = await r.json();
-                        await loadBootstrap();
-                        showToast(
-                          out.ok
-                            ? `Biblioteca ligada: +${out.added} · ${out.connected}/${out.catalog} no ar`
-                            : out.error || 'Falha ao conectar catálogo'
-                        );
-                      }}
-                    >
-                      <Plus size={14} /> Conectar todas
-                    </button>
                   </div>
 
                   <div className="chip-bar" role="group" aria-label="Filtrar por nicho">
