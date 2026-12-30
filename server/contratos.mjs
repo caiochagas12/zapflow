@@ -293,13 +293,13 @@ function fotografar(item) {
       custoLinha: c.line_cost,
     }));
   } catch {}
-  let custo = Number(prod.cost || 0);
+  let custo = prod.cost_known ? Number(prod.cost || 0) : null;
   if (['composite', 'kit'].includes(prod.item_type)) {
     try {
       custo = computeCompositeCost(prod.id);
     } catch {}
   }
-  return { custo: Math.round(custo * 100), composicao };
+  return { custo: custo === null ? null : Math.round(custo * 100), composicao };
 }
 
 /**

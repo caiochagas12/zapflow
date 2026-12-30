@@ -13,4 +13,6 @@ verified: 2026-12-15
 
 Fotos locais do catálogo ficam em `catalog_product_photos`, no banco da unidade, sem enviar bytes na lista. A leitura e a edição usam as permissões do Catálogo e o contexto da unidade; `photo_url` identifica a versão da foto, e `image_url` preserva o endereço antigo como fallback. A foto é validada, redimensionada e gravada sem metadados em WebP; o backup da unidade inclui os bytes e excluir o produto elimina a foto. [catalog-product-photo](../../../server/catalog-product-photo.mjs) · [catalog-routes-v3](../../../server/catalog-routes-v3.mjs)
 
+O custo do produto tem estado explícito: cost_known=1 para valores informados (inclusive zero), cost_known=0 quando não informado. O campo numérico cost permanece por compatibilidade, mas margens ficam nulas quando o custo necessário é desconhecido. Composições e novos snapshots de estoque/pedido propagam essa condição sem alterar quantidades, preço ou históricos.
+
 **Impacto previsto.** Cadastrar o catálogo real afeta o resumo enviado ao LLM, a recomendação automática e a geração de propostas. O cadastro deve acontecer depois deste mapa e sem transportar dados operacionais para a árvore versionável.

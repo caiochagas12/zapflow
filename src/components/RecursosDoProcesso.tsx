@@ -10,8 +10,8 @@ type Material = {
   nome: string;
   quantidade: number;
   unidade: string;
-  custoUnitCents: number;
-  custoCents: number;
+  custoUnitCents: number | null;
+  custoCents: number | null;
   controlaEstoque: boolean;
   reservado: number;
   consumido: number;
@@ -43,9 +43,9 @@ type Dinheiro = {
   recebidoCents: number;
   aReceberCents: number;
   custoPrevistoCents: number | null;
-  custoRealCents: number;
-  custo: { materiaisCents: number; comprasCents: number; despesasCents: number; horasCents?: number; horasMinutos?: number; extraMinutos?: number };
-  margemCents: number;
+  custoRealCents: number | null;
+  custo: { materiaisCents: number | null; comprasCents: number; despesasCents: number; horasCents?: number; horasMinutos?: number; extraMinutos?: number };
+  margemCents: number | null;
   margemPct: number | null;
   margemPrevistaPct: number | null;
   parcelas: Parcela[];
@@ -123,15 +123,15 @@ export function RecursosDoProcesso({ p, onMudou }: { p: Processo; onMudou: () =>
       {ok && <p className="pp-ok" role="status">{ok}</p>}
       {!temAlgo && !aberto && <p className="cab-vazio">Nenhum material, compra ou custo lançado.</p>}
 
-      {dinheiro && (dinheiro.vendidoCents > 0 || dinheiro.custoRealCents > 0) && (
+      {dinheiro && (dinheiro.vendidoCents > 0 || (dinheiro.custoRealCents ?? 0) > 0) && (
         <div className="rp-numeros">
           <div><small>Vendido</small><strong>{reais(dinheiro.vendidoCents)}</strong>{dinheiro.negociadoCents ? <em>{dinheiro.negociadoCents > 0 ? '+' : ''}{reais(dinheiro.negociadoCents)} negociado</em> : null}</div>
           <div><small>Recebido</small><strong>{reais(dinheiro.recebidoCents)}</strong><em>{reais(dinheiro.aReceberCents)} a receber</em></div>
-          <div><small>Custo real</small><strong>{reais(dinheiro.custoRealCents)}</strong>{dinheiro.custoPrevistoCents !== null && <em>previsto {reais(dinheiro.custoPrevistoCents)}</em>}</div>
+          <div><small>Custo real</small><strong>{dinheiro.custoRealCents === null ? "Não informado" : reais(dinheiro.custoRealCents)}</strong>{dinheiro.custoPrevistoCents !== null && <em>previsto {reais(dinheiro.custoPrevistoCents)}</em>}</div>
           <div className={dinheiro.margemPct !== null && dinheiro.margemPrevistaPct !== null && dinheiro.margemPct < dinheiro.margemPrevistaPct - 5 ? 'alerta' : ''}>
             <small>Margem</small>
             <strong>{dinheiro.margemPct !== null ? `${String(dinheiro.margemPct).replace('.', ',')}%` : '—'}</strong>
-            <em>{reais(dinheiro.margemCents)}{dinheiro.margemPrevistaPct !== null ? ` · prevista ${String(dinheiro.margemPrevistaPct).replace('.', ',')}%` : ''}</em>
+            <em>{dinheiro.margemCents === null ? "Indisponível" : reais(dinheiro.margemCents)}{dinheiro.margemPrevistaPct !== null ? ` · prevista ${String(dinheiro.margemPrevistaPct).replace('.', ',')}%` : ''}</em>
           </div>
         </div>
       )}
@@ -168,7 +168,7 @@ export function RecursosDoProcesso({ p, onMudou }: { p: Processo; onMudou: () =>
             <ul className="rp-lista">
               {materiais.map((m) => (
                 <li key={m.id}>
-                  <span className="rp-nome">{m.nome}<small>{qtd(m.quantidade)} {m.unidade}{m.custoUnitCents ? ` · ${reais(m.custoCents)}` : ''}</small></span>
+                  <span className="rp-nome">{m.nome}<small>{qtd(m.quantidade)} {m.unidade} {m.custoUnitCents !== null ? ` · ${reais(m.custoCents ?? 0)}` : ''}</small></span>
                   <span className={`pc-saude mini ${STATUS_MAT[m.status]?.tom || ''}`}>{STATUS_MAT[m.status]?.nome || m.status}{m.status === 'faltando' ? ` ${qtd(m.falta)}` : ''}</span>
                   {aberto && m.consumido === 0 && m.status !== 'liberado' ? (
                     <select className="input rp-etapa" aria-label={`Quando usar ${m.nome}`} value={m.etapaId || ''} disabled={ocupado} onChange={(e) => fazer(() => chamar(`/api/processos/${p.id}/materiais/${m.id}`, { method: 'POST', body: { etapa_id: e.target.value || null } }))}>
@@ -298,7 +298,7 @@ export function RecursosDoProcesso({ p, onMudou }: { p: Processo; onMudou: () =>
               })}
             </ul>
           )}
-          {(dinheiro.despesas.length > 0 || dinheiro.custo.materiaisCents > 0 || Boolean(dinheiro.custo.horasCents)) && (
+          {(dinheiro.despesas.length > 0 || (dinheiro.custo.materiaisCents ?? 0) > 0 || Boolean(dinheiro.custo.horasCents)) && (
             <p className="rp-nota">
               Custo real = {[dinheiro.custo.materiaisCents ? `materiais ${reais(dinheiro.custo.materiaisCents)}` : '', dinheiro.custo.comprasCents ? `compras de serviço ${reais(dinheiro.custo.comprasCents)}` : '', dinheiro.custo.horasCents ? `horas ${reais(dinheiro.custo.horasCents)} (${Math.floor((dinheiro.custo.horasMinutos || 0) / 60)}h${String((dinheiro.custo.horasMinutos || 0) % 60).padStart(2, '0')}${dinheiro.custo.extraMinutos ? `, ${Math.floor(dinheiro.custo.extraMinutos / 60)}h${String(dinheiro.custo.extraMinutos % 60).padStart(2, '0')} extra` : ''})` : '', ...dinheiro.despesas.map((d) => `${d.titulo.replace(/ · PR-\d+$/, '')} ${reais(d.valorCents)}`)].filter(Boolean).join(' + ')}
             </p>

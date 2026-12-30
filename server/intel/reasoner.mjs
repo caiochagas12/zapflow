@@ -1655,10 +1655,10 @@ function synthesize(question, traces, context, interp, meta) {
       parts.push(`Sem pedidos registrados ${label} no catálogo.`);
     } else {
       parts.push(
-        `Vendas ${label}: ${cs.totalOrders} pedido(s) (${cs.totalUnitsSold} un.) · Receita R$ ${cs.totalRevenueBrl.toFixed(2)} · Custo apurado dos pedidos R$ ${cs.totalCostBrl.toFixed(2)} · Lucro bruto R$ ${cs.grossProfitBrl.toFixed(2)}.`
+        `Vendas ${label}: ${cs.totalOrders} pedido(s) (${cs.totalUnitsSold} un.) · Receita R$ ${cs.totalRevenueBrl.toFixed(2)} · Custo apurado dos pedidos ${cs.totalCostBrl == null ? 'não informado' : 'R$ '+cs.totalCostBrl.toFixed(2)} · Lucro bruto ${cs.grossProfitBrl == null ? 'indisponível' : 'R$ '+cs.grossProfitBrl.toFixed(2)}.`
       );
       for (const it of cs.items.slice(0, 6)) {
-        parts.push(`· ${it.name}: ${it.unitsSold} un. · Receita R$ ${it.revenueBrl.toFixed(2)} · Custo R$ ${it.costBrl.toFixed(2)}${it.marginPct != null ? ` (margem ${it.marginPct}%)` : ''}`);
+        parts.push(`· ${it.name}: ${it.unitsSold} un. · Receita R$ ${it.revenueBrl.toFixed(2)} · Custo ${it.costBrl == null ? 'não informado' : 'R$ '+it.costBrl.toFixed(2)}${it.marginPct != null ? ` (margem ${it.marginPct}%)` : ''}`);
       }
     }
   }
@@ -1683,7 +1683,7 @@ function synthesize(question, traces, context, interp, meta) {
       parts.push('Nenhum item ou insumo abaixo do nível de reposição no momento.');
     } else {
       parts.push(
-        `Reposição sugerida: ${cr.totalItemsToRestock} item(ns) · investimento estimado R$ ${cr.totalEstimatedBrl.toFixed(2)}:`
+        `Reposição sugerida: ${cr.totalItemsToRestock} item(ns) · investimento estimado ${cr.totalEstimatedBrl == null ? 'não informado' : 'R$ '+cr.totalEstimatedBrl.toFixed(2)}:`
       );
       for (const s of cr.suggestions.slice(0, 6)) {
         parts.push(

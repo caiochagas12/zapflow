@@ -80,6 +80,7 @@ export function initCatalogV3Schema() {
     "ALTER TABLE products ADD COLUMN barcode TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE products ADD COLUMN image_url TEXT NOT NULL DEFAULT ''",
     'ALTER TABLE products ADD COLUMN cost REAL NOT NULL DEFAULT 0',
+    'ALTER TABLE products ADD COLUMN cost_known INTEGER NOT NULL DEFAULT 1 CHECK(cost_known IN (0,1))',
     "ALTER TABLE products ADD COLUMN unit TEXT NOT NULL DEFAULT 'un'",
     'ALTER TABLE products ADD COLUMN track_stock INTEGER NOT NULL DEFAULT 1',
     'ALTER TABLE products ADD COLUMN reserved_stock REAL NOT NULL DEFAULT 0',
@@ -243,6 +244,9 @@ export function initCatalogV3Schema() {
     );
   `);
   try { db.exec('ALTER TABLE order_item_snapshots ADD COLUMN line_id TEXT'); } catch {}
+  for (const table of ['stock_movements','order_item_snapshots']) {
+    try { db.exec('ALTER TABLE '+table+' ADD COLUMN cost_known INTEGER NOT NULL DEFAULT 1 CHECK(cost_known IN (0,1))'); } catch {}
+  }
 
   // Migração não-destrutiva: ajusta itens legados com stock < 0 para service + track_stock=0
   try {
@@ -261,7 +265,7 @@ export function initCatalogV3Schema() {
 
   // Migra vínculo legado products.supplier_id -> product_suppliers sem duplicar
   try {
-    const linked = db.prepare('SELECT id, supplier_id, cost, lead_time_days FROM products WHERE supplier_id IS NOT NULL AND supplier_id != ""').all();
+    const linked = db.prepare('SELECT id, supplier_id, cost, lead_time_days FROM products WHERE cost_known=1 AND supplier_id IS NOT NULL AND supplier_id != ""').all();
     const now = new Date().toISOString();
     const insPS = db.prepare(
       `INSERT OR IGNORE INTO product_suppliers (id, product_id, supplier_id, purchase_price, min_order_qty, lead_time_days, is_preferred, updated_at)
@@ -390,7 +394,7 @@ function hasCycle(parentId, targetComponentId, visited = new Set()) {
 export function getProductComponents(productId) {
   const rows = db
     .prepare(
-      `SELECT pc.*, p.name as component_name, p.unit as component_unit, p.cost as component_cost,
+      `SELECT pc.*, p.name as component_name, p.unit as component_unit, p.cost as component_cost, p.cost_known as component_cost_known,
               p.stock as component_stock, p.reserved_stock as component_reserved,
               p.track_stock as component_track_stock, p.item_type as component_type
        FROM product_components pc
@@ -409,7 +413,7 @@ export function getProductComponents(productId) {
       conversionError = err.message;
     }
     const effectiveQty = roundQty(convertedQty * (1 + Number(r.waste_pct || 0) / 100));
-    const lineCost = roundMoney(effectiveQty * Number(r.component_cost || 0));
+    const lineCost = r.component_cost_known ? roundMoney(effectiveQty * Number(r.component_cost || 0)) : null;
     const available = Math.max(0, Number(r.component_stock || 0) - Number(r.component_reserved || 0));
     return {
       ...r,
@@ -423,18 +427,19 @@ export function getProductComponents(productId) {
 }
 
 export function computeCompositeCost(productId, visited = new Set()) {
-  if (visited.has(productId)) return 0;
+  if (visited.has(productId)) return null;
   visited.add(productId);
   const comps = getProductComponents(productId);
   if (comps.length === 0) {
-    const p = db.prepare('SELECT cost FROM products WHERE id = ?').get(productId);
-    return roundMoney(Number(p?.cost || 0));
+    const p = db.prepare('SELECT cost,cost_known FROM products WHERE id = ?').get(productId);
+    return p?.cost_known ? roundMoney(Number(p.cost || 0)) : null;
   }
   let total = 0;
   for (const c of comps) {
     const compUnitCost = ['composite', 'kit'].includes(c.component_type)
       ? computeCompositeCost(c.component_product_id, new Set(visited))
-      : Number(c.component_cost || 0);
+      : c.component_cost_known ? Number(c.component_cost || 0) : null;
+    if (compUnitCost === null) return null;
     total += Number(c.effective_qty || 0) * compUnitCost;
   }
   return roundMoney(total);
@@ -543,7 +548,7 @@ export function setProductComponents(parentProductId, components = []) {
     if (clean.length > 0) {
       const nextCost = computeCompositeCost(parentProductId);
       const nextType = ['composite', 'kit'].includes(parent.item_type) ? parent.item_type : 'composite';
-      db.prepare('UPDATE products SET cost = ?, item_type = ?, updated_at = ? WHERE id = ?').run(nextCost, nextType, now, parentProductId);
+      db.prepare('UPDATE products SET cost = ?, cost_known=?, item_type = ?, updated_at = ? WHERE id = ?').run(nextCost ?? 0, Number(nextCost !== null), nextType, now, parentProductId);
     }
     db.exec('COMMIT');
   } catch (e) {
@@ -563,7 +568,7 @@ function recalculateParentsCost(componentProductId, visited = new Set()) {
   const now = new Date().toISOString();
   for (const row of parents) {
     const cost = computeCompositeCost(row.parent_product_id);
-    db.prepare('UPDATE products SET cost = ?, updated_at = ? WHERE id = ?').run(cost, now, row.parent_product_id);
+    db.prepare('UPDATE products SET cost = ?, cost_known=?, updated_at = ? WHERE id = ?').run(cost ?? 0, Number(cost !== null), now, row.parent_product_id);
     recalculateParentsCost(row.parent_product_id, visited);
   }
 }
@@ -584,9 +589,9 @@ export function hydrateProduct(row) {
   const available = trackStock ? roundQty(stock - reserved) : null;
   const price = roundMoney(Number(row.price || 0));
   const components = ['composite', 'kit'].includes(row.item_type) ? getProductComponents(row.id) : [];
-  const effectiveCost = components.length > 0 ? computeCompositeCost(row.id) : roundMoney(Number(row.cost || 0));
-  const marginBrl = roundMoney(price - effectiveCost);
-  const marginPct = price > 0 ? Number(((marginBrl / price) * 100).toFixed(1)) : null;
+  const effectiveCost = components.length > 0 ? computeCompositeCost(row.id) : row.cost_known ? roundMoney(Number(row.cost || 0)) : null;
+  const marginBrl = effectiveCost === null ? null : roundMoney(price - effectiveCost);
+  const marginPct = price > 0 && marginBrl !== null ? Number(((marginBrl / price) * 100).toFixed(1)) : null;
   const capacity = ['composite', 'kit'].includes(row.item_type) && components.length > 0 ? computeProductionCapacity(row.id) : null;
   const suppliers = db
     .prepare(
@@ -608,7 +613,8 @@ export function hydrateProduct(row) {
     ...product,
     photo_url: photoRevision ? `/api/catalog/v3/products/${encodeURIComponent(row.id)}/photo?v=${photoRevision}` : '',
     price,
-    cost: effectiveCost,
+    cost: effectiveCost ?? 0,
+    cost_known: Number(effectiveCost !== null),
     marginBrl,
     marginPct,
     track_stock: trackStock ? 1 : 0,
@@ -657,6 +663,18 @@ export function listCatalogProducts({ type = null, category = null, search = '',
   return hydrated;
 }
 
+function catalogCost(value) {
+  if (value == null || (typeof value === 'string' && !value.trim())) return null;
+  const n = Number(value);
+  if (!['number','string'].includes(typeof value) || !Number.isFinite(n) || n < 0) throw Object.assign(new Error('Custo inválido.'), {statusCode:400});
+  return roundMoney(n);
+}
+
+function variantCost(variant,inherited) {
+  const cost = variant.cost_known === 0 || variant.cost_known === false ? null : variant.cost === undefined ? inherited : catalogCost(variant.cost);
+  return {cost:cost ?? 0,cost_known:Number(cost !== null)};
+}
+
 export function createCatalogProduct(payload = {}, { actor = 'owner' } = {}) {
   const name = String(payload.name || '').trim();
   if (!name) throw Object.assign(new Error('Nome do item é obrigatório.'), { statusCode: 400 });
@@ -673,7 +691,9 @@ export function createCatalogProduct(payload = {}, { actor = 'owner' } = {}) {
       : -1;
   const minStock = trackStock ? Math.max(0, Number(payload.min_stock ?? 5)) : 0;
   const price = Math.max(0, roundMoney(Number(payload.price ?? 0)));
-  const cost = Math.max(0, roundMoney(Number(payload.cost ?? 0)));
+  const suppliedCost = payload.cost_known === false || payload.cost_known === 0 ? null : catalogCost(payload.cost);
+  const cost = suppliedCost ?? 0;
+  const costKnown = Number(suppliedCost !== null);
   const unit = normalizeUnit(payload.unit || (itemType === 'service' ? 'srv' : 'un'));
   const variants = Array.isArray(payload.variants)
     ? payload.variants
@@ -683,7 +703,7 @@ export function createCatalogProduct(payload = {}, { actor = 'owner' } = {}) {
           name: String(v.name).trim(),
           sku: String(v.sku || '').trim(),
           price: roundMoney(Number(v.price ?? price)),
-          cost: roundMoney(Number(v.cost ?? cost)),
+          ...variantCost(v,suppliedCost),
           stock: trackStock ? Number(v.stock ?? 0) : -1,
           active: v.active !== false,
         }))
@@ -694,9 +714,9 @@ export function createCatalogProduct(payload = {}, { actor = 'owner' } = {}) {
   db.prepare(
     `INSERT INTO products (
       id, name, category, price, stock, min_stock, supplier_id, description, pitch, active, created_at,
-      item_type, sku, barcode, image_url, cost, unit, track_stock, reserved_stock, lead_time_days,
+      item_type, sku, barcode, image_url, cost, cost_known, unit, track_stock, reserved_stock, lead_time_days,
       availability, variants_json, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`
   ).run(
     id,
     name,
@@ -713,6 +733,7 @@ export function createCatalogProduct(payload = {}, { actor = 'owner' } = {}) {
     String(payload.barcode || '').trim(),
     String(payload.image_url || '').trim(),
     cost,
+    costKnown,
     unit,
     trackStock,
     Math.max(0, Number(payload.lead_time_days ?? 2)),
@@ -726,14 +747,14 @@ export function createCatalogProduct(payload = {}, { actor = 'owner' } = {}) {
     db.prepare(
       `INSERT INTO stock_movements (
         id, product_id, movement_type, quantity, unit, stock_before, stock_after,
-        reserved_before, reserved_after, unit_cost, total_cost, reference_type,
+        reserved_before, reserved_after, unit_cost, total_cost, cost_known, reference_type,
         reference_id, notes, actor, created_at
-      ) VALUES (?, ?, 'in', ?, ?, 0, ?, 0, 0, ?, ?, 'manual', ?, 'Saldo inicial no cadastro', ?, ?)`
-    ).run(uid('smv'), id, stock, unit, stock, cost, roundMoney(stock * cost), id, actor, now);
+      ) VALUES (?, ?, 'in', ?, ?, 0, ?, 0, 0, ?, ?, ?, 'manual', ?, 'Saldo inicial no cadastro', ?, ?)`
+    ).run(uid('smv'), id, stock, unit, stock, cost, roundMoney(stock * cost), costKnown, id, actor, now);
   }
 
   // Vincula fornecedor inicial se informado
-  if (payload.supplier_id && db.prepare('SELECT id FROM suppliers WHERE id = ?').get(payload.supplier_id)) {
+  if (costKnown && payload.supplier_id && db.prepare('SELECT id FROM suppliers WHERE id = ?').get(payload.supplier_id)) {
     upsertProductSupplier({
       product_id: id,
       supplier_id: payload.supplier_id,
@@ -762,7 +783,9 @@ export function updateCatalogProduct(id, patch = {}) {
 
   const nextTrack = patch.track_stock !== undefined ? (patch.track_stock ? 1 : 0) : Number(cur.track_stock);
   const nextPrice = patch.price !== undefined ? Math.max(0, roundMoney(Number(patch.price))) : Number(cur.price);
-  const nextCost = patch.cost !== undefined ? Math.max(0, roundMoney(Number(patch.cost))) : Number(cur.cost);
+  const suppliedCost = patch.cost_known === false || patch.cost_known === 0 ? null : patch.cost !== undefined ? catalogCost(patch.cost) : cur.cost_known ? Number(cur.cost) : null;
+  const nextCost = suppliedCost ?? 0;
+  const costKnown = Number(suppliedCost !== null);
   const nextMinStock = patch.min_stock !== undefined ? Math.max(0, Number(patch.min_stock)) : Number(cur.min_stock);
   const nextUnit = patch.unit !== undefined ? normalizeUnit(patch.unit) : cur.unit;
   const nextStock = patch.stock !== undefined && Number(patch.stock) >= 0
@@ -780,7 +803,7 @@ export function updateCatalogProduct(id, patch = {}) {
               name: String(v.name).trim(),
               sku: String(v.sku || '').trim(),
               price: roundMoney(Number(v.price ?? nextPrice)),
-              cost: roundMoney(Number(v.cost ?? nextCost)),
+              ...variantCost(v,suppliedCost),
               stock: nextTrack ? Number(v.stock ?? 0) : -1,
               active: v.active !== false,
             }))
@@ -791,7 +814,7 @@ export function updateCatalogProduct(id, patch = {}) {
   db.prepare(
     `UPDATE products
      SET name = ?, category = ?, price = ?, stock = ?, min_stock = ?, supplier_id = ?, description = ?, pitch = ?,
-         item_type = ?, sku = ?, barcode = ?, image_url = ?, cost = ?, unit = ?, track_stock = ?,
+         item_type = ?, sku = ?, barcode = ?, image_url = ?, cost = ?, cost_known=?, unit = ?, track_stock = ?,
          lead_time_days = ?, availability = ?, variants_json = ?, updated_at = ?
      WHERE id = ?`
   ).run(
@@ -808,6 +831,7 @@ export function updateCatalogProduct(id, patch = {}) {
     patch.barcode !== undefined ? String(patch.barcode).trim() : cur.barcode,
     patch.image_url !== undefined ? String(patch.image_url).trim() : cur.image_url,
     nextCost,
+    costKnown,
     nextUnit,
     nextTrack,
     patch.lead_time_days !== undefined ? Math.max(0, Number(patch.lead_time_days)) : Number(cur.lead_time_days || 2),
@@ -821,7 +845,7 @@ export function updateCatalogProduct(id, patch = {}) {
 
   if (Array.isArray(patch.components)) {
     setProductComponents(id, patch.components);
-  } else if (patch.cost !== undefined) {
+  } else if (patch.cost !== undefined || patch.cost_known !== undefined) {
     recalculateParentsCost(id);
   }
 
@@ -832,6 +856,8 @@ export function updateCatalogProduct(id, patch = {}) {
 // Estoque Automatizado (Entradas, Saídas, Reservas, Consumo, Perdas, Devoluções)
 // ============================================================================
 
+const stockMovementCost = row => row?.cost_known === 0 ? {...row,unit_cost:null,total_cost:null} : row;
+
 export function recordStockMovement({
   product_id,
   variant_id = null,
@@ -839,6 +865,7 @@ export function recordStockMovement({
   quantity,
   unit = null,
   unit_cost = null,
+  cost_known = null,
   reference_type = 'manual',
   reference_id = null,
   dedupe_key = null,
@@ -854,7 +881,7 @@ export function recordStockMovement({
   // Idempotência: protege contra baixas/entradas duplicadas
   if (dedupe_key) {
     const dup = db.prepare('SELECT * FROM stock_movements WHERE dedupe_key = ?').get(dedupe_key);
-    if (dup) return { ok: true, deduplicated: true, movement: dup };
+    if (dup) return { ok: true, deduplicated: true, movement: stockMovementCost(dup) };
   }
 
   const prod = db.prepare('SELECT * FROM products WHERE id = ?').get(product_id);
@@ -906,7 +933,8 @@ export function recordStockMovement({
     stockAfter = roundQty(qtyInProdUnit);
   }
 
-  const effectiveUnitCost = unit_cost !== null && unit_cost !== undefined ? roundMoney(Number(unit_cost)) : roundMoney(Number(prod.cost || 0));
+  const knownCost = cost_known === false || cost_known === 0 ? null : unit_cost != null ? catalogCost(unit_cost) : prod.cost_known ? roundMoney(Number(prod.cost || 0)) : null;
+  const effectiveUnitCost = knownCost ?? 0;
   const deltaQty = movement_type === 'adjust' ? Math.abs(stockAfter - stockBefore) : qtyInProdUnit;
   const totalCost = roundMoney(deltaQty * effectiveUnitCost);
   const now = new Date().toISOString();
@@ -922,9 +950,9 @@ export function recordStockMovement({
     db.prepare(
       `INSERT INTO stock_movements (
         id, product_id, variant_id, movement_type, quantity, unit, stock_before, stock_after,
-        reserved_before, reserved_after, unit_cost, total_cost, reference_type, reference_id,
+        reserved_before, reserved_after, unit_cost, total_cost, cost_known, reference_type, reference_id,
         dedupe_key, notes, actor, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       movId,
       prod.id,
@@ -938,6 +966,7 @@ export function recordStockMovement({
       reservedAfter,
       effectiveUnitCost,
       totalCost,
+      Number(knownCost !== null),
       reference_type,
       reference_id || null,
       dedupe_key || null,
@@ -962,7 +991,7 @@ export function recordStockMovement({
 
   return {
     ok: true,
-    movement: db.prepare('SELECT * FROM stock_movements WHERE id = ?').get(movId),
+    movement: stockMovementCost(db.prepare('SELECT * FROM stock_movements WHERE id = ?').get(movId)),
     stockAfter,
     reservedAfter,
     availableAfter: roundQty(stockAfter - reservedAfter),
@@ -984,7 +1013,7 @@ export function listStockMovements({ productId = null, type = null, limit = 80 }
        ORDER BY m.created_at DESC
        LIMIT ?`
     )
-    .all(...params, Math.max(1, Math.min(300, Number(limit) || 80)));
+    .all(...params, Math.max(1, Math.min(300, Number(limit) || 80))).map(stockMovementCost);
 }
 
 // Resolve a árvore plana de itens que precisam ser reservados/consumidos para um produto
@@ -1008,6 +1037,7 @@ export function expandConsumptionTree(productId, multiplier = 1, visited = new S
           quantity: needed,
           unit: c.component_unit,
           unit_cost: Number(c.component_cost || 0),
+          cost_known: c.component_cost_known,
           from_composition: true,
         });
       }
@@ -1023,6 +1053,7 @@ export function expandConsumptionTree(productId, multiplier = 1, visited = new S
       quantity: roundQty(multiplier),
       unit: prod.unit || 'un',
       unit_cost: Number(prod.cost || 0),
+      cost_known: prod.cost_known,
       from_composition: false,
     },
   ];
@@ -1065,14 +1096,14 @@ export function applyOrderStockLifecycle(order, event, { actor = 'system', skipT
       : db.prepare('SELECT * FROM order_item_snapshots WHERE order_id = ? AND line_id IS NULL').get(order.id);
     if (existingSnap) return existingSnap;
     const tree = aggregateConsumptionItems(expandConsumptionTree(prod.id, qty));
-    const unitCost = ['composite', 'kit'].includes(prod.item_type) ? computeCompositeCost(prod.id) : roundMoney(Number(prod.cost || 0));
-    const totalCost = roundMoney(unitCost * qty);
+    const unitCost = ['composite', 'kit'].includes(prod.item_type) ? computeCompositeCost(prod.id) : prod.cost_known ? roundMoney(Number(prod.cost || 0)) : null;
+    const totalCost = unitCost === null ? null : roundMoney(unitCost * qty);
     const snapId = uid('osnp');
     db.prepare(
       `INSERT INTO order_item_snapshots (
         id, order_id, line_id, product_id, variant_id, item_name, item_type, quantity, unit,
-        unit_price, unit_cost, total_cost, composition_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        unit_price, unit_cost, total_cost, cost_known, composition_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       snapId,
       order.id,
@@ -1084,12 +1115,13 @@ export function applyOrderStockLifecycle(order, event, { actor = 'system', skipT
       qty,
       prod.unit || 'un',
       roundMoney(Number(order.total_amount || 0) / qty),
-      unitCost,
-      totalCost,
+      unitCost ?? 0,
+      totalCost ?? 0,
+      Number(unitCost !== null),
       JSON.stringify(tree),
       now
     );
-    if (!lineId) db.prepare('UPDATE orders SET unit_cost = ?, total_cost = ? WHERE id = ?').run(unitCost, totalCost, order.id);
+    if (!lineId) db.prepare('UPDATE orders SET unit_cost = ?, total_cost = ? WHERE id = ?').run(unitCost ?? 0, totalCost ?? 0, order.id);
     return db.prepare('SELECT * FROM order_item_snapshots WHERE id = ?').get(snapId);
   };
 
@@ -1097,7 +1129,7 @@ export function applyOrderStockLifecycle(order, event, { actor = 'system', skipT
     const snap = ensureSnapshot();
     const tree = JSON.parse(snap.composition_json || '[]');
     if (tree.length === 0) {
-      return { ok: true, stockState: 'none', lowStockAlerts: [], unitCost: snap.unit_cost, totalCost: snap.total_cost };
+      return { ok: true, stockState: 'none', lowStockAlerts: [], unitCost: snap.cost_known ? snap.unit_cost : null, totalCost: snap.cost_known ? snap.total_cost : null };
     }
 
     let nextState = curState;
@@ -1125,6 +1157,7 @@ export function applyOrderStockLifecycle(order, event, { actor = 'system', skipT
           quantity: item.quantity,
           unit: item.unit,
           unit_cost: item.unit_cost,
+          cost_known: item.cost_known ?? 1,
           reference_type: item.from_composition ? 'composition' : 'order',
           reference_id: order.id,
           dedupe_key: key(`ord_${mode}:${order.id}:${item.product_id}`),
@@ -1173,6 +1206,7 @@ export function applyOrderStockLifecycle(order, event, { actor = 'system', skipT
           quantity: item.quantity,
           unit: item.unit,
           unit_cost: item.unit_cost,
+          cost_known: item.cost_known ?? 1,
           reference_type: item.from_composition ? 'composition' : 'order',
           reference_id: order.id,
           dedupe_key: key(`ord_deduct:${order.id}:${item.product_id}`),
@@ -1207,6 +1241,7 @@ export function applyOrderStockLifecycle(order, event, { actor = 'system', skipT
             quantity: item.quantity,
             unit: item.unit,
             unit_cost: item.unit_cost,
+          cost_known: item.cost_known ?? 1,
             reference_type: 'order',
             reference_id: order.id,
             dedupe_key: key(`ord_cancel_ret:${order.id}:${item.product_id}`),
@@ -1225,8 +1260,8 @@ export function applyOrderStockLifecycle(order, event, { actor = 'system', skipT
       stockState: nextState,
       stockRestored: nextState === 'released' || nextState === 'returned',
       lowStockAlerts,
-      unitCost: snap.unit_cost,
-      totalCost: snap.total_cost,
+      unitCost: snap.cost_known ? snap.unit_cost : null,
+      totalCost: snap.cost_known ? snap.total_cost : null,
     };
   };
 
@@ -1345,7 +1380,7 @@ export function createOrUpdateSupplier(payload = {}, supplierId = null) {
 export function upsertProductSupplier({
   product_id,
   supplier_id,
-  purchase_price = 0,
+  purchase_price,
   min_order_qty = 1,
   lead_time_days = 2,
   commercial_terms = '',
@@ -1355,12 +1390,14 @@ export function upsertProductSupplier({
   if (!product_id || !supplier_id) {
     throw Object.assign(new Error('Produto e fornecedor são obrigatórios.'), { statusCode: 400 });
   }
+  const existing = db.prepare('SELECT id,purchase_price FROM product_suppliers WHERE product_id = ? AND supplier_id = ?').get(product_id, supplier_id);
+  const quotedCost = purchase_price === undefined && existing ? existing.purchase_price : catalogCost(purchase_price);
+  if (quotedCost === null) throw Object.assign(new Error('Informe o preço de compra do fornecedor.'), {statusCode:400});
   const now = new Date().toISOString();
   if (is_preferred) {
     db.prepare('UPDATE product_suppliers SET is_preferred = 0 WHERE product_id = ?').run(product_id);
     db.prepare('UPDATE products SET supplier_id = ? WHERE id = ?').run(supplier_id, product_id);
   }
-  const existing = db.prepare('SELECT id FROM product_suppliers WHERE product_id = ? AND supplier_id = ?').get(product_id, supplier_id);
   if (existing) {
     db.prepare(
       `UPDATE product_suppliers
@@ -1368,7 +1405,7 @@ export function upsertProductSupplier({
            availability_status = ?, is_preferred = ?, last_quoted_at = ?, updated_at = ?
        WHERE id = ?`
     ).run(
-      Math.max(0, roundMoney(Number(purchase_price))),
+      quotedCost,
       Math.max(0.01, Number(min_order_qty || 1)),
       Math.max(0, Number(lead_time_days ?? 2)),
       String(commercial_terms || '').trim(),
@@ -1388,7 +1425,7 @@ export function upsertProductSupplier({
       uid('ps'),
       product_id,
       supplier_id,
-      Math.max(0, roundMoney(Number(purchase_price))),
+      quotedCost,
       Math.max(0.01, Number(min_order_qty || 1)),
       Math.max(0, Number(lead_time_days ?? 2)),
       String(commercial_terms || '').trim(),
@@ -1471,7 +1508,7 @@ export function computeRestockSuggestions({ lookbackDays = 14 } = {}) {
           supplier_id: s.id,
           supplier_name: s.name,
           supplier_phone: s.phone,
-          purchase_price: Number(p.cost || 0),
+          purchase_price: p.cost_known ? Number(p.cost || 0) : null,
           min_order_qty: 1,
           lead_time_days: Number(p.lead_time_days || s.default_lead_time_days || 2),
           authorized_auto_buy: s.authorized_auto_buy,
@@ -1496,8 +1533,8 @@ export function computeRestockSuggestions({ lookbackDays = 14 } = {}) {
     const minOrderQty = Number(chosenSup?.min_order_qty || 1);
     if (suggestedQty < minOrderQty) suggestedQty = minOrderQty;
 
-    const unitCost = roundMoney(Number(chosenSup?.purchase_price || p.cost || 0));
-    const estimatedTotalBrl = roundMoney(suggestedQty * unitCost);
+    const unitCost = chosenSup?.purchase_price != null ? roundMoney(chosenSup.purchase_price) : p.cost_known ? roundMoney(p.cost) : null;
+    const estimatedTotalBrl = unitCost === null ? null : roundMoney(suggestedQty * unitCost);
     const urgency =
       available <= 0 || (daysOfCover !== null && daysOfCover <= leadTime)
         ? 'critical'
@@ -1560,14 +1597,14 @@ export function computeRestockSuggestions({ lookbackDays = 14 } = {}) {
     }
     const g = grouped.get(key);
     g.items.push(s);
-    g.estimatedTotalBrl = roundMoney(g.estimatedTotalBrl + s.estimatedTotalBrl);
+    g.estimatedTotalBrl = g.estimatedTotalBrl === null || s.estimatedTotalBrl === null ? null : roundMoney(g.estimatedTotalBrl + s.estimatedTotalBrl);
   }
 
   return {
     asOf: new Date().toISOString(),
     lookbackDays: days,
     totalItemsToRestock: suggestions.length,
-    totalEstimatedBrl: roundMoney(suggestions.reduce((acc, s) => acc + s.estimatedTotalBrl, 0)),
+    totalEstimatedBrl: suggestions.some(s => s.estimatedTotalBrl === null) ? null : roundMoney(suggestions.reduce((acc, s) => acc + s.estimatedTotalBrl, 0)),
     suggestions,
     bySupplier: Array.from(grouped.values()),
   };
@@ -1626,7 +1663,8 @@ export function createPurchaseOrder({ supplier_id, items = [], notes = '', auto_
       const prod = db.prepare('SELECT * FROM products WHERE id = ?').get(raw.product_id);
       if (!prod) continue;
       const qty = Math.max(0.01, roundQty(Number(raw.quantity || 1)));
-      const unitCost = roundMoney(Number(raw.unit_cost ?? prod.cost ?? 0));
+      const unitCost = raw.unit_cost != null ? catalogCost(raw.unit_cost) : prod.cost_known ? roundMoney(prod.cost) : null;
+      if (unitCost === null) throw Object.assign(new Error('Informe o custo unitário da compra.'), {statusCode:400});
       const lineTotal = roundMoney(qty * unitCost);
       totalAmount = roundMoney(totalAmount + lineTotal);
       insItem.run(uid('poi'), poId, prod.id, qty, normalizeUnit(raw.unit || prod.unit || 'un'), unitCost, lineTotal);
@@ -1719,9 +1757,9 @@ export function receivePurchaseOrder(poId, { dueDate = null, markPaid = false, a
         skipTransaction: true,
       });
       db.prepare('UPDATE purchase_order_items SET received_qty = quantity WHERE id = ?').run(it.id);
-      if (Number(it.unit_cost) > 0) {
-        db.prepare('UPDATE products SET cost = ?, updated_at = ? WHERE id = ?').run(it.unit_cost, now, it.product_id);
-        recalculateParentsCost(it.product_id);
+      if (Number.isFinite(it.unit_cost) && it.unit_cost >= 0) {
+        const changed = db.prepare('UPDATE products SET cost = ?, cost_known=1, updated_at = ? WHERE id = ? AND (? > 0 OR cost_known=0)').run(it.unit_cost, now, it.product_id, it.unit_cost);
+        if (changed.changes) recalculateParentsCost(it.product_id);
       }
     }
     db.prepare("UPDATE purchase_orders SET status = 'received', received_at = ?, updated_at = ? WHERE id = ?").run(now, now, po.id);
@@ -1788,7 +1826,7 @@ export function buildDailyOperationsReport(dateIso = null) {
   const soldRows = db
     .prepare(
       `SELECT o.product_id, o.item_name, SUM(o.quantity) as qty, SUM(o.total_amount) as revenue,
-              SUM(o.total_cost) as total_cost, COUNT(*) as orders_count
+              SUM(o.total_cost) as total_cost, SUM(CASE WHEN (EXISTS (SELECT 1 FROM order_lines l WHERE l.order_id=o.id AND l.cost_status='unknown' AND l.legacy_order_id IS NULL) OR EXISTS (SELECT 1 FROM order_item_snapshots sn WHERE sn.order_id=o.id AND sn.cost_known=0)) THEN 1 ELSE 0 END) as unknown_costs, COUNT(*) as orders_count
        FROM orders o
        WHERE o.op_stage != 'cancelado' AND o.created_at >= ? AND o.created_at < ?
        GROUP BY o.product_id, o.item_name
@@ -1798,7 +1836,7 @@ export function buildDailyOperationsReport(dateIso = null) {
 
   const consumedRows = db
     .prepare(
-      `SELECT m.product_id, p.name as product_name, m.unit, SUM(m.quantity) as qty, SUM(m.total_cost) as total_cost
+      `SELECT m.product_id, p.name as product_name, m.unit, SUM(m.quantity) as qty, SUM(m.total_cost) as total_cost, SUM(CASE WHEN m.cost_known=0 THEN 1 ELSE 0 END) as unknown_costs
        FROM stock_movements m
        INNER JOIN products p ON p.id = m.product_id
        WHERE m.movement_type IN ('out','consume','loss') AND m.created_at >= ? AND m.created_at < ?
@@ -1809,14 +1847,14 @@ export function buildDailyOperationsReport(dateIso = null) {
 
   const restock = computeRestockSuggestions({ lookbackDays: 14 });
   const totalRevenue = roundMoney(soldRows.reduce((s, r) => s + Number(r.revenue || 0), 0));
-  const totalOrdersCost = roundMoney(soldRows.reduce((s, r) => s + Number(r.total_cost || 0), 0));
-  const totalConsumedCost = roundMoney(consumedRows.reduce((s, r) => s + Number(r.total_cost || 0), 0));
+  const totalOrdersCost = soldRows.some(r=>r.unknown_costs) ? null : roundMoney(soldRows.reduce((s, r) => s + Number(r.total_cost || 0), 0));
+  const totalConsumedCost = consumedRows.some(r=>r.unknown_costs) ? null : roundMoney(consumedRows.reduce((s, r) => s + Number(r.total_cost || 0), 0));
 
   const lines = [
     `RELATÓRIO OPERACIONAL DO CATÁLOGO (${day})`,
     `• Vendido hoje: R$ ${totalRevenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} (${soldRows.reduce((s, r) => s + Number(r.orders_count || 0), 0)} pedido(s))`,
-    `• Custo dos pedidos: R$ ${totalOrdersCost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
-    `• Itens críticos p/ reposição: ${restock.totalItemsToRestock} (estimativa R$ ${restock.totalEstimatedBrl.toLocaleString('pt-BR', { minimumFractionDigits: 2 })})`,
+    `• Custo dos pedidos: ${totalOrdersCost === null ? 'Não informado' : 'R$ '+totalOrdersCost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+    `• Itens críticos p/ reposição: ${restock.totalItemsToRestock} (estimativa ${restock.totalEstimatedBrl === null ? 'Não informado' : 'R$ '+restock.totalEstimatedBrl.toLocaleString('pt-BR', { minimumFractionDigits: 2 })})`,
   ];
   if (soldRows.length > 0) {
     lines.push('', 'Mais vendidos:');
@@ -1839,10 +1877,10 @@ export function buildDailyOperationsReport(dateIso = null) {
     soldProducts: soldRows.map((r) => ({
       ...r,
       revenue: roundMoney(r.revenue),
-      total_cost: roundMoney(r.total_cost),
-      marginBrl: roundMoney(Number(r.revenue || 0) - Number(r.total_cost || 0)),
+      total_cost: r.unknown_costs ? null : roundMoney(r.total_cost),
+      marginBrl: r.unknown_costs ? null : roundMoney(Number(r.revenue || 0) - Number(r.total_cost || 0)),
     })),
-    consumedItems: consumedRows.map((c) => ({ ...c, qty: roundQty(c.qty), total_cost: roundMoney(c.total_cost) })),
+    consumedItems: consumedRows.map((c) => ({ ...c, qty: roundQty(c.qty), total_cost: c.unknown_costs ? null : roundMoney(c.total_cost) })),
     criticalRestockCount: restock.totalItemsToRestock,
     restockSummary: restock,
     summaryText: lines.join('\n'),
@@ -1859,6 +1897,7 @@ export async function runOperationalRoutine({ sendReport = false, executeAutoRes
   if (executeAutoRestock && settings.autoRestockMode !== 'suggest_only') {
     for (const group of report.restockSummary.bySupplier) {
       if (!group.supplierId) continue;
+      if (group.estimatedTotalBrl === null) { blockedPOs.push({supplierName:group.supplierName,reason:'Custo de reposição não informado.'}); continue; }
       if (settings.autoRestockMode === 'auto_send' && !group.authorizedAutoBuy) {
         blockedPOs.push({ supplierName: group.supplierName, reason: 'Fornecedor não autorizado para compra automática.' });
         continue;
@@ -1934,6 +1973,7 @@ export function analyzeCatalogSales({ days = 1 } = {}) {
     .prepare(
       `SELECT o.product_id, o.item_name, SUM(o.quantity) as units_sold,
               SUM(o.total_amount) as revenue_brl, SUM(o.total_cost) as cost_brl,
+              SUM(CASE WHEN (EXISTS (SELECT 1 FROM order_lines l WHERE l.order_id=o.id AND l.cost_status='unknown' AND l.legacy_order_id IS NULL) OR EXISTS (SELECT 1 FROM order_item_snapshots sn WHERE sn.order_id=o.id AND sn.cost_known=0)) THEN 1 ELSE 0 END) as unknown_costs,
               COUNT(*) as orders_count
        FROM orders o
        WHERE o.op_stage != 'cancelado' AND o.created_at >= ?
@@ -1944,9 +1984,9 @@ export function analyzeCatalogSales({ days = 1 } = {}) {
 
   const items = rows.map((r) => {
     const rev = roundMoney(r.revenue_brl);
-    const cost = roundMoney(r.cost_brl);
-    const profit = roundMoney(rev - cost);
-    const marginPct = rev > 0 ? Number(((profit / rev) * 100).toFixed(1)) : null;
+    const cost = r.unknown_costs ? null : roundMoney(r.cost_brl);
+    const profit = cost === null ? null : roundMoney(rev - cost);
+    const marginPct = rev > 0 && profit !== null ? Number(((profit / rev) * 100).toFixed(1)) : null;
     return {
       productId: r.product_id,
       name: r.item_name,
@@ -1960,14 +2000,14 @@ export function analyzeCatalogSales({ days = 1 } = {}) {
   });
 
   const totalRevenueBrl = roundMoney(items.reduce((s, i) => s + i.revenueBrl, 0));
-  const totalCostBrl = roundMoney(items.reduce((s, i) => s + i.costBrl, 0));
+  const totalCostBrl = items.some(i=>i.costBrl === null) ? null : roundMoney(items.reduce((s, i) => s + i.costBrl, 0));
   return {
     days: d,
     totalOrders: items.reduce((s, i) => s + i.ordersCount, 0),
     totalUnitsSold: items.reduce((s, i) => s + i.unitsSold, 0),
     totalRevenueBrl,
     totalCostBrl,
-    grossProfitBrl: roundMoney(totalRevenueBrl - totalCostBrl),
+    grossProfitBrl: totalCostBrl === null ? null : roundMoney(totalRevenueBrl - totalCostBrl),
     items,
   };
 }
@@ -1987,7 +2027,8 @@ export function analyzeCatalogMargins({ days = 30 } = {}) {
         category: p.category,
         itemType: p.item_type,
         price: p.price,
-        cost: p.cost,
+        cost: p.cost_known ? p.cost : null,
+        cost_known:p.cost_known,
         marginBrl: p.marginBrl,
         marginPct: p.marginPct,
         unitsSold: s?.unitsSold || 0,
@@ -1995,7 +2036,7 @@ export function analyzeCatalogMargins({ days = 30 } = {}) {
       };
     });
 
-  const highestMargin = [...ranked].sort((a, b) => (b.marginPct ?? -999) - (a.marginPct ?? -999)).slice(0, 10);
+  const highestMargin = ranked.filter(p=>p.marginPct !== null).sort((a, b) => (b.marginPct ?? -999) - (a.marginPct ?? -999)).slice(0, 10);
   const highVolumeLowMargin = ranked
     .filter((r) => r.unitsSold > 0 && r.marginPct !== null && r.marginPct < 30)
     .sort((a, b) => b.unitsSold - a.unitsSold);
@@ -2059,7 +2100,8 @@ export function checkProductAvailability({ productId = null, query = '', quantit
       producibleUnits: cap.producibleUnits,
       bottleneck: cap.bottleneck,
       price: prod.price,
-      cost: prod.cost,
+      cost: prod.cost_known ? prod.cost : null,
+      cost_known:prod.cost_known,
       product: { id: prod.id, name: prod.name, item_type: prod.item_type, price: prod.price, unit: prod.unit },
     };
   }

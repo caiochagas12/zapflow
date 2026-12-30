@@ -64,9 +64,9 @@ export function initOrderLinesSchema() {
 
 function legacyCost(order) {
   let snap = null;
-  try { snap = db.prepare('SELECT unit_cost, composition_json FROM order_item_snapshots WHERE order_id = ? ORDER BY created_at ASC LIMIT 1').get(order.id); } catch {}
+  try { snap = db.prepare('SELECT * FROM order_item_snapshots WHERE order_id = ? ORDER BY created_at ASC LIMIT 1').get(order.id); } catch {}
   if (!snap) return { cents: null, status: 'unknown', composition: '[]' };
-  return { cents: CENTS(snap.unit_cost), status: 'confirmed', composition: snap.composition_json || '[]' };
+  return { cents: snap.cost_known === 0 ? null : CENTS(snap.unit_cost), status: snap.cost_known === 0 ? 'unknown' : 'confirmed', composition: snap.composition_json || '[]' };
 }
 
 export function backfillLegacyOrders() {
