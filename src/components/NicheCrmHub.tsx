@@ -6,6 +6,7 @@ type Props = {
   playbooks: NichePlaybook[];
   catalog: ApiCatalogItem[];
   onOpenModule: (moduleId: string) => void;
+  canOpenModule: (moduleId: string) => boolean;
   onFocusNicheApis: (nicheId: string) => void;
 };
 
@@ -21,7 +22,7 @@ const MODULE_TAB: Record<string, string> = {
   agents: 'agents',
 };
 
-export function NicheCrmHub({ playbooks, catalog, onOpenModule, onFocusNicheApis }: Props) {
+export function NicheCrmHub({ playbooks, catalog, onOpenModule, canOpenModule, onFocusNicheApis }: Props) {
   const [activeId, setActiveId] = useState(playbooks[0]?.id || 'loja');
   const active = useMemo(
     () => playbooks.find((p) => p.id === activeId) || playbooks[0],
@@ -102,14 +103,14 @@ export function NicheCrmHub({ playbooks, catalog, onOpenModule, onFocusNicheApis
                 </li>
               ))}
             </ul>
-            <button
+            {canOpenModule('tracking') && <button
               className="btn"
               type="button"
               style={{ marginTop: 12 }}
               onClick={() => onOpenModule('tracking')}
             >
               Abrir Rastreamento <ArrowUpRight size={14} />
-            </button>
+            </button>}
           </div>
 
           <div className="folha" style={{ margin: 0, background: 'var(--superficie-2, transparent)' }}>
@@ -121,9 +122,9 @@ export function NicheCrmHub({ playbooks, catalog, onOpenModule, onFocusNicheApis
                 </span>
               ))}
             </div>
-            <button className="btn" type="button" style={{ marginTop: 12 }} onClick={() => onOpenModule('kanban')}>
-              Abrir Funil <ArrowUpRight size={14} />
-            </button>
+            {canOpenModule('kanban') && <button className="btn" type="button" style={{ marginTop: 12 }} onClick={() => onOpenModule('kanban')}>
+              Abrir Produção <ArrowUpRight size={14} />
+            </button>}
           </div>
         </div>
 
@@ -132,15 +133,15 @@ export function NicheCrmHub({ playbooks, catalog, onOpenModule, onFocusNicheApis
             Módulos que entram neste nicho
           </div>
           <div className="chip-bar">
-            {(active.moduleDetails || []).map((m) => (
+            {(active.moduleDetails || []).filter(m => MODULE_TAB[m.id] && canOpenModule(MODULE_TAB[m.id])).map((m) => (
               <button
                 key={m.id}
                 type="button"
                 className="chip"
-                onClick={() => onOpenModule(MODULE_TAB[m.id] || 'dashboard')}
+                onClick={() => onOpenModule(MODULE_TAB[m.id])}
                 title={m.blurb}
               >
-                {m.label}
+                {MODULE_TAB[m.id] === 'kanban' ? 'Produção' : m.label}
               </button>
             ))}
           </div>
