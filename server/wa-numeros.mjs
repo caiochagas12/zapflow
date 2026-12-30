@@ -357,6 +357,14 @@ export function pastaDaSessao(unidadeId, numeroId) {
 export function temSessao(unidadeId, numeroId) {
   return fs.existsSync(path.join(pastaDaSessao(unidadeId, numeroId), 'creds.json'));
 }
+// Diagnostic only: do not expose the worker account, QR, error or pending payload.
+export function receptionTransportReadiness(numeroId) {
+  const worker=processos.get(chave(unidadeAtualId(),numeroId));
+  if (!worker?.proc) return null;
+  if (worker.status!=='connected' || worker.envioIncerto || [...worker.pendentes.values()].some(p=>p.tipo==='enviar')) return false;
+  return worker.usuario ? true : null;
+}
+
 export function estadoDoProcesso(unidadeId, numeroId) {
   const e = processos.get(chave(unidadeId, numeroId));
   return e ? { status: e.status, erro: e.erro, usuario: e.usuario, pid: e.proc?.pid || null, reinicios: e.reinicios } : null;

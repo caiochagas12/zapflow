@@ -41,6 +41,7 @@ import { connectWhatsApp, disconnectWhatsApp, sendWhatsAppAudio } from './bailey
 import { numeroDoTelefone, pastaDeMidia, retomarNumerosDaUnidade, pararNumerosParaShutdown, verifiedReceptionBinding, lerNumero, enviarTexto } from './wa-numeros.mjs';
 import { registerNumerosRoutes } from './wa-numeros-routes.mjs';
 import { receptionStatus, changeReceptionSession } from './clara-pilot.mjs';
+import { registerClaraPilotReadinessRoute } from './clara-pilot-readiness.mjs';
 import { registerMapaRoutes } from './mapa.mjs';
 import { registerOperacaoRoutes } from './operacao.mjs';
 import { registerChatInternoRoutes } from './chat-interno.mjs';
@@ -1508,6 +1509,8 @@ app.post('/api/contacts/:id/automation', async (req, res) => {
   }
   res.json({ ok: true, aiPausedUntil: pausedUntil, resumedTurn: Boolean(continuation?.resumed), simulated: Boolean(continuation?.simulated), aiFailed: continuation?.aiFailed || null, ...(productionNoticeError ? { productionNoticeError } : {}) });
 });
+
+registerClaraPilotReadinessRoute(app);
 
 function receptionContact(req,res){
   const contact=db.prepare('SELECT * FROM contacts WHERE id=?').get(req.params.id);
