@@ -21,7 +21,7 @@ import { perguntarIA, montarModelos } from './ia-v2.mjs';
 import { horasDaSemanaPorPessoa } from './horas.mjs';
 
 const dataBr = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
-const reais = (c) => (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const reais = (c) => c == null ? "Não informado" : (Number(c) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const diasEntre = (a, b) => Math.round((Date.parse(`${String(b).slice(0, 10)}T12:00:00Z`) - Date.parse(`${String(a).slice(0, 10)}T12:00:00Z`)) / 86400000);
 const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
 const pctBr = (v) => (v === null || v === undefined ? '—' : `${String(v).replace('.', ',')}%`);
@@ -196,8 +196,8 @@ function financeira() {
   }
   margens.sort((a, b) => (a.margemPct ?? 999) - (b.margemPct ?? 999));
   const vendidoSoma = margens.reduce((s, m) => s + m.vendidoCents, 0);
-  const custoSoma = margens.reduce((s, m) => s + m.custoRealCents, 0);
-  const custoPrevSoma = margens.reduce((s, m) => s + Number(m.custoPrevistoCents || 0), 0);
+  const custoSoma = margens.some(m=>m.custoRealCents === null) ? null : margens.reduce((s, m) => s + m.custoRealCents, 0);
+  const custoPrevSoma = margens.some(m=>m.custoPrevistoCents === null) ? null : margens.reduce((s,m)=>s+m.custoPrevistoCents,0);
 
   // Fornecedores que mais atrasam: compras recebidas depois do previsto ou abertas com a data passada.
   let fornecedores = [];
@@ -386,10 +386,11 @@ export function juntar(porUnidade) {
     }
     if (nome === 'financeira') {
       const n = x.numeros;
-      n.margemPct = n.vendidoCents ? pct(n.vendidoCents - n.custoRealCents, n.vendidoCents) : null;
-      n.margemPrevistaPct = n.vendidoCents && n.custoPrevistoCents ? pct(n.vendidoCents - n.custoPrevistoCents, n.vendidoCents) : null;
+      for (const key of ["custoRealCents","custoPrevistoCents"]) if (comVisao.some(({v})=>v.financeira.numeros[key] === null)) n[key]=null;
+      n.margemPct = n.vendidoCents && n.custoRealCents != null ? pct(n.vendidoCents - n.custoRealCents, n.vendidoCents) : null;
+      n.margemPrevistaPct = n.vendidoCents && n.custoPrevistoCents != null ? pct(n.vendidoCents - n.custoPrevistoCents, n.vendidoCents) : null;
       x.listas.margens = (x.listas.margens || []).sort((a, b) => (a.margemPct ?? 999) - (b.margemPct ?? 999)).slice(0, 30);
-      x.porUnidade = comVisao.map(({ u, v }) => ({ unidade: u.nome, ...v.financeira.numeros, margemPct: v.financeira.numeros.vendidoCents ? pct(v.financeira.numeros.vendidoCents - v.financeira.numeros.custoRealCents, v.financeira.numeros.vendidoCents) : null }));
+      x.porUnidade = comVisao.map(({ u, v }) => ({ unidade: u.nome, ...v.financeira.numeros, margemPct: v.financeira.numeros.vendidoCents && v.financeira.numeros.custoRealCents != null ? pct(v.financeira.numeros.vendidoCents - v.financeira.numeros.custoRealCents, v.financeira.numeros.vendidoCents) : null }));
     }
     if (nome === 'carteira') x.porVendedor = comVisao.flatMap(({ u, v }) => v.carteira.porVendedor.map((p) => ({ ...p, unidade: u.nome })));
     out[nome] = x;

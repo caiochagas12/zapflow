@@ -60,6 +60,7 @@ aoAbrirUnidade(() => {
     CREATE INDEX IF NOT EXISTS idx_fin_entries_processo ON fin_entries (processo_id);
     CREATE INDEX IF NOT EXISTS idx_po_processo ON purchase_orders (processo_id);
   `);
+  try { db.exec("ALTER TABLE processo_materiais ADD COLUMN cost_known INTEGER NOT NULL DEFAULT 1 CHECK(cost_known IN (0,1))"); } catch {}
 });
 
 const erro = (status, msg) => Object.assign(new Error(msg), { statusCode: status });
@@ -103,8 +104,8 @@ function formatarMaterial(m) {
     nome: m.nome,
     quantidade: m.quantidade,
     unidade: m.unidade,
-    custoUnitCents: m.custo_unit_cents,
-    custoCents: Math.round(m.quantidade * m.custo_unit_cents),
+    custoUnitCents: m.cost_known ? m.custo_unit_cents : null,
+    custoCents: m.cost_known ? Math.round(m.quantidade * m.custo_unit_cents) : null,
     controlaEstoque: Boolean(m.controla_estoque),
     reservado: m.reservado,
     consumido: m.consumido,
@@ -175,10 +176,10 @@ export function planejarMateriais(processoId) {
   const qtdItem = Number(item.quantidade || 1);
   let linhas = comp
     .filter((c) => c.productId && Number(c.quantidade) > 0)
-    .map((c) => ({ productId: c.productId, nome: c.nome, quantidade: roundQty(Number(c.quantidade) * qtdItem), unidade: c.unidade || 'un', custoUnit: Number(c.custoLinha || 0) / Number(c.quantidade || 1) }));
+    .map((c) => ({ productId: c.productId, nome: c.nome, quantidade: roundQty(Number(c.quantidade) * qtdItem), unidade: c.unidade || 'un', custoUnit: c.custoLinha == null ? null : Number(c.custoLinha) / Number(c.quantidade || 1) }));
   if (!linhas.length) {
     // Sem composição: o próprio item, se ele tem estoque (ex.: vendeu uma peça física).
-    linhas = expandConsumptionTree(item.product_id, qtdItem).map((x) => ({ productId: x.product_id, nome: x.name, quantidade: x.quantity, unidade: x.unit, custoUnit: x.unit_cost }));
+    linhas = expandConsumptionTree(item.product_id, qtdItem).map((x) => ({ productId: x.product_id, nome: x.name, quantidade: x.quantity, unidade: x.unit, custoUnit: x.cost_known === 0 ? null : x.unit_cost }));
   }
   if (!linhas.length) return [];
   const faltando = [];
@@ -188,8 +189,8 @@ export function planejarMateriais(processoId) {
       if (!prod) continue;
       const id = uid('pmat');
       const controla = prod.track_stock && Number(prod.stock) >= 0 ? 1 : 0;
-      db.prepare('INSERT INTO processo_materiais (id, processo_id, product_id, nome, quantidade, unidade, custo_unit_cents, controla_estoque, origem, criado_por, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-        id, p.id, l.productId, l.nome || prod.name, l.quantidade, prod.unit || l.unidade, centavos(l.custoUnit), controla, 'contrato', 'ZapFlow', new Date().toISOString()
+      db.prepare('INSERT INTO processo_materiais (id, processo_id, product_id, nome, quantidade, unidade, custo_unit_cents, cost_known, controla_estoque, origem, criado_por, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+        id, p.id, l.productId, l.nome || prod.name, l.quantidade, prod.unit || l.unidade, centavos(l.custoUnit), Number(l.custoUnit !== null), controla, 'contrato', 'ZapFlow', new Date().toISOString()
       );
       const m = db.prepare('SELECT * FROM processo_materiais WHERE id = ?').get(id);
       reservarO(m, p);
@@ -228,8 +229,8 @@ export function adicionarMaterial(processoId, { product_id, quantidade, etapa_id
   if (e && ['concluida', 'pulada'].includes(e.status)) throw erro(409, 'Essa etapa já terminou.');
   const id = uid('pmat');
   emTransacao(() => {
-    db.prepare('INSERT INTO processo_materiais (id, processo_id, etapa_id, product_id, nome, quantidade, unidade, custo_unit_cents, controla_estoque, origem, criado_por, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-      id, p.id, e?.id || null, prod.id, prod.name, qtd, prod.unit || 'un', centavos(prod.cost), prod.track_stock && Number(prod.stock) >= 0 ? 1 : 0, 'manual', autor.autorNome || '', new Date().toISOString()
+    db.prepare('INSERT INTO processo_materiais (id, processo_id, etapa_id, product_id, nome, quantidade, unidade, custo_unit_cents, cost_known, controla_estoque, origem, criado_por, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+      id, p.id, e?.id || null, prod.id, prod.name, qtd, prod.unit || 'un', centavos(prod.cost), prod.cost_known, prod.track_stock && Number(prod.stock) >= 0 ? 1 : 0, 'manual', autor.autorNome || '', new Date().toISOString()
     );
     reservarO(db.prepare('SELECT * FROM processo_materiais WHERE id = ?').get(id), p, autor.autorNome || 'equipe');
     atualizarStatus(id);
@@ -272,7 +273,7 @@ function usarMateriais(p, filtro, motivo) {
       const atual = db.prepare('SELECT * FROM processo_materiais WHERE id = ?').get(m.id);
       if (atual.reservado > 0) {
         recordStockMovement({ product_id: m.product_id, movement_type: 'release', quantity: atual.reservado, reference_type: 'processo', reference_id: p.id, notes: motivo, actor: 'sistema', skipTransaction: true });
-        recordStockMovement({ product_id: m.product_id, movement_type: 'consume', quantity: atual.reservado, unit_cost: atual.custo_unit_cents / 100, reference_type: 'processo', reference_id: p.id, notes: motivo, actor: 'sistema', skipTransaction: true });
+        recordStockMovement({ product_id: m.product_id, movement_type: 'consume', quantity: atual.reservado, unit_cost: atual.custo_unit_cents / 100, cost_known:atual.cost_known, reference_type: 'processo', reference_id: p.id, notes: motivo, actor: 'sistema', skipTransaction: true });
         db.prepare('UPDATE processo_materiais SET consumido = consumido + reservado, reservado = 0 WHERE id = ?').run(m.id);
         usados.push(`${m.nome} (${fmtQtd(atual.reservado)} ${m.unidade})`);
       }
@@ -369,7 +370,7 @@ export function criarCompraDoProcesso(processoId, { supplier_id, itens = [], eta
   if (e && ['concluida', 'pulada'].includes(e.status)) throw erro(409, 'Essa etapa já terminou.');
   if (previsto_em && !dataValida(previsto_em)) throw erro(400, 'Data prevista inválida.');
   if (!Array.isArray(itens) || !itens.length) throw erro(400, 'Inclua pelo menos um item.');
-  const limpos = itens.map((i) => ({ product_id: String(i.product_id || ''), quantity: Number(i.quantidade ?? i.quantity), unit_cost: i.custo_unit_cents !== undefined ? Number(i.custo_unit_cents) / 100 : undefined }));
+  const limpos = itens.map((i) => ({ product_id: String(i.product_id || ''), quantity: Number(i.quantidade ?? i.quantity), unit_cost: i.custo_unit_cents != null ? Number(i.custo_unit_cents) / 100 : undefined }));
   for (const i of limpos) {
     if (!db.prepare('SELECT 1 FROM products WHERE id = ?').get(i.product_id)) throw erro(400, 'Item do catálogo não encontrado.');
     if (!(i.quantity > 0)) throw erro(400, 'Quantidade inválida.');
@@ -448,7 +449,7 @@ aoMudarCompra(({ poId, mudanca }) => {
       emTransacao(() => {
         for (const it of db.prepare('SELECT * FROM purchase_order_items WHERE purchase_order_id = ?').all(po.id)) {
           for (const m of db.prepare("SELECT * FROM processo_materiais WHERE processo_id = ? AND product_id = ? AND status = 'faltando'").all(p.id, it.product_id)) {
-            if (Number(it.unit_cost) > 0) db.prepare('UPDATE processo_materiais SET custo_unit_cents = ? WHERE id = ?').run(centavos(it.unit_cost), m.id);
+            if (Number(it.unit_cost) > 0) db.prepare('UPDATE processo_materiais SET custo_unit_cents = ?,cost_known=1 WHERE id = ?').run(centavos(it.unit_cost), m.id);
             const q = reservarO(db.prepare('SELECT * FROM processo_materiais WHERE id = ?').get(m.id), p);
             atualizarStatus(m.id);
             if (q) reservados.push(`${m.nome} (${fmtQtd(q)})`);
@@ -584,8 +585,10 @@ export function dinheiroDoProcesso(processoId) {
   const custoPrevistoCents = item && item.custo_unit_cents !== null ? Math.round(Number(item.custo_unit_cents) * Number(item.quantidade || 1)) : null;
 
   const materiais = materiaisDoProcesso(p.id);
-  const materiaisCents = materiais.filter((m) => m.status !== 'liberado').reduce((s, m) => s + Math.round((m.controlaEstoque ? m.reservado + m.consumido : m.quantidade) * m.custoUnitCents), 0);
-  const materiaisPrevistosCents = materiais.filter((m) => m.status !== 'liberado').reduce((s, m) => s + m.custoCents, 0);
+  const activeMaterials = materiais.filter(m=>m.status !== 'liberado');
+  const unknownMaterials = activeMaterials.some(m=>m.custoUnitCents === null);
+  const materiaisCents = unknownMaterials ? null : activeMaterials.reduce((s,m)=>s+Math.round((m.controlaEstoque?m.reservado+m.consumido:m.quantidade)*m.custoUnitCents),0);
+  const materiaisPrevistosCents = unknownMaterials ? null : activeMaterials.reduce((s,m)=>s+m.custoCents,0);
   // Compras de itens sem estoque (serviço, domínio...) entram direto como custo. As de material
   // viram estoque e contam pelo material (não conta duas vezes).
   const comprasServicoCents = db
@@ -597,8 +600,8 @@ export function dinheiroDoProcesso(processoId) {
   try {
     horas = db.prepare("SELECT COALESCE(SUM(custo_cents), 0) v, COALESCE(SUM(minutos), 0) m, COALESCE(SUM(extra_minutos), 0) x FROM apontamentos WHERE processo_id = ? AND status = 'ok'").get(p.id);
   } catch {}
-  const custoRealCents = materiaisCents + centavos(comprasServicoCents) + Number(despesasCents) + Number(horas.v);
-  const margemCents = vendidoCents - custoRealCents;
+  const custoRealCents = materiaisCents === null ? null : materiaisCents + centavos(comprasServicoCents) + Number(despesasCents) + Number(horas.v);
+  const margemCents = custoRealCents === null ? null : vendidoCents - custoRealCents;
   return {
     vendidoCents,
     negociadoCents: Number(negociado),
@@ -609,7 +612,7 @@ export function dinheiroDoProcesso(processoId) {
     custoRealCents,
     custo: { materiaisCents, comprasCents: centavos(comprasServicoCents), despesasCents: Number(despesasCents), horasCents: Number(horas.v), horasMinutos: Number(horas.m), extraMinutos: Number(horas.x) },
     margemCents,
-    margemPct: vendidoCents > 0 ? Math.round((margemCents / vendidoCents) * 1000) / 10 : null,
+    margemPct: vendidoCents > 0 && margemCents !== null ? Math.round((margemCents / vendidoCents) * 1000) / 10 : null,
     margemPrevistaPct: vendidoCents > 0 && custoPrevistoCents !== null ? Math.round(((vendidoCents - custoPrevistoCents) / vendidoCents) * 1000) / 10 : null,
     parcelas: parcelas.map(parcelaFormatada),
     despesas: db.prepare("SELECT id, title, amount_cents, due_date, status FROM fin_entries WHERE processo_id = ? AND entry_type = 'expense' AND status != 'canceled' AND origin_type != 'restock' ORDER BY created_at DESC LIMIT 50").all(p.id).map((d) => ({ id: d.id, titulo: d.title, valorCents: d.amount_cents, vencimento: d.due_date, status: d.status })),
@@ -666,9 +669,9 @@ export function quandoVendido(productId) {
   if (!prod) throw erro(404, 'Item não encontrado.');
   const modelo = prod.processo_modelo_id ? db.prepare('SELECT id, nome, versao FROM processo_modelos WHERE id = ?').get(prod.processo_modelo_id) : null;
   const materiais = db
-    .prepare('SELECT pc.quantity, pc.unit, p.name, p.cost FROM product_components pc JOIN products p ON p.id = pc.component_product_id WHERE pc.parent_product_id = ? ORDER BY pc.created_at')
+    .prepare('SELECT pc.quantity, pc.unit, p.name, p.cost,p.cost_known FROM product_components pc JOIN products p ON p.id = pc.component_product_id WHERE pc.parent_product_id = ? ORDER BY pc.created_at')
     .all(prod.id)
-    .map((m) => ({ nome: m.name, quantidade: m.quantity, unidade: m.unit, custoUnitCents: centavos(m.cost) }));
+    .map((m) => ({ nome: m.name, quantidade: m.quantity, unidade: m.unit, custoUnitCents: m.cost_known ? centavos(m.cost) : null }));
   const fornecedores = db
     .prepare('SELECT s.name, ps.purchase_price, ps.lead_time_days, ps.is_preferred FROM product_suppliers ps JOIN suppliers s ON s.id = ps.supplier_id WHERE ps.product_id = ? ORDER BY ps.is_preferred DESC, ps.purchase_price')
     .all(prod.id)

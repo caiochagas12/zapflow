@@ -42,7 +42,7 @@ export function registerOrderExchangeRoutes(app) {
         let variants = [];
         try { variants = JSON.parse(product?.variants_json || '[]'); } catch {}
         if (body.variantId && !variants.some((variant) => String(variant.id) === String(body.variantId))) fail('A variante selecionada não pertence ao produto.');
-        replacement = { id: uid('oline'), order_id: order.id, product_id: productId, variant_id: body.variantId || null, item_name: String(body.itemName || product?.name || '').trim(), ordered_qty: qty, completed_qty: 0, cancelled_qty: 0, unit: String(body.unit || product?.unit || 'un'), unit_price_cents: price, line_total_cents: Math.round(qty * price), unit_cost_cents: product?.cost == null ? null : Math.round(Number(product.cost) * 100), cost_status: product?.cost == null ? 'unknown' : 'confirmed', composition_json: '[]', stock_state: 'none' };
+        replacement = { id: uid('oline'), order_id: order.id, product_id: productId, variant_id: body.variantId || null, item_name: String(body.itemName || product?.name || '').trim(), ordered_qty: qty, completed_qty: 0, cancelled_qty: 0, unit: String(body.unit || product?.unit || 'un'), unit_price_cents: price, line_total_cents: Math.round(qty * price), unit_cost_cents: product?.cost == null || product.cost_known === 0 ? null : Math.round(Number(product.cost) * 100), cost_status: product?.cost == null || product.cost_known === 0 ? 'unknown' : 'confirmed', composition_json: '[]', stock_state: 'none' };
         if (!replacement.item_name) fail('Informe o nome do produto avulso.');
       }
       const now = new Date().toISOString();

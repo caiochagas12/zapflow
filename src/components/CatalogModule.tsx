@@ -81,8 +81,8 @@ const MOV_LABELS: Record<string, { label: string; tone: 'ok' | 'alerta' | 'warn'
   return: { label: 'Devolução', tone: 'ok' },
 };
 
-const fmtMoney = (v: number) =>
-  Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2 });
+const fmtMoney = (v: number | null | undefined) =>
+  v == null ? "Não informado" : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2 });
 
 const fmtDate = (iso?: string | null) => {
   if (!iso) return '—';
@@ -305,7 +305,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
         category: prod.category || categories[0]?.name || 'Geral',
         newCategoryInline: '',
         price: String(prod.price ?? ''),
-        cost: String(prod.cost ?? ''),
+        cost: prod.cost_known === 0 ? '' : String(prod.cost ?? ''),
         unit: prod.unit || 'un',
         track_stock: Boolean(prod.track_stock),
         stock: String(prod.stock >= 0 ? prod.stock : 0),
@@ -323,7 +323,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
           name: v.name || '',
           sku: v.sku || '',
           price: String(v.price ?? ''),
-          cost: String(v.cost ?? ''),
+          cost: v.cost_known === 0 ? '' : String(v.cost ?? ''),
           stock: String(v.stock ?? 0),
         })),
         components: (prod.components || []).map((c: any) => ({
@@ -368,7 +368,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
       let sum = 0;
       for (const line of prodForm.components) {
         const comp = products.find((p) => p.id === line.component_product_id);
-        if (!comp) continue;
+        if (!comp || comp.cost_known === 0) return null;
         let qty = Number(line.quantity || 0);
         const from = (line.unit || comp.unit || 'un').toLowerCase();
         const to = (comp.unit || 'un').toLowerCase();
@@ -383,12 +383,12 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
       }
       return Math.round(sum * 100) / 100;
     }
-    return Number(prodForm.cost || 0);
+    return prodForm.cost.trim() === '' ? null : Number(prodForm.cost);
   }, [prodForm.item_type, prodForm.components, prodForm.cost, products]);
 
   const estimatedFormPrice = Number(prodForm.price || 0);
   const estimatedMarginPct =
-    estimatedFormPrice > 0 ? Math.round(((estimatedFormPrice - estimatedFormCost) / estimatedFormPrice) * 1000) / 10 : null;
+    estimatedFormPrice > 0 && estimatedFormCost !== null ? Math.round(((estimatedFormPrice - estimatedFormCost) / estimatedFormPrice) * 1000) / 10 : null;
 
   const isServiceOrDigital = prodForm.item_type === 'service' || prodForm.item_type === 'digital';
   const isCompositeOrKit = prodForm.item_type === 'composite' || prodForm.item_type === 'kit';
@@ -412,7 +412,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
         item_type: prodForm.item_type,
         category: chosenCategory,
         price: Number(prodForm.price || 0),
-        cost: isCompositeOrKit && prodForm.components.length > 0 ? estimatedFormCost : Number(prodForm.cost || 0),
+        cost: estimatedFormCost,
         unit: prodForm.unit || 'un',
         track_stock: isServiceOrDigital || isCompositeOrKit ? false : prodForm.track_stock,
         stock: isServiceOrDigital || isCompositeOrKit ? -1 : Number(prodForm.stock || 0),
@@ -432,7 +432,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
             name: v.name.trim(),
             sku: v.sku.trim(),
             price: Number(v.price || prodForm.price || 0),
-            cost: Number(v.cost || prodForm.cost || 0),
+            cost: v.cost.trim() === '' ? estimatedFormCost : Number(v.cost),
             stock: Number(v.stock || 0),
             active: true,
           })),
@@ -560,7 +560,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
                   <p className="atlas-catalog-description" title={p.description||undefined}>{p.description||'Sem descrição cadastrada.'}</p>
                   <div className="atlas-catalog-card-meta"><span>{p.sku?`SKU: ${p.sku}`:'Sem SKU'}</span><span className={`atlas-catalog-stock is-${stockTone}`}>{stockText}</span></div>
                   {showStockBar&&<div className="atlas-catalog-stockbar" role="progressbar" aria-label="Estoque disponível" aria-valuemin={0} aria-valuemax={stockTotal} aria-valuenow={Math.min(stockTotal,Math.max(0,stockAvailable))}><span style={{width:`${Math.min(100,Math.max(0,stockAvailable/stockTotal*100))}%`}}/></div>}
-                  <div className="atlas-catalog-card-meta atlas-catalog-costs">{veValores&&<><span>Custo <b>{fmtMoney(p.cost)}</b></span><span>Margem <b>{p.marginPct==null?'—':`${p.marginPct}%`}</b></span></>}{p.components?.length>0&&<span>{p.components.length} insumo(s)</span>}{p.variants?.length>0&&<span>{p.variants.length} variação(ões)</span>}</div>
+                  <div className="atlas-catalog-card-meta atlas-catalog-costs">{veValores&&<><span>Custo <b>{fmtMoney(p.cost_known === 0 ? null : p.cost)}</b></span><span>Margem <b>{p.marginPct==null?'—':`${p.marginPct}%`}</b></span></>}{p.components?.length>0&&<span>{p.components.length} insumo(s)</span>}{p.variants?.length>0&&<span>{p.variants.length} variação(ões)</span>}</div>
                   <div className="atlas-catalog-card-actions"><button type="button" className="atlas-order-filter-btn" onClick={()=>{setSelectedProduct(p);setDrawer('product_detail');}}>Detalhes</button>{podeEditar&&<button type="button" className="atlas-order-filter-btn atlas-order-submit" aria-label={`Editar ${p.name}`} onClick={()=>openProductDrawer(p)}><Pencil size={13}/> Editar</button>}</div>
                 </div>
               </article>;
@@ -652,7 +652,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
                             className="btn"
                             style={{ minHeight: 28, padding: '2px 10px', fontSize: 12 }}
                             onClick={() => {
-                              setMovForm({ product_id: p.id, movement_type: 'in', quantity: '1', unit_cost: String(p.cost || ''), notes: '' });
+                              setMovForm({ product_id: p.id, movement_type: 'in', quantity: '1', unit_cost: p.cost_known === 0 ? '' : String(p.cost ?? ''), notes: '' });
                               setDrawer('movement');
                             }}
                           >
@@ -695,7 +695,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
                         <span>
                           {cap?.bottleneck
                             ? `Gargalo: ${cap.bottleneck.name} (${cap.bottleneck.available} ${cap.bottleneck.unit})`
-                            : `${p.components?.length || 0} componente(s) · custo ${fmtMoney(p.cost)}`}
+                            : `${p.components?.length || 0} componente(s) · custo ${fmtMoney(p.cost_known === 0 ? null : p.cost)}`}
                         </span>
                       </div>
                       <b className="mono">{cap ? (cap.unlimited ? 'Ilimitado' : `${cap.producibleUnits} un.`) : 'Sem ficha'}</b>
@@ -1221,7 +1221,8 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
                     step="0.01"
                     className="mono"
                     disabled={isCompositeOrKit && prodForm.components.length > 0}
-                    value={isCompositeOrKit && prodForm.components.length > 0 ? String(estimatedFormCost) : prodForm.cost}
+                    placeholder="Não informado"
+                    value={isCompositeOrKit && prodForm.components.length > 0 ? String(estimatedFormCost ?? '') : prodForm.cost}
                     onChange={(e) => setProdForm({ ...prodForm, cost: e.target.value })}
                   />
                 </label>
@@ -1230,9 +1231,9 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
               <div className="cat-margin-preview">
                 <span>Margem estimada:</span>
                 <strong className="mono">
-                  {estimatedMarginPct !== null
+                  {estimatedMarginPct !== null && estimatedFormCost !== null
                     ? `${estimatedMarginPct}% (${fmtMoney(estimatedFormPrice - estimatedFormCost)})`
-                    : 'Informe o preço de venda'}
+                    : estimatedFormCost === null ? 'Custo não informado' : 'Informe o preço de venda'}
                 </strong>
               </div>
 
@@ -1475,7 +1476,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
             <div className="proposal-fields">
               <ul className="trk-cov-list">
                 {veValores&&<><li><span>Preço de venda</span><strong className="mono">{fmtMoney(selectedProduct.price)} / {selectedProduct.unit}</strong></li>
-                <li><span>Custo unitário</span><strong className="mono">{fmtMoney(selectedProduct.cost)}</strong></li>
+                <li><span>Custo unitário</span><strong className="mono">{fmtMoney(selectedProduct.cost_known === 0 ? null : selectedProduct.cost)}</strong></li>
                 <li><span>Margem estimada</span><strong className="mono">{selectedProduct.marginPct !== null ? `${selectedProduct.marginPct}% (${fmtMoney(selectedProduct.marginBrl)})` : '—'}</strong></li></>}
                 {selectedProduct.track_stock === 1 && (
                   <>
@@ -1517,7 +1518,7 @@ export function CatalogModule({ bootstrapData, veValores, podePropostas, podeCon
                   onClick={() => {
                     setLinkSupForm({
                       supplier_id: suppliers[0]?.id || '',
-                      purchase_price: String(selectedProduct.cost || ''),
+                      purchase_price: selectedProduct.cost_known === 0 ? '' : String(selectedProduct.cost ?? ''),
                       min_order_qty: '1',
                       lead_time_days: String(selectedProduct.lead_time_days || 2),
                       commercial_terms: '',

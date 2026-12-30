@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import { startTestServer } from './lib/servidor-de-teste.mjs';
+import { chromium, expect } from '@playwright/test';
+import { dismissOnboarding } from './lib/e2e-onboarding.mjs';
+
+const t=await startTestServer({env:{ZAPFLOW_SEED_EXAMPLES:'0'}});
+let browser;
+try {
+  const ok=async(path,options)=>{const r=await t.api(path,options);assert.ok(r.status<300,r.text);return r.json;};
+  const create=async(name,cost)=> (await ok('/api/catalog/v3/products',{method:'POST',body:{name,price:50,item_type:'service',track_stock:false,...(cost===undefined?{}:{cost})}})).product;
+  const unknown=await create('EVAL custo ausente');
+  const zero=await create('EVAL custo zero',0);
+  const observed={unknown:[unknown.cost_known,unknown.marginPct,unknown.marginBrl],zero:[zero.cost_known,zero.marginPct,zero.marginBrl]};
+  console.log('PRODUCT_COST_BASE',JSON.stringify(observed));
+  assert.deepEqual(observed,{unknown:[0,null,null],zero:[1,100,50]},'RED_PRODUCT_COST_UNKNOWN');
+  const patch=async(id,body)=>(await ok('/api/catalog/v3/products/'+id,{method:'PATCH',body})).product;
+  assert.equal((await patch(unknown.id,{description:'preserve'})).cost_known,0);
+  assert.equal((await patch(unknown.id,{cost:0})).marginPct,100);
+  assert.equal((await patch(unknown.id,{cost:null})).marginPct,null);
+  const makeOrder=async(product)=> (await ok('/api/orders',{method:'POST',body:{customer_name:'EVAL custo',items:[{product_id:product.id,item_name:product.name,quantity:1,unit_price_cents:5000}]}})).order;
+  const a=await makeOrder(unknown),b=await makeOrder(zero);
+  const fa=await ok('/api/orders/'+a.id+'/financial'),fb=await ok('/api/orders/'+b.id+'/financial');
+  assert.equal(fa.lines[0].cost_status,'unknown');assert.equal(fa.lines[0].unit_cost_cents,null);assert.equal(fa.grossMarginPct,null);
+  assert.equal(fb.lines[0].cost_status,'confirmed');assert.equal(fb.lines[0].unit_cost_cents,0);assert.equal(fb.grossMarginPct,100);
+  const raw=(await ok('/api/catalog/v3/products',{method:'POST',body:{name:'EVAL insumo sem custo',price:3,item_type:'raw_material',track_stock:true,stock:10}})).product;
+  const kit=(await ok('/api/catalog/v3/products',{method:'POST',body:{name:'EVAL kit sem custo',price:50,item_type:'composite',components:[{component_product_id:raw.id,quantity:2,unit:'un'}]}})).product;
+  assert.equal(kit.cost_known,0);assert.equal(kit.marginPct,null);assert.equal(kit.components[0].line_cost,null);
+  const stockOrder=await makeOrder(kit);const stockFin=await ok('/api/orders/'+stockOrder.id+'/financial');
+  assert.equal(stockFin.lines[0].cost_status,'unknown');
+  const refreshedRaw=(await ok('/api/catalog/v3/products/'+raw.id)).product;assert.equal(refreshedRaw.stock,10);assert.equal(refreshedRaw.reserved_stock,2);
+  await patch(raw.id,{cost:0});const knownKit=(await ok('/api/catalog/v3/products/'+kit.id)).product;assert.equal(knownKit.cost_known,1);assert.equal(knownKit.marginPct,100);
+  assert.equal((await ok('/api/orders/'+stockOrder.id+'/financial')).lines[0].cost_status,'unknown');
+  const sales=await ok('/api/catalog/v3/analytics/sales');
+  assert.equal(sales.grossProfitBrl,null);assert.equal(sales.totalRevenueBrl,150);
+  browser=await chromium.launch({headless:true});
+  const ctx=await browser.newContext({baseURL:t.base,viewport:{width:1440,height:900},reducedMotion:'reduce'});
+  await ctx.route('**/*',r=>new URL(r.request().url()).origin===t.base?r.continue():r.abort());
+  await ctx.addCookies(t.api.cookies().split('; ').filter(Boolean).map(part=>{const i=part.indexOf('=');return {name:part.slice(0,i),value:part.slice(i+1),url:t.base}}));
+  const page=await ctx.newPage();await page.goto('/?tab=catalog');await dismissOnboarding(page);if(!page.url().includes('tab=catalog'))await page.goto('/?tab=catalog');
+  const cards=page.locator('.atlas-catalog-card');const card=cards.filter({hasText:unknown.name});await expect(card).toContainText('Não informado');await expect(card).not.toContainText('100%');
+  await expect(cards.filter({hasText:zero.name})).toContainText('100%');
+  await card.getByRole('button',{name:'Detalhes'}).click();const detail=page.getByRole('dialog',{name:'Detalhes do item'});await expect(detail).toContainText('Não informado');await expect(detail).not.toContainText('100%');await detail.getByRole('button',{name:'Fechar'}).click();
+  await card.getByRole('button',{name:'Editar '+unknown.name}).click();const edit=page.getByRole('dialog',{name:'Cadastro de item'});const cost=edit.getByLabel('Custo unitário (R$)',{exact:true});await expect(cost).toHaveValue('');await cost.fill('0');await expect(edit).toContainText('100%');await edit.getByRole('button',{name:'Salvar alterações'}).click();await expect(edit).toHaveCount(0);await expect(card).toContainText('100%');
+  await card.getByRole('button',{name:'Editar '+unknown.name}).click();await expect(cost).toHaveValue('0');await cost.fill('');await edit.getByRole('button',{name:'Salvar alterações'}).click();await expect(edit).toHaveCount(0);await expect(card).toContainText('Não informado');await page.reload();await expect(card).toContainText('Não informado');
+  assert.equal((await ok('/api/catalog/v3/products')).products.find(p=>p.id===unknown.id).cost_known,0);
+  assert.equal((await ok('/api/orders/'+a.id+'/financial')).lines[0].cost_status,'unknown');
+  console.log('GREEN_PRODUCT_COST_UNKNOWN: unknown versus confirmed zero persists, margin and order costs truthful, UI edit and reload.');
+}finally{await browser?.close();t.stop();}

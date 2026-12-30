@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+if(process.env.NODE_ENV!=='test'||process.env.ZAPFLOW_TEST_MEMORY!=='1')throw new Error('isolated fixture only');
+const {db,DB_PATH}=await import('../server/db.mjs');
+assert.equal(DB_PATH,':memory:');
+const {initCatalogV3Schema,createCatalogProduct,getProductDetailed}=await import('../server/catalog-v3.mjs');
+initCatalogV3Schema();
+const legacy=createCatalogProduct({name:'EVAL legado custo zero',price:50,cost:0});
+const nonzero=createCatalogProduct({name:'EVAL legado custo positivo',price:50,cost:12});
+db.exec('ALTER TABLE products DROP COLUMN cost_known');
+initCatalogV3Schema();
+assert.equal(getProductDetailed(legacy.id).cost_known,1);assert.equal(getProductDetailed(legacy.id).marginPct,100);
+assert.equal(getProductDetailed(nonzero.id).cost,12);assert.equal(getProductDetailed(nonzero.id).marginPct,76);
+initCatalogV3Schema();
+assert.equal(getProductDetailed(legacy.id).cost_known,1);
+console.log('PASS_PRODUCT_COST_LEGACY_MIGRATION');
