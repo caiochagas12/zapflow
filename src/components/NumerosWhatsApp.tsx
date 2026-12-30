@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, Pencil, Plus, Power, PowerOff, QrCode, Star, Trash2 } from 'lucide-react';
-import { chamarRede } from '../lib/rede';
+import { chamarRede, useEu, useRede } from '../lib/rede';
+import { CABECALHO_UNIDADE } from '../lib/unidade-da-aba';
+import { canManageClaraPilot } from './ClaraReceptionSession';
 
 type Campo = { id: string; rotulo: string; secreto: boolean; opcional: boolean; exemplo: string; dica: string };
 type Provedor = { id: string; nome: string; oficial: boolean; qr: boolean; campos: Campo[]; ondePegar: { texto: string; link: string } | null };
@@ -13,7 +15,7 @@ type Numero = {
   telefone: string | null;
   padrao: boolean;
   respostaAutomatica: boolean;
-  claraPilotMode: null | 'off' | 'assisted' | 'order_review';
+  claraPilotMode: null | 'off' | 'assisted' | 'order_review' | 'isolated_reception';
   assinar: boolean;
   config: Record<string, string>;
   segredos: Record<string, boolean>;
@@ -24,7 +26,7 @@ type Numero = {
   webhook: string | null;
   webhookOculto?: boolean;
 };
-type Form = { id?: string; nome: string; cor: string; provedor: string; config: Record<string, string>; respostaAutomatica: boolean; claraPilotMode?: null | 'off' | 'assisted' | 'order_review'; assinar: boolean };
+type Form = { id?: string; nome: string; cor: string; provedor: string; config: Record<string, string>; respostaAutomatica: boolean; claraPilotMode?: null | 'off' | 'assisted' | 'order_review' | 'isolated_reception'; assinar: boolean };
 
 const CORES = ['#16a34a', '#2563eb', '#9333ea', '#ea580c', '#db2777', '#0891b2', '#ca8a04', '#475569'];
 const STATUS: Record<Numero['status'], string> = { connected: 'Conectado', connecting: 'Conectando…', qr: 'Leia o QR', disconnected: 'Desconectado' };
@@ -37,6 +39,8 @@ function telefoneBonito(t: string | null) {
 }
 
 export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
+  const eu=useEu(),unitId=useRede().unidadeAtual?.id;
+  const canConfigurePilot=canManageClaraPilot(eu,unitId);
   const [numeros, setNumeros] = useState<Numero[]>([]);
   const [provedores, setProvedores] = useState<Provedor[]>([]);
   const [carregado, setCarregado] = useState(false);
@@ -81,12 +85,21 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
   const prov = (id: string) => provedores.find((p) => p.id === id);
   const novo = (): Form => ({ nome: '', cor: CORES[numeros.length % CORES.length], provedor: 'baileys', config: {}, respostaAutomatica: true, assinar: false });
 
+  async function patchNumero(id: string, body: object) {
+    if (!unitId || (Object.hasOwn(body,'claraPilotMode') && !canConfigurePilot)) throw new Error('Não foi possível confirmar a unidade ou a autorização do piloto.');
+    const r=await fetch('/api/whatsapp/numeros/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json',[CABECALHO_UNIDADE]:unitId},body:JSON.stringify(body)});
+    const result=await r.json().catch(()=>({}));
+    if(!r.ok || !result.ok)throw new Error(result.error || 'Não foi possível salvar.');
+    if ('claraPilotMode' in body && (result.numero?.claraPilotMode !== body.claraPilotMode || (body.claraPilotMode === 'isolated_reception' && result.numero?.respostaAutomatica !== false))) throw new Error('O servidor não confirmou o modo do piloto.');
+    return result;
+  }
+
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (!form) return;
-    const corpo = { nome: form.nome, cor: form.cor, provedor: form.provedor, config: form.config, respostaAutomatica: form.respostaAutomatica, ...(form.id && form.claraPilotMode && form.claraPilotMode !== numeros.find(n=>n.id===form.id)?.claraPilotMode ? { claraPilotMode: form.claraPilotMode } : {}), assinar: form.assinar };
+    const corpo = { nome: form.nome, cor: form.cor, provedor: form.provedor, config: form.config, respostaAutomatica: form.claraPilotMode === 'isolated_reception' ? false : form.respostaAutomatica, ...(form.id && form.claraPilotMode && form.claraPilotMode !== numeros.find(n=>n.id===form.id)?.claraPilotMode ? { claraPilotMode: form.claraPilotMode } : {}), assinar: form.assinar };
     const ok = await agir(async () => {
-      const r = form.id ? await chamarRede(`/api/whatsapp/numeros/${form.id}`, 'PATCH', corpo) : await chamarRede<{ numero: Numero }>('/api/whatsapp/numeros', 'POST', corpo);
+      const r = form.id ? await patchNumero(form.id,corpo) : await chamarRede<{ numero: Numero }>('/api/whatsapp/numeros', 'POST', corpo);
       // Número novo por QR: já começa a conectar para mostrar o QR.
       if (!form.id && form.provedor === 'baileys') await chamarRede(`/api/whatsapp/numeros/${(r as { numero: Numero }).numero.id}/conectar`, 'POST');
     }, form.id ? 'Número atualizado.' : 'Número criado.');
@@ -195,16 +208,18 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
 
           <div className="cargo-checks" style={{ marginTop: 14 }}>
             <label className="rede-check">
-              <input type="checkbox" checked={form.respostaAutomatica} onChange={(e) => setForm({ ...form, respostaAutomatica: e.target.checked })} />
+              <input type="checkbox" checked={form.claraPilotMode !== 'isolated_reception' && form.respostaAutomatica} disabled={form.claraPilotMode === 'isolated_reception'} onChange={(e) => setForm({ ...form, respostaAutomatica: e.target.checked })} />
               <span>Responde sozinho (boas-vindas, regras e IA)</span>
             </label>
             {form.id && <label>Modo piloto Clara
-              <select value={form.claraPilotMode ?? ''} onChange={e => setForm({...form, claraPilotMode:e.target.value as 'off' | 'assisted' | 'order_review'})}>
+              <select value={form.claraPilotMode ?? ''} disabled={!canConfigurePilot} onChange={e => setForm({...form, claraPilotMode:e.target.value as Form['claraPilotMode'], respostaAutomatica:e.target.value==='isolated_reception'?false:form.respostaAutomatica})}>
                 <option value="" disabled>Piloto inativo (legado)</option>
                 <option value="off">Desligado — somente atendimento humano</option>
                 <option value="assisted">Recepção assistida — repasse humano</option>
                 <option value="order_review">Canecas — registro sob revisão humana</option>
+                <option value="isolated_reception" disabled={form.provedor!=='baileys'}>Recepção isolada — somente contato autorizado</option>
               </select>
+              {form.claraPilotMode==='isolated_reception' && <small>As respostas automáticas gerais permanecem desligadas. Autorize o contato e inicie a sessão na ficha da conversa.</small>}
             </label>}
             <label className="rede-check">
               <input type="checkbox" checked={form.assinar} onChange={(e) => setForm({ ...form, assinar: e.target.checked })} />
@@ -248,8 +263,8 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
                     <div className="rede-unidade-local">
                       {n.provedorNome}
                       {telefoneBonito(n.telefone) ? <span className="num"> · {telefoneBonito(n.telefone)}</span> : null}
-                      {!n.respostaAutomatica || n.claraPilotMode === 'off' ? ' · só atendente' : ''}
-                      {n.claraPilotMode === 'order_review' ? ' · Clara pedido sob revisão' : n.claraPilotMode === 'assisted' ? ' · Clara assistida' : n.claraPilotMode === 'off' ? ' · piloto desligado' : ''}
+                      {n.claraPilotMode === 'isolated_reception' ? (n.respostaAutomatica ? ' · geral ligado' : ' · geral desligado') : !n.respostaAutomatica || n.claraPilotMode === 'off' ? ' · só atendente' : ''}
+                      {n.claraPilotMode === 'order_review' ? ' · Clara pedido sob revisão' : n.claraPilotMode === 'assisted' ? ' · Clara assistida' : n.claraPilotMode === 'off' ? ' · piloto desligado' : n.claraPilotMode === 'isolated_reception' ? ' · Recepção isolada' : ''}
                       {n.assinar ? ' · assina' : ''}
                     </div>
                   </div>
@@ -280,7 +295,7 @@ export function NumerosWhatsApp({ onToast }: { onToast: (m: string) => void }) {
                 )}
 
                 <div className="wa-acoes">
-                  {(n.claraPilotMode==='assisted'||n.claraPilotMode==='order_review') && <button className="btn btn-quieto" type="button" disabled={ocupado} onClick={()=>agir(()=>chamarRede(`/api/whatsapp/numeros/${n.id}`,'PATCH',{claraPilotMode:'off'}),'Piloto Clara desligado.')}>Desligar Clara</button>}
+                  {canConfigurePilot && (n.claraPilotMode==='assisted'||n.claraPilotMode==='order_review'||n.claraPilotMode==='isolated_reception') && <button className="btn btn-quieto" type="button" disabled={ocupado} onClick={()=>agir(()=>patchNumero(n.id,{claraPilotMode:'off'}),'Piloto Clara desligado.')}>Desligar Clara</button>}
                   {viaQr && (n.status === 'disconnected' ? (
                     <button className="btn" type="button" disabled={ocupado} onClick={() => agir(() => chamarRede(`/api/whatsapp/numeros/${n.id}/conectar`, 'POST'))}>
                       {n.sessaoSalva ? <Power size={14} /> : <QrCode size={14} />} {n.sessaoSalva ? 'Conectar' : 'Gerar QR'}

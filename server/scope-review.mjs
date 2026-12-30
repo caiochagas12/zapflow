@@ -50,8 +50,11 @@ export function scopeReviewContinuation(messages) {
 }
 
 /** Pauses both automation paths and records an internal-only review notice. */
-export async function reviewInbound(contactId, text, messageId, imageDataUrl = '') {
+export async function reviewInbound(contactId, text, messageId, imageDataUrl = '', receptionReview=null) {
   const result = await inspectSecurity({ text, imageDataUrl });
+  if(receptionReview){
+    return result.blocked ? receptionReview(result.reason||'Revisão de segurança necessária.',true) : classifyScopeReview(text)?receptionReview(classifyScopeReview(text),false):null;
+  }
   if (result.blocked) return pauseForSecurityReview(contactId, result.reason, messageId);
   return pauseForScopeReview(contactId, text);
 }

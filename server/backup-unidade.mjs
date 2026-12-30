@@ -226,6 +226,9 @@ export function aplicarBackup(b, { integracoes = false } = {}) {
         }
       }
     }
+    db.prepare("DELETE FROM settings WHERE key LIKE 'clara_private_reception_session:%'").run();
+    if(atuais.has('wa_numeros'))db.exec("UPDATE wa_numeros SET resposta_automatica=0 WHERE EXISTS (SELECT 1 FROM settings WHERE key='clara_pilot_number:'||wa_numeros.id AND value='isolated_reception')");
+
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');

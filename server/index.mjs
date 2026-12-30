@@ -9,13 +9,13 @@ import { db, getSetting, localDate, setSetting, uid, fecharBoot, naUnidade, comU
 import { escolherUnidadeMiddleware, manterUnidade, conferirAcessoAUnidade, ID_UNIDADE_PRINCIPAL, idsDasUnidadesAtivas, ehDono, podeAbrirUnidade, redeDb, fecharBancosParaShutdown } from './rede.mjs';
 import { registerRedeRoutes } from './rede-routes.mjs';
 import { registerEquipeRoutes } from './equipe-routes.mjs';
-import { exigirPermissaoMiddleware, filtrarBootstrap, filtrarMetricas, pode } from './permissoes.mjs';
+import { exigirPermissaoMiddleware, filtrarBootstrap, filtrarMetricas, pode, temAcessoTotal } from './permissoes.mjs';
 import { alcanceMiddleware, clienteNoAlcanceDoModulo, atendeFila, consultaLiberada, filtroClienteDasMetricas, motivoContraAcaoDaConsulta, midiaNoAlcance, semReais, veValores } from './alcance.mjs';
 import { registerPerfilRoutes } from './perfil.mjs';
 import { registerVerComoRoutes, verComoMiddleware } from './ver-como.mjs';
 import { nivelEmpresaMiddleware, registerPadroesRoutes } from './padroes.mjs';
 import { auditoriaMiddleware, registrarAuditoria } from './auditoria.mjs';
-import { handleInboundMessage, handleClaraHomologationTurn, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, resumePendingAutomation, retryFailedAiTurn, recoverDueAiTurns, continueAfterHumanApproval, scheduleChecklistFollowup } from './inbound.mjs';
+import { handleInboundMessage, handleClaraHomologationTurn, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, resumePendingAutomation, retryFailedAiTurn, recoverDueAiTurns, continueAfterHumanApproval, scheduleChecklistFollowup, resumeReceptionSession } from './inbound.mjs';
 import { reviewInbound } from './scope-review.mjs';
 import { pollClaraAsaasSandbox } from './clara-pix-homologation.mjs';
 import { claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraCancellationForReview } from './clara-order-runtime.mjs';
@@ -38,8 +38,9 @@ import {
 } from './ai.mjs';
 import { NICHE_PACKS, queryDataJudProcess, auditLeadWebsite, runNutriAssessment } from './packs.mjs';
 import { connectWhatsApp, disconnectWhatsApp, sendWhatsAppAudio } from './baileys.mjs';
-import { numeroDoTelefone, pastaDeMidia, retomarNumerosDaUnidade, pararNumerosParaShutdown } from './wa-numeros.mjs';
+import { numeroDoTelefone, pastaDeMidia, retomarNumerosDaUnidade, pararNumerosParaShutdown, verifiedReceptionBinding, lerNumero, enviarTexto } from './wa-numeros.mjs';
 import { registerNumerosRoutes } from './wa-numeros-routes.mjs';
+import { receptionStatus, changeReceptionSession } from './clara-pilot.mjs';
 import { registerMapaRoutes } from './mapa.mjs';
 import { registerOperacaoRoutes } from './operacao.mjs';
 import { registerChatInternoRoutes } from './chat-interno.mjs';
@@ -1506,6 +1507,39 @@ app.post('/api/contacts/:id/automation', async (req, res) => {
     catch { productionNoticeError = 'Não foi possível registrar o aviso interno de produção; a equipe deve conferir o pedido.'; }
   }
   res.json({ ok: true, aiPausedUntil: pausedUntil, resumedTurn: Boolean(continuation?.resumed), simulated: Boolean(continuation?.simulated), aiFailed: continuation?.aiFailed || null, ...(productionNoticeError ? { productionNoticeError } : {}) });
+});
+
+function receptionContact(req,res){
+  const contact=db.prepare('SELECT * FROM contacts WHERE id=?').get(req.params.id);
+  if(req.authType!=='session'||!req.authUser?.id||req.verComoPor||(!ehDono(req.authUser)&&(!temAcessoTotal(req.permissoes)||!pode(req.permissoes,'configuracoes','editar')||!pode(req.permissoes,'conversas','editar')))){
+    res.status(403).json({ok:false,error:'Somente administrador autorizado pode gerenciar a sessão Clara.'});return null;
+  }
+  if(!contact||!clienteNoAlcanceDoModulo(req,'conversas',contact)){
+    res.status(404).json({ok:false,error:'Contato indisponível.'});return null;
+  }
+  return contact;
+}
+app.get('/api/contacts/:id/clara-reception-session',(req,res)=>{
+  const contact=receptionContact(req,res);if(!contact)return;
+  const numeroId=String(req.query?.numeroId||'');
+  if(!numeroId||numeroId.length>160)return res.status(400).json({ok:false,error:'Número de origem necessário.'});
+  res.json(receptionStatus(contact.id,numeroId,verifiedReceptionBinding(contact.id,numeroId)));
+});
+app.post('/api/contacts/:id/clara-reception-session',async(req,res)=>{
+  const contact=receptionContact(req,res);if(!contact)return;
+  const {action,sessionId}=req.body||{};
+  const numeroId=String(req.body?.numeroId||'');
+  if(!numeroId||numeroId.length>160||!['authorize','start','reset','pause','resume','revoke'].includes(action))return res.status(400).json({ok:false,error:'Ação ou número inválido.'});
+  const verify=id=>verifiedReceptionBinding(id,numeroId);
+  try{
+    const status=changeReceptionSession(contact.id,numeroId,{action,sessionId,binding:verify(contact.id),actorId:req.authUser.id});
+    if(action==='resume'){
+      const result=await resumeReceptionSession(contact.id,numeroId,sessionId,verify,(text,options)=>enviarTexto(lerNumero(numeroId),contact.phone,text,{typing:false,receptionCheck:options?.receptionCheck}));
+      const next=receptionStatus(contact.id,numeroId,verify(contact.id));
+      return res.status(result.ok?200:409).json({ok:result.ok,...next,...(!result.ok?{error:result.reason}:{})});
+    }
+    res.json({ok:true,...status});
+  }catch(error){res.status(error.statusCode||500).json({ok:false,error:error.statusCode?error.message:'Não foi possível gerenciar a sessão.'});}
 });
 
 app.post('/api/contacts/:id/clara-order-review', (req,res)=>{
