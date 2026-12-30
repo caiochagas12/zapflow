@@ -957,19 +957,19 @@ html[data-theme] .atlas-secondary-shell .k-kpi,html[data-theme] .atlas-secondary
 .atlas-secondary-shell .ms-seg button:focus-visible,.atlas-secondary-shell .ms-botao:focus-visible,.atlas-secondary-shell .ms-limpar:focus-visible,.atlas-secondary-shell .mapa-controles-grupo button:focus-visible{outline-color:var(--atlas-text);}
 @media(max-width:480px){.atlas-secondary-shell .ms-colocar{padding:16px;}.atlas-secondary-shell .ms-colocar-linha{flex-wrap:wrap;}.atlas-secondary-shell .ms-colocar-linha input{flex:1 1 145px;}.atlas-secondary-shell .ms-colocar-linha button{flex:1 1 auto;}}
 /* Atendente keeps the existing single-agent controls; remove the old folder and lime ornament. */
-html[data-theme] .atlas-secondary-shell .agent-reference-workspace{--agent-paper:var(--atlas-float);--agent-ink:var(--atlas-text);--agent-muted:var(--atlas-muted);--agent-line:var(--atlas-line);--agent-lime:var(--atlas-well);}
-html[data-theme] .atlas-secondary-shell .agent-reference-workspace .agent-folder{border-radius:22px;border:1px solid var(--atlas-line);background:var(--atlas-float);box-shadow:var(--atlas-shadow);}
-html[data-theme] .atlas-secondary-shell .agent-reference-workspace .agent-folder::before{content:none;display:none;}
-.atlas-secondary-shell .agent-reference-workspace .agent-folder-open{border-radius:22px;}
-.atlas-secondary-shell .agent-title-dot{color:var(--atlas-text);}
-.atlas-secondary-shell .agent-reference-workspace .agent-folder-avatar > span{background:var(--atlas-well)!important;color:var(--atlas-text)!important;}
-.atlas-secondary-shell .agent-reference-workspace .agent-folder-prompt{color:var(--atlas-muted);}
-.atlas-secondary-shell .agent-team-summary{background:var(--atlas-float);color:var(--atlas-text);border:1px solid var(--atlas-line);box-shadow:var(--atlas-shadow);border-radius:22px;}
-.atlas-secondary-shell .agent-summary-heading svg{color:var(--atlas-text);}
-.atlas-secondary-shell .agent-summary-number > span,.atlas-secondary-shell .agent-summary-section > span,.atlas-secondary-shell .agent-summary-note > span,.atlas-secondary-shell .agent-summary-section small,.atlas-secondary-shell .agent-summary-note p{color:var(--atlas-muted);}
-.atlas-secondary-shell .agent-summary-section,.atlas-secondary-shell .agent-summary-section button{border-color:var(--atlas-line);color:var(--atlas-text);}
-.atlas-secondary-shell .agent-summary-note{background:var(--atlas-well);}
-.atlas-secondary-shell .agent-summary-library{background:var(--atlas-pill);color:var(--atlas-on-pill);}
+html[data-theme] :is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-reference-workspace{--agent-paper:var(--atlas-float);--agent-ink:var(--atlas-text);--agent-muted:var(--atlas-muted);--agent-line:var(--atlas-line);--agent-lime:var(--atlas-well);}
+html[data-theme] :is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-reference-workspace .agent-folder{border-radius:22px;border:1px solid var(--atlas-line);background:var(--atlas-float);box-shadow:var(--atlas-shadow);}
+html[data-theme] :is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-reference-workspace .agent-folder::before{content:none;display:none;}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-reference-workspace .agent-folder-open{border-radius:22px;}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-title-dot{color:var(--atlas-text);}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-reference-workspace .agent-folder-avatar > span{background:var(--atlas-well)!important;color:var(--atlas-text)!important;}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-reference-workspace .agent-folder-prompt{color:var(--atlas-muted);}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-team-summary{background:var(--atlas-float);color:var(--atlas-text);border:1px solid var(--atlas-line);box-shadow:var(--atlas-shadow);border-radius:22px;}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-heading svg{color:var(--atlas-text);}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-number > span,:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-section > span,:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-note > span,:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-section small,:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-note p{color:var(--atlas-muted);}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-section,:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-section button{border-color:var(--atlas-line);color:var(--atlas-text);}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-note{background:var(--atlas-well);}
+:is(.atlas-secondary-shell,.atlas-connections-shell.agents-stage) .agent-summary-library{background:var(--atlas-pill);color:var(--atlas-on-pill);}
 
 /* Map controls must remain reachable even when the visible viewport is short. */
 html[data-theme] .app-shell.atlas-shell.atlas-secondary-shell.operations-stage,
@@ -978,3 +978,45 @@ html[data-theme] .app-shell.atlas-shell.atlas-secondary-shell.operations-stage >
 .atlas-secondary-shell.operations-stage .op-conteudo:has(> .op-mapa){flex:none;min-height:540px;}
 .atlas-secondary-shell.operations-stage .op-mapa .ms{min-height:540px;}
 @media(max-width:600px){.atlas-secondary-shell.operations-stage .op-conteudo:has(> .op-mapa),.atlas-secondary-shell.operations-stage .op-mapa .ms{min-height:610px;}}
+
+/* Atendente shares the Settings canvas and Corbel surfaces, not the retired workspace gradient. */
+html[data-theme] .app-shell.atlas-shell.atlas-connections-shell.agents-stage{background:var(--atlas-canvas);background-attachment:scroll}
+.atlas-connections-shell.agents-stage .agent-reference-workspace{--superficie:var(--atlas-float);--tinta-1:var(--atlas-text);--tinta-2:var(--atlas-muted);--linha:var(--atlas-line);--acao:var(--atlas-pill);--acao-texto:var(--atlas-on-pill);--hover:var(--atlas-well);--rebaixo:var(--atlas-well);--fonte-texto:Urbanist,sans-serif;max-width:none;width:100%;margin:0;padding:0 0 22px;gap:22px!important;color:var(--atlas-text);font-family:Urbanist,sans-serif;background:transparent;min-width:0}
+.atlas-connections-shell.agents-stage .agent-reference-workspace > .toolbar-linha{padding:0;background:transparent;border:0;box-shadow:none}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .segmentado{background:var(--atlas-well);border:1px solid var(--atlas-line);box-shadow:none;padding:4px;border-radius:999px}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .segmentado button{min-height:36px;padding:8px 14px;font:650 13px Urbanist,sans-serif;color:var(--atlas-text);border-radius:999px}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .segmentado button.active{background:var(--atlas-float);color:var(--atlas-text);box-shadow:var(--atlas-shadow)}
+.atlas-connections-shell.agents-stage .agent-reference-workspace > .folha{padding:20px;border:1px solid var(--atlas-rim);border-radius:24px;background:var(--atlas-float);box-shadow:var(--atlas-shadow);min-width:0}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .folha-titulo{font:700 18px Urbanist,sans-serif;letter-spacing:-.025em;color:var(--atlas-text)}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-detail-hint{font-size:13px;color:var(--atlas-muted)}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .grade-2:has(select[aria-label="Atendente principal"]){grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:14px}
+.atlas-connections-shell.agents-stage .agent-reference-workspace :is(.select,.input,.textarea){background:var(--atlas-float);border-color:var(--atlas-line-2);border-radius:12px;color:var(--atlas-text);font:600 14px Urbanist,sans-serif;min-height:42px}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .select option{background:var(--atlas-float);color:var(--atlas-text)}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-board-heading{padding:6px 0 4px}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-board-heading h2,.atlas-connections-shell.agents-stage .skills-hero h2{font-weight:650;font-size:clamp(25px,3vw,34px);letter-spacing:-.045em}
+.atlas-connections-shell.agents-stage .agent-reference-section-title{margin-bottom:12px}
+.atlas-connections-shell.agents-stage .agent-reference-section-title h3{font-size:18px;font-weight:650}
+.atlas-connections-shell.agents-stage .agent-workbench{grid-template-columns:minmax(0,1fr) minmax(250px,31%);gap:16px}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-folder-grid{grid-template-columns:minmax(0,1fr);gap:14px;margin-bottom:18px}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-folder-open{padding:20px;min-width:0}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-folder-name{font-weight:650;font-size:20px}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-folder-prompt{font-size:13px;line-height:1.5;height:39px}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-folder-actions{padding:6px 14px}
+.atlas-connections-shell.agents-stage .agent-reference-workspace :is(.agent-folder-actions .btn,.agent-text-link,.agent-summary-library){font-size:13px;min-height:36px}
+.atlas-connections-shell.agents-stage .agent-team-summary{padding:20px;display:block;min-width:0}
+.atlas-connections-shell.agents-stage .agent-summary-heading{font-size:16px}
+.atlas-connections-shell.agents-stage .agent-summary-note{color:var(--atlas-text)}
+.atlas-connections-shell.agents-stage .agent-reference-workspace :is(.agent-library-preview,.agent-capacity-folder,.agent-profile-metrics > div,.agent-detail-skill){background:var(--atlas-float);border:1px solid var(--atlas-line);color:var(--atlas-text);border-radius:18px}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-library-preview > button:hover,.atlas-connections-shell.agents-stage .agent-detail-skill.on{background:var(--atlas-well)}
+.atlas-connections-shell.agents-stage .agent-reference-workspace :is(.agent-library-idx,.agent-library-cat,.agent-active-badge){background:var(--atlas-well);color:var(--atlas-text)!important}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-detail-panel{background:var(--atlas-float);border:1px solid var(--atlas-line)}
+.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-detail-avatar{background:var(--atlas-well)}
+.atlas-connections-shell.agents-stage .agent-reference-workspace :is(button,select,input,textarea):focus-visible{outline:2px solid var(--atlas-text);outline-offset:3px}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-folder{transition:transform .28s cubic-bezier(.22,1,.36,1),border-color .2s,box-shadow .2s}.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-folder:hover{transform:translateY(-3px);border-color:var(--atlas-line-2);box-shadow:var(--atlas-shadow)}}
+@media(max-width:900px){.atlas-connections-shell.agents-stage .agent-workbench{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.atlas-connections-shell.agents-stage .agent-reference-workspace > .folha{padding:14px}.atlas-connections-shell.agents-stage .agent-reference-workspace .grade-2:has(select[aria-label="Atendente principal"]){grid-template-columns:minmax(0,1fr)}.atlas-connections-shell.agents-stage .agent-reference-workspace .grade-2:has(select[aria-label="Atendente principal"]) button{width:100%}.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-folder-open,.atlas-connections-shell.agents-stage .agent-team-summary{padding:14px}}
+
+/* No separate Skills workspace: keep a deliberate gap between the system tabs and primary card. */
+.atlas-connections-shell.agents-stage .agent-reference-workspace{padding-top:18px}
+.atlas-connections-shell.agents-stage .agent-profile-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:600px){.atlas-connections-shell.agents-stage .agent-reference-workspace{padding-top:12px}.atlas-connections-shell.agents-stage .agent-profile-metrics{grid-template-columns:minmax(0,1fr)}}

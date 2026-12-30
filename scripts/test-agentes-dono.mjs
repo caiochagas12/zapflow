@@ -121,18 +121,10 @@ try {
     const skip=page.locator('.nv').getByRole('button',{name:'Pular',exact:true}).first();
     try { await skip.waitFor({state:'visible',timeout:5000});await skip.click(); } catch(error) { if (error.name!=='TimeoutError')throw error; }
     const abrirAgentes=async()=>{
-      const more=page.locator('#atlas-mais');
-      const legacy=page.locator('button[title="Agentes"]');
-      await expect(more.or(legacy).filter({visible:true}).first()).toBeVisible();
-      if(await more.isVisible()){
-        if(await more.getAttribute('aria-expanded')!=='true') await more.click();
-        const item=page.locator('#atlas-menu').getByRole('button',{name:'Agentes',exact:true});
-        await expect(item).toBeVisible();
-        await item.click();
-      }else{
-        await expect(legacy).toBeVisible();
-        await legacy.click();
-      }
+      const selector=page.getByRole('combobox',{name:'Atendente principal'});
+      if(await selector.isVisible())return;
+      await page.locator('.atlas-dock').getByRole('button',{name:'Configurações',exact:true}).click();
+      await page.getByRole('tab',{name:'Atendente',exact:true}).click();
     };
     await abrirAgentes();
     const selector=page.getByRole('combobox',{name:'Atendente principal'});

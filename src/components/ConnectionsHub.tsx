@@ -48,7 +48,7 @@ import { emitZapFlowSync } from '../lib/liveSync';
 import { InstagramConnectionCard } from './InstagramManual';
 import { copyToClipboard } from '../lib/clipboard';
 
-export type SystemSubTab = 'provedores' | 'unidade' | 'chaves' | 'configuracoes' | 'regras' | 'calendario-campos' | 'travas';
+export type SystemSubTab = 'provedores' | 'unidade' | 'chaves' | 'configuracoes' | 'regras' | 'calendario-campos' | 'travas' | 'atendente';
 
 type FieldDef = {
   id: string;
@@ -170,6 +170,7 @@ type Props = {
   instagram?: {unitId:string;actorId:string;canConnect:boolean};
   onPadraoSalvo?: () => void;
   subTab: SystemSubTab;
+  showAttendant?: boolean;
   onSubTabChange: (next: SystemSubTab) => void;
   initialGroup?: string;
   data: BootstrapData;
@@ -244,6 +245,7 @@ export function ConnectionsHub({
   nivelEmpresa,
   onPadraoSalvo,
   subTab,
+  showAttendant,
   onSubTabChange,
   initialGroup,
   data,
@@ -794,7 +796,7 @@ export function ConnectionsHub({
       <div className="toolbar-linha sys-toolbar">
         <AtlasOrderSegments label="Módulos do sistema" tabs selected={subTab} onSelect={id=>onSubTabChange(id as SystemSubTab)} items={[
           {id:'provedores',label:'Conexões'},{id:'unidade',label:'Esta unidade'},{id:'chaves',label:'API e chaves'},{id:'configuracoes',label:'Conta e sistema'},
-          {id:'regras',label:'Regras de trabalho'},{id:'calendario-campos',label:'Calendário e campos'},{id:'travas',label:'Travas',count:activeGuardCount}
+          {id:'regras',label:'Regras de trabalho'},{id:'calendario-campos',label:'Calendário e campos'},{id:'travas',label:'Travas',count:activeGuardCount},...(showAttendant?[{id:'atendente',label:'Atendente'}]:[])
         ]}/>
         <div className="sys-top-actions">
           <button type="button" className="btn" onClick={onOpenOnboarding}>
