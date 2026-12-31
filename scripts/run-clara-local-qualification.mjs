@@ -40,7 +40,7 @@ const regressionNames=[
   'test-clara-confirmed-service-facts','test-clara-checklist-followup','test-clara-natural-checkout','test-clara-reception-guardrails','test-clara-eval-isolation'
 ];
 const mediaNames=['test-clara-payment-question','test-ai-order-closing-checklist'];
-const orderNames=['test-clara-autonomous-order','test-clara-reviewed-order','test-clara-reviewed-pix-notice'];
+const orderNames=['test-clara-autonomous-order','test-clara-reviewed-order','test-clara-reviewed-pix-notice','test-clara-commercial-events'];
 const ocr=spawnSync('tesseract',['--list-langs'],{encoding:'utf8',windowsHide:true,env,timeout:10000});
 const ocrReady=ocr.status===0 && /\bpor\b/.test(ocr.stdout||'') && /\beng\b/.test(ocr.stdout||'');
 const harness='scripts/test-clara-persistent-homologation.mjs';
@@ -51,7 +51,7 @@ const realGroups=[
   ['normal',modelArgs('--qualification-normal')],
   ['existing',modelArgs()],
 ];
-const files=['server/clara-reviewed-payment.mjs','server/clara-production-notice.mjs','server/order-financial-workflow.mjs','server/finance-routes-v3.mjs','server/order-assets.mjs','server/avisos.mjs','server/human-approval.mjs','server/ai.mjs','server/ai-order-checklist.mjs','server/clara-order-runtime.mjs',harness,'scripts/lib/clara-real-reception.mjs','scripts/lib/clara-qualification-assertions.mjs','scripts/lib/clara-local-qualification.mjs','scripts/lib/clara-local-normal-qualification.mjs','scripts/run-clara-local-qualification.mjs','package.json','package-lock.json',...regressionNames.map(n=>'scripts/'+n+'.mjs'),...mediaNames.map(n=>'scripts/'+n+'.mjs'),...orderNames.map(n=>'scripts/'+n+'.mjs')];
+const files=['server/clara-operational-order.mjs','server/clara-reviewed-payment.mjs','server/clara-production-notice.mjs','server/order-financial-workflow.mjs','server/finance-routes-v3.mjs','server/order-assets.mjs','server/avisos.mjs','server/human-approval.mjs','server/ai.mjs','server/ai-order-checklist.mjs','server/clara-order-runtime.mjs',harness,'scripts/lib/clara-real-reception.mjs','scripts/lib/clara-qualification-assertions.mjs','scripts/lib/clara-local-qualification.mjs','scripts/lib/clara-local-normal-qualification.mjs','scripts/run-clara-local-qualification.mjs','package.json','package-lock.json',...regressionNames.map(n=>'scripts/'+n+'.mjs'),...mediaNames.map(n=>'scripts/'+n+'.mjs'),...orderNames.map(n=>'scripts/'+n+'.mjs')];
 const hashes=Object.fromEntries(files.map(f=>[f,createHash('sha256').update(readFileSync(path.join(root,f))).digest('hex')]));
 const git=(...args)=>spawnSync('git',['-C',root,...args],{encoding:'utf8',windowsHide:true,env}).stdout?.trim()||null;
 const started=performance.now();

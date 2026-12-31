@@ -9,6 +9,7 @@ import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import './operations-workspace.mjs';
 import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected } from './clara-order-runtime.mjs';
 import { createClaraPixIntent } from './clara-pix-homologation.mjs';
+import { recordClaraOrderRegisteredNotice } from './clara-production-notice.mjs';
 export { claraPixRequestText } from './clara-pix-homologation.mjs';
 
 const normalize = value => String(value || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
@@ -155,6 +156,7 @@ export function decideClaraOrderReview(contactId,noteId,action,actor) {
     db.prepare("UPDATE messages SET meta_json=json_patch(meta_json,?) WHERE id=? AND contact_id=? AND sender='ai'")
       .run(JSON.stringify({orderReviewBoundary:true,...(orderId?{orderId}:{})}),meta.relatedMessageId,contactId);
     db.prepare('UPDATE messages SET body=?,meta_json=? WHERE id=? AND contact_id=?').run(action==='approve'?'Pedido registrado por operador; sinal pendente.':'Registro recusado pelo operador; atendimento continua humano.',JSON.stringify(meta),note.id,contactId);
+    if (orderId) recordClaraOrderRegisteredNotice(orderId);
     db.exec('COMMIT');return {orderId,deduplicated:false};
   } catch(error) {
     db.exec('ROLLBACK');

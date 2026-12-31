@@ -72,7 +72,7 @@ redeDb.prepare("INSERT INTO auth_users(id,name,email,role,password_hash,dono,ati
 redeDb.prepare('INSERT INTO rede_avisos_whats(user_id,telefone,ativo,todos,atualizado_em) VALUES (?,?,1,1,?)').run(otherOperator,'5500000000001',now);
 process.env.ZAPFLOW_AVISO_SEM_SILENCIO='1';
 const outbound=[];
-definirEnvioDeAvisos(async(phone,text,{numeroId})=>{outbound.push({phone,text,numeroId});return {sent:true};});
+definirEnvioDeAvisos(async(phone,text,{numeroId})=>{if(text.includes("Pedido liberado para produ"))outbound.push({phone,text,numeroId});return {sent:true};});
 const handlers=new Map();
 const router={post:(route,fn)=>handlers.set(route,fn),get(){},patch(){},delete(){},put(){},use(){}};
 registerOrderAssetRoutes(router);registerOrderFinancialRoutes(router);registerFinanceV3Routes(router);

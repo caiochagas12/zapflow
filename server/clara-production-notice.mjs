@@ -83,7 +83,7 @@ function authorizedUser(id, module, action) {
   return user?.ativo===1 && podeAbrirUnidade(user,unidadeAtualId()) && pode(permissoesNaUnidade(id,unidadeAtualId()),module,action);
 }
 
-function reviewedPixSignal(orderId) {
+function reviewedPixOrder(orderId) {
   if (claraHomologationUnitSelected()) return undefined;
   const order=db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
   if (!order || order.customer_origin!=='WhatsApp' || !order.client_request_id?.startsWith('clara_')) return undefined;
@@ -102,6 +102,16 @@ function reviewedPixSignal(orderId) {
   const line=lines[0];
   if (line.cancelled_qty!==0 || line.product_id!==item.product_id || (line.variant_id||null)!==(item.variant_id||null) || line.ordered_qty!==item.quantity || line.unit_price_cents!==item.unit_price_cents) return null;
   if (db.prepare('SELECT 1 FROM clara_pix_intents WHERE order_id=?').get(orderId)) return null;
+  if (db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender='note' AND
+    (json_extract(meta_json,'$.claraCancellationReview')=1 OR json_extract(meta_json,'$.pilotCommercialReview')=1 OR json_extract(meta_json,'$.scopeReview')=1 OR json_extract(meta_json,'$.securityBlocked')=1 OR json_extract(meta_json,'$.claraReview')=1) LIMIT 1`).get(order.contact_id,decision.rowid)) return null;
+  if (db.prepare("SELECT body,meta_json FROM messages WHERE contact_id=? AND rowid>? AND sender='client'").all(order.contact_id,decision.rowid).some(m=>isCancellationRequest(m.body)||JSON.parse(m.meta_json||'{}').securityBlocked===true))return null;
+  return {order,deposit,numeroId:quote.pilotNumeroId,line,total};
+}
+
+function reviewedPixSignal(orderId) {
+  const state=reviewedPixOrder(orderId);
+  if (!state) return state;
+  const {order,deposit,total}=state;
   const entry=db.prepare("SELECT * FROM fin_entries WHERE origin_type='order' AND origin_ref_id=? AND order_id=?").get(orderId,orderId);
   if (!entry || entry.currency!=='BRL' || !['partial','paid','overdue'].includes(entry.status) || entry.refunded_cents!==0 || entry.amount_cents-entry.discount_cents!==total || entry.paid_cents<deposit) return null;
   const payments=db.prepare('SELECT id,kind,amount_cents,method,created_by FROM fin_entry_payments WHERE entry_id=?').all(entry.id);
@@ -109,10 +119,7 @@ function reviewedPixSignal(orderId) {
   const confirmed=db.prepare('SELECT payment_id,operator_id,amount_cents FROM clara_operator_pix_receipts WHERE order_id=?').all(orderId);
   const pix=payments.filter(p=>p.method==='pix' && confirmed.some(c=>c.payment_id===p.id && c.operator_id===p.created_by && c.amount_cents===p.amount_cents)).reduce((sum,p)=>sum+p.amount_cents,0);
   if (pix<deposit) return null;
-  if (db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender='note' AND
-    (json_extract(meta_json,'$.claraCancellationReview')=1 OR json_extract(meta_json,'$.pilotCommercialReview')=1 OR json_extract(meta_json,'$.scopeReview')=1 OR json_extract(meta_json,'$.securityBlocked')=1 OR json_extract(meta_json,'$.claraReview')=1) LIMIT 1`).get(order.contact_id,decision.rowid)) return null;
-  if (db.prepare("SELECT body,meta_json FROM messages WHERE contact_id=? AND rowid>? AND sender='client'").all(order.contact_id,decision.rowid).some(m=>isCancellationRequest(m.body)||JSON.parse(m.meta_json||'{}').securityBlocked===true))return null;
-  return {order,deposit,numeroId:quote.pilotNumeroId};
+  return state;
 }
 
 export function reviewedClaraPixSignalState(orderId) {
@@ -120,6 +127,36 @@ export function reviewedClaraPixSignalState(orderId) {
   return state===undefined ? null : Boolean(state);
 }
 
+function commercialNoticeScope(state) {
+  if (!state || !['recebido','preparo','aprovacao','fila_producao'].includes(state.order.op_stage)) return null;
+  const operator=getSettingDaUnidade('clara_production_operator_id');
+  if (typeof operator!=='string' || !operator || !authorizedUser(operator,'funil','ver') || alcanceNoModulo(permissoesNaUnidade(operator,unidadeAtualId()),'funil')!=='unidade') return null;
+  return {...state,operator};
+}
+
+const brl=cents=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(cents/100);
+
+function recordCommercialNotice(orderId, event, evaluate) {
+  const ready=commercialNoticeScope(evaluate(orderId));
+  if (!ready)return false;
+  const {operator,order,numeroId,line,total,deposit}=ready, unidade=unidadeAtualId();
+  const received=event==='clara-signal-received';
+  const chave=event+':'+orderId;
+  const titulo=received?'Sinal recebido':'Pedido registrado';
+  const texto='Pedido #'+orderId+': '+line.ordered_qty+' × '+line.item_name+'. Total '+brl(total)+'. '+(received?'Sinal confirmado: ':'Sinal solicitado: ')+brl(deposit)+'. Retirada. Confira os detalhes no CRM.';
+  if (!criarAviso({chave,tipo:received?'clara_signal_received':'clara_order_registered',titulo,texto,clienteId:order.contact_id,responsavelId:operator,somenteInterno:true}))return false;
+  const id=db.prepare('SELECT id FROM avisos WHERE chave=?').get(chave).id;
+  deferBackground(()=>naUnidade(unidade,()=>avisarPorWhatsApp({id,titulo,texto,responsavelId:operator,unidade,somenteResponsavel:true,numeroId,validarEnvio:()=>Boolean(getSettingDaUnidade('clara_production_whatsapp_enabled',false)===true && numeroId && db.prepare('SELECT 1 FROM wa_numeros WHERE id=? AND ativo=1').get(numeroId) && db.prepare('SELECT 1 FROM avisos WHERE id=? AND chave=?').get(id,chave) && commercialNoticeScope(evaluate(orderId))?.operator===operator)})));
+  return true;
+}
+
+export function recordClaraOrderRegisteredNotice(orderId) {
+  return recordCommercialNotice(orderId,'clara-order-registered',reviewedPixOrder);
+}
+
+export function recordClaraSignalReceivedNotice(orderId) {
+  return recordCommercialNotice(orderId,'clara-signal-received',reviewedPixSignal);
+}
 function reviewedPixReady(orderId) {
   const state=reviewedPixSignal(orderId);
   if (!state || !['recebido','preparo','aprovacao','fila_producao'].includes(state.order.op_stage)) return null;
