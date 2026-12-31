@@ -1,6 +1,8 @@
 import { db, aoAbrirUnidade, uid } from './db.mjs';
-import { registerEntryPayment, registerEntryRefund } from './finance-v3.mjs';
+import { registerEntryRefund } from './finance-v3.mjs';
 import { claraCardState, claraSignalConfirmed, claraPixRequestAllowed, readClaraPixIntent, confirmClaraPixSimulation, syncClaraAsaasSandbox, readClaraAsaasSandboxQr, confirmClaraAsaasSandboxTest } from './clara-pix-homologation.mjs';
+import { registerOperatorPayment } from './clara-reviewed-payment.mjs';
+import { reviewedClaraPixSignalState } from './clara-production-notice.mjs';
 const toCents = (value) => Math.round(Number(value || 0) * 100);
 
 const TERMS = new Set(['upfront_50', 'upfront_100', 'delivery_100', 'custom']);
@@ -102,6 +104,8 @@ export function assertProductionAuthorized(orderId, toStage) {
   if (['recebido', 'preparo', 'aprovacao', 'fila_producao', 'cancelado'].includes(toStage)) return;
   const order = db.prepare('SELECT payment_policy_enforced, payment_terms_json FROM orders WHERE id = ?').get(orderId);
   let terms = {}; try { terms = JSON.parse(order?.payment_terms_json || '{}') || {}; } catch {}
+  const reviewedPix=reviewedClaraPixSignalState(orderId);
+  if (reviewedPix===false) throw Object.assign(new Error('Produção bloqueada: confirme o sinal Pix com o operador e resolva revisões pendentes.'),{statusCode:409,code:'DEPOSIT_REQUIRED'});
   const card = claraCardState(orderId);
   if (card.cardReview) throw Object.assign(new Error('Produção bloqueada: cartão em revisão humana.'), {statusCode:409,code:'CARD_REVIEW'});
   const claraSignal = claraSignalConfirmed(orderId, card);
@@ -121,6 +125,7 @@ export function authorizeProductionException(orderId, { actor = 'owner', actorRo
   if (!['owner', 'gestor', 'admin'].includes(String(actorRole).toLowerCase())) throw Object.assign(new Error('Apenas gestor ou dono pode autorizar a produção.'), { statusCode: 403 });
   const text = String(reason || '').trim(); if (!text) throw Object.assign(new Error('Motivo da exceção é obrigatório.'), { statusCode: 400 });
   if (!db.prepare('SELECT 1 FROM orders WHERE id=?').get(orderId)) throw Object.assign(new Error('Pedido não encontrado.'), { statusCode: 404 });
+  if (reviewedClaraPixSignalState(orderId)===false) throw Object.assign(new Error('Produção bloqueada: sinal Pix da Clara exige conciliação pelo operador.'),{statusCode:409,code:'DEPOSIT_REQUIRED'});
   if (claraSignalConfirmed(orderId) === false) throw Object.assign(new Error('Produção bloqueada: o sinal automático exige confirmação do pagamento ou revisão humana.'), { statusCode: 409, code: 'DEPOSIT_REQUIRED' });
   const id = uid('opex');
   db.prepare('INSERT INTO order_production_exceptions (id, order_id, actor, reason, created_at, active) VALUES (?, ?, ?, ?, ?, 1)').run(id, orderId, actor, text, new Date().toISOString());
@@ -173,7 +178,7 @@ export function registerOrderFinancialRoutes(app) {
   app.post('/api/orders/:id/production-exception', (req, res) => { try { const actor = String(req.authUser?.role || req.authUser?.cargo || (req.authType === 'session' ? 'user' : 'owner')); res.status(201).json({ ok: true, ...authorizeProductionException(req.params.id, { actor: String(req.authUser?.id || actor), actorRole: actor, reason: req.body?.reason }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.post('/api/orders/:id/direct-costs', (req, res) => { try { res.status(201).json({ ok: true, ...addOrderDirectCost(req.params.id, { ...req.body, amountCents: req.body?.amountCents ?? req.body?.amount_cents, actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.patch('/api/orders/:id/lines/:lineId/unit-cost', (req, res) => { if (!canSeeOrderFinance(req)) return res.status(403).json({ ok: false, error: 'Acesso financeiro necessário.' }); if (req.authType === 'session' && !pode(req.permissoes, 'financeiro', 'criar')) return res.status(403).json({ ok: false, error: 'Permissão para registrar custos necessária.' }); try { res.json({ ok: true, ...setOrderLineUnitCost(req.params.id, req.params.lineId, { unitCostCents: req.body?.unitCostCents ?? req.body?.unit_cost_cents, actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
-  app.post('/api/orders/:id/payment', (req, res) => { try { const entry = orderEntry(req.params.id); if (!entry) return res.status(404).json({ ok: false, error: 'Recebível não encontrado.' }); res.json({ ok: true, ...registerEntryPayment(entry.id, { ...(req.body || {}), actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
+  app.post('/api/orders/:id/payment', (req, res) => { try { const entry = orderEntry(req.params.id); if (!entry) return res.status(404).json({ ok: false, error: 'Recebível não encontrado.' }); res.json({ ok: true, ...registerOperatorPayment(entry.id, { ...(req.body || {}), actor: String(req.authUser?.id || 'owner') }, req.authType==='session' ? req.authUser?.id : null) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.post('/api/orders/:id/refund', (req, res) => { try { const entry = orderEntry(req.params.id); if (!entry) return res.status(404).json({ ok: false, error: 'Recebível não encontrado.' }); res.json({ ok: true, ...registerEntryRefund(entry.id, { ...(req.body || {}), actor: String(req.authUser?.id || 'owner') }) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
 }
 import { pode } from './permissoes.mjs';

@@ -7,7 +7,7 @@ import { schedulePeriodic, deferBackground } from './shutdown.mjs';
 // - Lido é por pessoa: um gestor ler não some do sino do outro.
 // - O que liga e desliga e quantos dias de trava contam são ajustes (empresa/unidade).
 // - A verificação roda ao abrir o sino (no máximo a cada minuto por unidade) e numa rodada a cada 30 minutos.
-import { db, uid, localDate, unidadeAtualId, naUnidade, aoAbrirUnidade } from './db.mjs';
+import { db, uid, localDate, unidadeAtualId, naUnidade, aoAbrirUnidade, getSettingDaUnidade } from './db.mjs';
 import { ehDono, idsDasUnidadesAtivas, redeDb } from './rede.mjs';
 import { permissoesNaUnidade, temEspecial } from './permissoes.mjs';
 import { lerAjuste } from './ajustes.mjs';
@@ -83,20 +83,22 @@ let enviarWhats = null; // trocável nos testes
 export function definirEnvioDeAvisos(fn) {
   enviarWhats = fn;
 }
-async function enviar(telefone, texto) {
-  if (enviarWhats) return enviarWhats(telefone, texto);
+async function enviar(telefone, texto, validarEnvio = null, numeroId = null) {
+  if (validarEnvio && !validarEnvio()) return { sent:false, reason:'condicao mudou antes do envio' };
+  if (enviarWhats) return enviarWhats(telefone, texto, {numeroId});
   // Só em teste: finge que mandou (o servidor de teste não tem WhatsApp).
   if (process.env.NODE_ENV === 'test' && process.env.ZAPFLOW_AVISO_ENVIO_FALSO === '1') return { sent: true, fake: true };
   const { sendWhatsAppTextUnified } = await import('./whatsapp-dispatcher.mjs');
-  return sendWhatsAppTextUnified(telefone, texto);
+  if (validarEnvio && !validarEnvio()) return { sent:false, reason:'condicao mudou antes do envio' };
+  return sendWhatsAppTextUnified(telefone, texto, numeroId ? {numeroId} : {});
 }
 
 function horaLocal() {
   return Number(new Date().toLocaleTimeString('en-GB', { hour: '2-digit', hour12: false, timeZone: 'America/Sao_Paulo' }).slice(0, 2));
 }
 
-export async function avisarPorWhatsApp({ id, titulo, texto, responsavelId, unidade }) {
-  if (!lerAjuste('aviso.whatsapp')) return 0;
+export async function avisarPorWhatsApp({ id, titulo, texto, responsavelId, unidade, somenteResponsavel = false, validarEnvio = null, numeroId = null }) {
+  if (somenteResponsavel ? getSettingDaUnidade('clara_production_whatsapp_enabled',false)!==true : !lerAjuste('aviso.whatsapp')) return 0;
   const prefs = redeDb.prepare('SELECT * FROM rede_avisos_whats WHERE ativo = 1').all();
   if (!prefs.length) return 0;
   const limite = Number(lerAjuste('aviso.whatsapp_por_hora'));
@@ -109,7 +111,8 @@ export async function avisarPorWhatsApp({ id, titulo, texto, responsavelId, unid
     const u = redeDb.prepare('SELECT id, ativo, dono FROM auth_users WHERE id = ?').get(p.user_id);
     if (!u || !u.ativo) continue;
     const verTodos = u.dono || temEspecial(permissoesNaUnidade(u.id, unidade), 'receber_avisos');
-    if (!(p.user_id === responsavelId || (p.todos && verTodos))) continue;
+    if (somenteResponsavel ? p.user_id !== responsavelId : !(p.user_id === responsavelId || (p.todos && verTodos))) continue;
+    if (validarEnvio && !validarEnvio()) continue;
     const registrar = (status, motivo = '') => db.prepare('INSERT OR IGNORE INTO avisos_whats (id, aviso_id, user_id, status, motivo, criado_em) VALUES (?, ?, ?, ?, ?, ?)').run(uid('avw'), id, p.user_id, status, String(motivo).slice(0, 200), new Date().toISOString());
     if (silencio && !(process.env.NODE_ENV === 'test' && process.env.ZAPFLOW_AVISO_SEM_SILENCIO === '1')) {
       registrar('silencio', 'fora do horário (22h às 7h)');
@@ -120,8 +123,10 @@ export async function avisarPorWhatsApp({ id, titulo, texto, responsavelId, unid
       registrar('limite', `passou de ${limite} por hora`);
       continue;
     }
-    const r = await enviar(p.telefone, `*ZapFlow · ${titulo}*\n${texto}`).catch((e) => ({ sent: false, reason: e.message }));
-    registrar(r?.sent ? 'enviado' : 'falhou', r?.sent ? '' : r?.reason || 'não enviou');
+    if (somenteResponsavel && registrar('em_envio').changes!==1) continue;
+    const r = await enviar(p.telefone, `*ZapFlow · ${titulo}*\n${texto}`, validarEnvio, numeroId).catch((e) => ({ sent: false, reason: e.message }));
+    if (somenteResponsavel) db.prepare("UPDATE avisos_whats SET status=?,motivo=? WHERE aviso_id=? AND user_id=? AND status='em_envio'").run(r?.sent?'enviado':'falhou',r?.sent?'':String(r?.reason||'nao enviou').slice(0,200),id,p.user_id);
+    else registrar(r?.sent ? 'enviado' : 'falhou', r?.sent ? '' : r?.reason || 'não enviou');
     if (r?.sent) n += 1;
   }
   return n;
