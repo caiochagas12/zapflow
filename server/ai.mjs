@@ -10,7 +10,7 @@ import { customerOrderContext } from './customer-order-context.mjs';
 import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import { pauseForSecurityReview } from './scope-review.mjs';
-import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, catalogProductsMentioned, unresolvedCatalogRequest, knownCardAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours, pickupAddressInquiry, quantityForProduct } from './ai-order-checklist.mjs';
+import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, catalogProductsMentioned, unresolvedCatalogRequest, knownCardAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours, pickupAddressInquiry, quantityForProduct, parseShortQuantity } from './ai-order-checklist.mjs';
 import { claraPilotMode, currentReceptionSession, pauseReceptionReview } from './clara-pilot.mjs';
 import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraReview, readClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
 import {
@@ -881,12 +881,28 @@ export function knownDeliveryDeadlineReply(text, history, companyProfile, produc
   const readyDeadline = /^(?:e )?(?:qual (?:e )?(?:o )?)?prazo(?: minimo)? (?:para|pra) (?:ficar|ficarem) pront[oa]s?$/.test(input);
   const contextualDeadline = readyDeadline || /^(?:e )?(?:(?:(?:qual (?:e )?(?:o )?)?prazo(?: minimo)?(?: (?:do pedido|para entrega))?)|(?:daqui )?\d+\s*dias?\s*(?:tem como|consegue)|(?:tem como|consegue(?: entregar)?|entrega(?:r|m)?) (?:em|daqui) \d+\s*dias?)$/.test(input);
   if (!explicitMugs && !contextualDeadline) return /\bprazo (?:para|pra|de) (?!entrega\b|retirada\b|pedido\b)\S+/.test(input) ? null : '';
-  const previous = [...(history || [])].reverse().filter(m=>!m.sender || m.sender==='client')
-    .map(m=>String(m.body || '')).filter(body=>normalize(body)!==input)
-    .find(body=>mugs(body) || catalogProductsMentioned(body,products).length || unresolvedCatalogRequest(body,products) || catalogAvailabilityReply({currentText:body,products})==='Não fazemos.');
+  const customerHistory = (history || []).filter(m=>!m.sender || m.sender==='client')
+    .map(m=>String(m.body || '')).filter(body=>normalize(body)!==input);
+  const productIndex = customerHistory.findLastIndex(body=>mugs(body) || catalogProductsMentioned(body,products).length || unresolvedCatalogRequest(body,products) || catalogAvailabilityReply({currentText:body,products})==='Não fazemos.');
+  const previous = customerHistory[productIndex];
   if (!explicitMugs && !mugs(previous)) return readyDeadline || (/\bprazo\b/.test(input) && (catalogProductsMentioned(previous, products).length || unresolvedCatalogRequest(previous,products))) ? null : '';
   const mugProduct = {name:'caneca'};
-  const quantity = quantityForProduct([input], mugProduct, {includeSpelledUnit:true,strictExplicit:true}) ?? (mugs(previous) ? quantityForProduct([previous], mugProduct, {includeSpelledUnit:true,strictExplicit:true}) : null);
+  let quantity = quantityForProduct([input], mugProduct, {includeSpelledUnit:true,strictExplicit:true});
+  if (quantity === null && mugs(previous)) {
+    quantity = quantityForProduct([previous], mugProduct, {includeSpelledUnit:true,strictExplicit:true});
+    let adjacent = quantity !== null;
+    for (const body of customerHistory.slice(productIndex+1)) {
+      const correction = body.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/[.!?]+$/, '');
+      if (/^(?:na verdade|corrigindo|correcao|sao|serao)\b/.test(correction)) {
+        const value = correction.match(/^(?:na verdade|corrigindo|correcao)[,:\s]+(?:sao|serao)\s+(\d+|[a-z]+)$/)?.[1];
+        quantity = adjacent && value ? (parseShortQuantity(value) ?? 0) : 0;
+      } else {
+        // A standalone quantity may belong to some other fact.
+        if (/^\d+$/.test(correction) || parseShortQuantity(correction) !== null) quantity = 0;
+        adjacent = false;
+      }
+    }
+  }
   const days = input.match(/\b(?:daqui\s*)?(\d+)\s*dias?\b/)?.[1];
   if (quantity === null) return 'Qual quantidade de canecas você precisa?';
   if (!Number.isSafeInteger(quantity) || quantity < 1) return null;
