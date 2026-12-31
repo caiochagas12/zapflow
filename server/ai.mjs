@@ -1374,7 +1374,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   if (currentOrderProduct&&!receptionSession) {
     const priorAi = orderHistory.filter((message) => message.sender === 'ai').at(-1)?.body || '';
     runtimeOrder = updateClaraOrderRuntime(contactId, {
-      product: currentOrderProduct, customerMessages: checklistCustomers, currentText: text,
+      product: currentOrderProduct, products, customerMessages: checklistCustomers, currentText: text,
       currentMessageId: fullHistory.filter((message) => message.sender === 'client').at(-1)?.id || null,
       currentImage: Boolean(imageDataUrl || checklistCustomers.at(-1)?.hasImage), priorAi, awaitingConfirmation: boundQuote,
     });

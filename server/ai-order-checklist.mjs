@@ -312,14 +312,32 @@ export function catalogAvailabilityReply({ currentText = '', products = [] } = {
 
 const ELLIPTICAL_PRICE = new RegExp('^(?:(?:ja )?tenho (?:a )?arte(?: pronta)? )?(?:e )?(?:quanto (?:fica|ficam|custa|custam|sai|saem|da|dao)|(?:fica|ficam|custa|custam|sai|saem|da|dao) quanto|qual (?:e )?(?:o )?(?:preco|valor|total))(?: (?:as |os )?(\\d{1,3}|'+WRITTEN_QUANTITY+')(?: folhas?| unidades?)?)?(?: (?:no|via|por|com) (?:pix|'+CARD_METHOD+'))?$');
 const PAYMENT_COMPARISON = new RegExp('^(?:e )?(?:no|via|por|com) (?:pix|'+CARD_METHOD+')$');
-const ellipticalPrice = value => ELLIPTICAL_PRICE.test(normalize(value));
+const CORRECTION_PRICE = new RegExp('^(?:na verdade|corrigindo|correcao) (?:quero|vou querer|sao|serao) (\\d{1,3}|'+WRITTEN_QUANTITY+')(?: unidades?)? (?:quanto (?:fica|ficam|custa|custam|sai|saem)|(?:fica|ficam|custa|custam|sai|saem) quanto)$');
+const CORRECTION_PRICE_INTENT = /^(?:na verdade|corrigindo|correcao) (?:quero|vou querer|sao|serao) .+ (?:quanto (?:fica|ficam|custa|custam|sai|saem)|(?:fica|ficam|custa|custam|sai|saem) quanto)$/;
+const ellipticalPriceMatch = value => normalize(value).match(ELLIPTICAL_PRICE) || normalize(value).match(CORRECTION_PRICE);
+const ellipticalPrice = value => Boolean(ellipticalPriceMatch(value));
 function ellipticalQuantity(value) {
   const raw=String(value||'');
   const invalid=/(?:^|\s)(?:[+\-−]\s*\d+|\d+[.,]\d+)(?=\s|[?!.,]|$)/g;
   const checked=raw.replace(invalid,' 0');
-  if(checked!==raw&&ELLIPTICAL_PRICE.test(normalize(checked)))return 0;
-  const match=normalize(value).match(ELLIPTICAL_PRICE)?.[1];
+  if(checked!==raw&&ellipticalPrice(checked))return 0;
+  const match=ellipticalPriceMatch(value)?.[1];
   return match ? (/^\d+$/.test(match)?Number(match):parseWrittenQuantity(match)??0) : null;
+}
+function lastQuoteAnchorIndex(history, products) {
+  return history.findLastIndex(value => catalogProductsMentioned(value,products).length
+    || unresolvedCatalogRequest(value,products)
+    || catalogAvailabilityReply({currentText:value,products}) === 'Não fazemos.'
+    || (asksCatalogPrice(normalize(value)) && !ellipticalPrice(value)));
+}
+const QUANTITY_CORRECTION_PREFIX = /^(?:na verdade|corrigindo|correcao|sao|serao|(?:nao[, ]+)?(?:mude|troque) para)\b/;
+export function contextualQuoteCorrectionQuantity(value, history, products, productId) {
+  if (!ellipticalPrice(value) && !QUANTITY_CORRECTION_PREFIX.test(normalize(value))) return null;
+  const index=lastQuoteAnchorIndex(history,products);
+  const matches=index>=0?catalogProductsMentioned(history[index],products):[];
+  if(matches.length!==1 || matches[0].id!==productId)return null;
+  const anchorQuantity = quantityForProduct([history[index]],matches[0],{includeSpelledUnit:true,strictExplicit:true});
+  return quantityAfterProductAnchor(anchorQuantity,[...history.slice(index+1),value],{invalidateBare:true});
 }
 export function isContextualDeadlineQuestion(value) {
   return /^(?:e )?(?:(?:qual (?:e )?(?:o )?)?prazo(?: minimo)?(?: (?:do pedido|para entrega|agora|delas|deles|(?:para|pra) (?:ficar|ficarem) pront[oa]s?))?|(?:daqui )?\d+\s*dias?\s*(?:tem como|consegue)|(?:tem como|consegue(?: entregar)?|entrega(?:r|m)?) (?:em|daqui) \d+\s*dias?)$/.test(normalize(value));
@@ -332,8 +350,8 @@ export function quantityAfterProductAnchor(initial, turns, {invalidateBare=false
     if (quoted!==null) {
       quantity=quoted;
       adjacent=quantity>0;
-    } else if (/^(?:na verdade|corrigindo|correcao|sao|serao|(?:nao[, ]+)?(?:mude|troque) para)\b/.test(correction)) {
-      const value=correction.match(/^(?:(?:na verdade|corrigindo|correcao)[,:\s]+(?:sao|serao)|(?:nao[, ]+)?(?:mude|troque) para)\s+(\d+|[a-z]+)$/)?.[1];
+    } else if (QUANTITY_CORRECTION_PREFIX.test(correction)) {
+      const value=correction.match(/^(?:(?:na verdade|corrigindo|correcao)[,:\s]+(?:sao|serao|quero|vou querer)|(?:nao[, ]+)?(?:mude|troque) para)\s+(\d+|[a-z]+)$/)?.[1];
       quantity=adjacent&&value?(parseShortQuantity(value)??0):0;
       adjacent=quantity>0;
     } else if (isContextualDeadlineQuestion(body)||ellipticalPrice(body)||(String(body||'').includes('?')&&PAYMENT_COMPARISON.test(normalize(body)))) {
@@ -362,12 +380,9 @@ export function catalogPriceReply({ currentText = '', contextTexts = [], product
   let matches = catalogProductsMentioned(quoteText, products);
   let customerTexts = [quoteText];
   if (!matches.length) {
-    if (!elliptical(quoteText)) return ellipticalQuantity(quoteText)===0?null:'';
+    if (!elliptical(quoteText)) return ellipticalQuantity(quoteText)===0 || CORRECTION_PRICE_INTENT.test(normalize(quoteText)) ? null : '';
     const prior = previousPrice ? history.slice(0,-1) : history;
-    const last = prior.findLastIndex(value => catalogProductsMentioned(value,products).length
-      || unresolvedCatalogRequest(value,products)
-      || catalogAvailabilityReply({currentText:value,products}) === 'Não fazemos.'
-      || (asksCatalogPrice(normalize(value)) && !elliptical(value)));
+    const last = lastQuoteAnchorIndex(prior, products);
     if (last < 0) return '';
     matches = catalogProductsMentioned(prior[last], products);
     if (!matches.length) return unresolvedCatalogRequest(prior[last],products) ? null : '';
