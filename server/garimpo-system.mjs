@@ -4,7 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, getSetting, setSetting, uid, comUnidade, inicioDoDiaLocal } from './db.mjs';
 import { ordersWithLines } from './order-lines.mjs';
-import { invalidateAllReceptionGrants, receptionEmergencyStopped } from './clara-pilot.mjs';
+import { invalidateAllReceptionGrants } from './clara-pilot.mjs';
+import { readGuardrailConfiguration, guardrailPatch } from './guardrail-config.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
@@ -636,17 +637,6 @@ export function removeProfileAvatar() {
   return { ok: true, config: next };
 }
 
-const DEFAULT_GUARDRAILS = {
-  pausa: { ligado: false },
-  modoTeste: { ligado: false, numeros: [] },
-  limiteDia: { ligado: true, valor: 120 },
-  espacamento: { ligado: true, minSeg: 45, maxSeg: 180 },
-  horario: { ligado: true, inicio: '08:00', fim: '20:00', dias: [1, 2, 3, 4, 5] },
-  iaPorConversa: { ligado: true, valor: 15 },
-  iaPorDia: { ligado: true, valor: 300 },
-  iaAtraso: { ligado: true, minSeg: 6, maxSeg: 18 },
-  teto: { ligado: false, valorReais: 25 },
-};
 
 function readConnectionsStore() {
   return getSetting('garimpo_connections', { active: {}, providers: {} });
@@ -682,19 +672,9 @@ export function readSystemConfig() {
 }
 
 export function readGuardrails() {
-  const saved = getSetting('guardrails_config', null) || {};
-  const merged = structuredClone(DEFAULT_GUARDRAILS);
-  for (const k of Object.keys(merged)) {
-    merged[k].ligado = false;
-    if (saved[k] && typeof saved[k] === 'object') {
-      merged[k] = { ...merged[k], ...saved[k] };
-      if (Array.isArray(saved._configured) && !saved._configured.includes(k)) merged[k].ligado = false;
-    }
-  }
-  if (Array.isArray(saved._configured)) {
-    for (const k of Object.keys(merged)) if (!saved._configured.includes(k)) merged[k].ligado = false;
-  }
-  return merged;
+  const state = readGuardrailConfiguration();
+  if (!state.valid) throw new Error('Configuração das travas indeterminada; revisão necessária.');
+  return state.guards;
 }
 
 function getBaseUrl(req) {
@@ -1155,33 +1135,34 @@ export function registerSystemRoutes(app, deps) {
 
   // --- Travas Operacionais (Garimpo /travas) ---
   app.get('/api/system/guardrails', (_req, res) => {
+    const state = readGuardrailConfiguration();
+    if (!state.valid) return res.status(409).json({ok:false,error:'Configuração das travas indeterminada; revisão necessária.'});
     const desde = inicioDoDiaLocal();
     const sentToday = db.prepare("SELECT COUNT(*) as c FROM messages WHERE sender IN ('ai','human') AND created_at >= ? AND json_extract(meta_json, '$.sent') = 1 AND COALESCE(json_extract(meta_json, '$.simulated'), 0) = 0").get(desde)?.c || 0;
     const aiToday = db.prepare("SELECT COUNT(*) as c FROM messages WHERE sender = 'ai' AND created_at >= ? AND json_extract(meta_json, '$.sent') = 1 AND COALESCE(json_extract(meta_json, '$.simulated'), 0) = 0").get(desde)?.c || 0;
     res.json({
       ok: true,
-      guardrails: readGuardrails(),
+      guardrails: state.guards,
       metrics: { sentToday, aiToday },
     });
   });
 
   app.patch('/api/system/guardrails/:id', (req, res) => {
-    const id = req.params.id;
-    const current = readGuardrails();
-    if (!current[id]) return res.status(404).json({ ok: false, error: 'Trava não encontrada.' });
-    const patch = req.body || {};
-    current[id] = { ...current[id], ...patch };
-    const previous = getSetting('guardrails_config', null);
-    const knownIds = Object.keys(DEFAULT_GUARDRAILS);
-    const configuredBefore = Array.isArray(previous?._configured)
-      ? previous._configured
-      : Object.keys(previous || {}).filter(key => knownIds.includes(key));
-    current._configured = [...new Set([...configuredBefore, id])];
-    setSetting('guardrails_config', current);
-    if(receptionEmergencyStopped())invalidateAllReceptionGrants();
-    const guardrails = { ...current };
-    delete guardrails._configured;
-    res.json({ ok: true, guardrails });
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = guardrailPatch(getSetting('guardrails_config', null), req.params.id, req.body);
+      if (!result.value) {
+        db.exec('ROLLBACK');
+        return res.status(result.status).json({ok:false,error:result.error});
+      }
+      setSetting('guardrails_config', result.value);
+      if(result.invalidateReception)invalidateAllReceptionGrants();
+      db.exec('COMMIT');
+      return res.json({ok:true,guardrails:result.guards});
+    } catch {
+      try { db.exec('ROLLBACK'); } catch {}
+      return res.status(500).json({ok:false,error:'Não foi possível salvar as travas.'});
+    }
   });
 
   // --- Onboarding (Garimpo /instalar) ---

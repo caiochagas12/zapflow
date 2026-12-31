@@ -364,6 +364,7 @@ try { db.exec('ALTER TABLE products ADD COLUMN supplier_id TEXT'); } catch {}
 try { db.exec("ALTER TABLE custom_tools ADD COLUMN sample_input TEXT NOT NULL DEFAULT ''"); } catch {}
 try { db.exec("ALTER TABLE proposals ADD COLUMN doc_type TEXT NOT NULL DEFAULT 'proposta'"); } catch {}
 try { db.exec("ALTER TABLE agents ADD COLUMN skills_json TEXT NOT NULL DEFAULT '[]'"); } catch {}
+try { db.exec("ALTER TABLE agents ADD COLUMN system_prompt_customized INTEGER NOT NULL DEFAULT 0"); } catch {}
 
 /** Lê a configuração gravada nesta unidade, sem herança. */
 export function getSettingDaUnidade(key, fallback = null) {
@@ -590,23 +591,21 @@ export function seedDefaults() {
 
   // Clientes, produtos, pedidos e despesas de exemplo só na unidade principal:
   // unidade nova da rede nasce limpa (e não suja o mapa com clientes de mentira).
-  // Prompt rule is additive/idempotent and replaces its previous version while
-  // preserving the rest of each unit's custom SDR instructions.
+  // Seed the managed rule for new profiles; migrate only recognized legacy text.
+  // Explicit prompt edits belong to the operator, including an empty override.
   const oldCustomerLanguageInstruction = `LINGUAGEM NATURAL PARA CLIENTES:\nNão repita títulos internos do catálogo nem frases artificiais do cliente. Use o nome comum do item e fale como numa conversa natural; por exemplo, diga “3 folhas de adesivo”, nunca “3 folhas do produto Folha de Adesivo”. Responda diretamente ao que a pessoa perguntou, sem meta-fala. Se preço e unidade estiverem no catálogo, informe-os e calcule a quantidade pedida; não peça confirmação à equipe para dados já cadastrados.`;
   const oldObjectiveLanguageInstruction = `ATENDIMENTO OBJETIVO PARA CLIENTES:\nUse nomes comuns de produtos, nunca títulos internos do catálogo. Ao informar preço, diga somente o total pedido em uma frase curta, sem detalhar o cálculo nem repetir preço unitário; por exemplo: “Ficam R$ 24,00 no total.” Logo depois, pergunte se a arte está pronta. Se estiver, mantenha o produto e o contexto da conversa; informe formas de pagamento e prazo de entrega apenas quando estiverem confirmados no cadastro. Se faltarem dados, diga que vai confirmar com a equipe, sem inventar. Se a arte não estiver pronta, pergunte se a pessoa precisa de ajuda para criá-la. Faça uma pergunta por vez e evite explicações extras.`;
   const oldManagedCustomerLanguageInstruction = `ATENDIMENTO OBJETIVO PARA CLIENTES:\nUse o nome comum do produto. Para preço, diga apenas o total em uma frase curta e pergunte se a arte está pronta, por exemplo: “Ficam R$ 24,00 no total. Você já tem a arte pronta?” Se estiver pronta, não repita o preço; mencione formas de pagamento e prazo de entrega só com dados confirmados. Sem esses dados, diga: “Vou confirmar as formas de pagamento e o prazo de entrega para você.” Se não estiver pronta, pergunte: “Você precisa de ajuda para criar a arte?”`;
   const customerLanguageMarker = 'ATENDIMENTO OBJETIVO PARA CLIENTES:';
   const customerLanguageInstruction = `${customerLanguageMarker}\nUse o nome comum do produto. Para preço, diga apenas o total em uma frase curta e pergunte se a arte está pronta, por exemplo: “Ficam R$ 24,00 no total. Você já tem a arte pronta?” Se estiver pronta, não repita o preço. Trate as formas de pagamento e os prazos registrados nas regras da empresa como confirmados e responda diretamente, sem prometer que vai confirmar algo que já está cadastrado. Só diga que vai consultar a equipe para informação ausente ou fora das condições registradas. Se a arte não estiver pronta, pergunte: “Você precisa de ajuda para criar a arte?”`;
-  const sdrAgent = db.prepare("SELECT id, system_prompt FROM agents WHERE id = 'ag_sdr'").get();
-  if (sdrAgent) {
-    const existingPrompt = String(sdrAgent.system_prompt || '').trim();
+  const sdrAgent = db.prepare("SELECT id, system_prompt, system_prompt_customized FROM agents WHERE id = 'ag_sdr'").get();
+  if (sdrAgent && !sdrAgent.system_prompt_customized) {
+    const existingPrompt = String(sdrAgent.system_prompt || '');
     const priorInstruction = [oldObjectiveLanguageInstruction, oldManagedCustomerLanguageInstruction, oldCustomerLanguageInstruction]
       .find((instruction) => existingPrompt.includes(instruction));
     const nextPrompt = priorInstruction
       ? existingPrompt.replace(priorInstruction, customerLanguageInstruction)
-      : existingPrompt.includes(customerLanguageInstruction)
-        ? existingPrompt
-        : existingPrompt ? `${existingPrompt}\n\n${customerLanguageInstruction}` : customerLanguageInstruction;
+      : profiles.length === 0 ? customerLanguageInstruction : existingPrompt;
     if (nextPrompt !== existingPrompt) db.prepare('UPDATE agents SET system_prompt = ? WHERE id = ?').run(nextPrompt, sdrAgent.id);
   }
 

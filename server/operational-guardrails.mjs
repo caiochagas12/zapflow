@@ -1,4 +1,5 @@
-import { db, getSetting, inicioDoDiaLocal, operationTimezone } from './db.mjs';
+import { db, inicioDoDiaLocal, operationTimezone } from './db.mjs';
+import { readGuardrailConfiguration } from './guardrail-config.mjs';
 import { variantesDoTelefone } from './telefone.mjs';
 
 db.exec(`CREATE TABLE IF NOT EXISTS operational_guardrail_reservations (
@@ -12,14 +13,16 @@ const minutes = value => { const [h, m] = String(value || '00:00').split(':').ma
 
 export function operationalGuardrailBlock(contact, { ai = false, simulated = false } = {}) {
   if (simulated) return null;
-  const config = getSetting('guardrails_config', null);
-  if (!config) return null; // Instalações sem configuração conservam o comportamento anterior.
+  const state = readGuardrailConfiguration();
+  if (state.paused) return {id:'pausa',message:'Trava operacional: pausa geral ativa.'};
+  if (!state.valid) return {id:'configuracao',message:'Trava operacional: configuração indeterminada; revisão necessária.'};
+  if (!state.present) return null;
+  const config = state.guards;
   const phone = String(contact?.phone || '').replace(/\D/g, '');
   const now = parts();
   const minute = (Number(now.hour) % 24) * 60 + Number(now.minute);
-  const enabled = id => config[id]?.ligado === true && (!Array.isArray(config._configured) || config._configured.includes(id));
+  const enabled = id => config[id].ligado;
   const block = (id, message) => ({ id, message });
-  if (enabled('pausa')) return block('pausa', 'Trava operacional: pausa geral ativa.');
   if (enabled('modoTeste')) {
     const allowed = new Set((config.modoTeste.numeros || []).flatMap(variantesDoTelefone));
     if (!phone || !variantesDoTelefone(phone).some(x => allowed.has(x))) return block('modoTeste', 'Trava operacional: telefone fora da lista autorizada do modo teste.');
@@ -49,7 +52,7 @@ export function operationalGuardrailBlock(contact, { ai = false, simulated = fal
 }
 
 export function reserveOperationalSend(contact, { ai = false, simulated = false, messageId } = {}) {
-  if (simulated || !getSetting('guardrails_config', null)) return { id: null };
+  if (simulated || !readGuardrailConfiguration().present) return { id: null };
   db.exec('BEGIN IMMEDIATE');
   try {
     const blocked = operationalGuardrailBlock(contact, { ai });
@@ -70,11 +73,14 @@ export function finishOperationalSend(reservationId) {
 }
 
 export async function waitOperationalSpacing(contact, { ai = false } = {}) {
-  const config = getSetting('guardrails_config', null);
-  if (!config) return null;
+  const state = readGuardrailConfiguration();
+  if (state.paused) return {id:'pausa',message:'Trava operacional: pausa geral ativa.'};
+  if (!state.valid) return {id:'configuracao',message:'Trava operacional: configuração indeterminada; revisão necessária.'};
+  if (!state.present) return null;
+  const config = state.guards;
   const configured = id => !Array.isArray(config._configured) || config._configured.includes(id);
   const spacing = config.espacamento;
-  if (configured('espacamento') && spacing?.ligado) {
+  if (spacing.ligado) {
     const latestSent = db.prepare("SELECT created_at FROM messages WHERE sender IN ('ai','human') AND json_extract(meta_json,'$.sent') = 1 AND COALESCE(json_extract(meta_json,'$.simulated'),0) = 0 ORDER BY created_at DESC LIMIT 1").get()?.created_at || '';
     const latestReserved = db.prepare('SELECT created_at FROM operational_guardrail_reservations ORDER BY created_at DESC LIMIT 1').get()?.created_at || '';
     const latest = latestSent > latestReserved ? { created_at: latestSent } : latestReserved ? { created_at: latestReserved } : null;
@@ -86,7 +92,7 @@ export async function waitOperationalSpacing(contact, { ai = false } = {}) {
       if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
     }
   }
-  if (ai && configured('iaAtraso') && config.iaAtraso?.ligado) {
+  if (ai && config.iaAtraso.ligado) {
     const min = Math.max(0, Number(config.iaAtraso.minSeg) || 0), max = Math.max(min, Number(config.iaAtraso.maxSeg) || min);
     const seconds = min + Math.floor(Math.random() * (max - min + 1));
     if (seconds) await new Promise(resolve => setTimeout(resolve, seconds * 1000));

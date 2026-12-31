@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
-import { db, getSetting, getSettingDaUnidade, setSettingDaUnidade, unidadeAtualId } from './db.mjs';
+import { readGuardrailConfiguration } from './guardrail-config.mjs';
+import { db, getSettingDaUnidade, setSettingDaUnidade, unidadeAtualId } from './db.mjs';
+import { receptionAuthority } from './clara-pilot-authority.mjs';
 
 const key = id => `clara_pilot_number:${id}`;
 const sessionKey = id => `clara_private_reception_session:${id}`;
@@ -32,8 +34,8 @@ export function receptionBinding(route) {
   return crypto.createHash('sha256').update(JSON.stringify([route.identity,route.peer,route.unitId,route.numeroId,route.account,route.generation])).digest('hex');
 }
 export function receptionEmergencyStopped(){
-  const guard=getSetting('guardrails_config',null);
-  return guard?.pausa?.ligado===true&&(!Array.isArray(guard._configured)||guard._configured.includes('pausa'));
+  const state=readGuardrailConfiguration();
+  return !state.valid || state.paused;
 }
 export function invalidateAllReceptionGrants(){
   for(const {key} of db.prepare("SELECT key FROM settings WHERE key LIKE 'clara_private_reception_session:%'").all())invalidateReceptionGrant(key.slice('clara_private_reception_session:'.length));
@@ -46,8 +48,11 @@ function validNumberContact(contactId,numeroId){
   return contact?.wa_numero_id===numeroId && !contact.transferido_para && number?.ativo && number.provedor==='baileys' ? contact : null;
 }
 function stateOf(numeroId){
-  const state=getSettingDaUnidade(sessionKey(numeroId),null);
-  return state?.grant?.boot===boot && state.grant.numeroId===numeroId && state.grant.unitId===unidadeAtualId() ? state : null;
+  try {
+    const state=getSettingDaUnidade(sessionKey(numeroId),null),grant=state?.grant,unitId=unidadeAtualId();
+    if(grant?.boot!==boot||grant.numeroId!==numeroId||grant.unitId!==unitId||!grant.authority)return null;
+    return receptionAuthority(grant.actorId,grant.actorSessionId,unitId)===grant.authority ? state : null;
+  } catch { return null; }
 }
 const aliveGrant=state=>Boolean(state?.grant&&!state.grant.revoked&&Number.isFinite(state.grant.expiresAt)&&state.grant.expiresAt>Date.now());
 const aliveSession=(state,sessionId)=>Boolean(aliveGrant(state)&&state.session?.id&&state.session.id===sessionId&&!state.session.revoked&&Number.isSafeInteger(state.session.boundary)&&Number.isSafeInteger(state.session.openedAt)&&Array.isArray(state.session.excludedIds)&&Number.isFinite(state.session.expiresAt)&&state.session.expiresAt>Date.now()&&state.session.expiresAt<=state.grant.expiresAt);
@@ -61,7 +66,7 @@ export function invalidateReceptionOrigin(contactId,numeroId,route){
     if(aliveGrant(state)&&state.grant.contactId===contactId&&(numeroId!==id||receptionBinding(route)!==state.grant.binding))invalidateReceptionGrant(id);
   }
 }
-export function receptionStatus(contactId,numeroId,binding){
+export function receptionStatus(contactId,numeroId,binding,operator=null){
   const state=stateOf(numeroId);
   const contact=validNumberContact(contactId,numeroId);
   const own=state?.grant.contactId===contactId;
@@ -70,7 +75,8 @@ export function receptionStatus(contactId,numeroId,binding){
   const valid=authorized&&eligible&&state.grant.binding===binding;
   const existing=own&&state.session&&Number.isFinite(state.session.expiresAt)?state.session:null;
   const session=existing?{id:existing.id,status:existing.revoked?'revoked':!aliveSession(state,existing.id)||!valid?'expired':existing.paused||globalChanged(contact,existing)?'paused':'active',expiresAt:new Date(existing.expiresAt).toISOString(),reviewRequired:Boolean(existing.reviewRow)}:null;
-  return {eligible,canStart:Boolean(valid&&!existing),authorized,authorizedUntil:authorized?new Date(state.grant.expiresAt).toISOString():null,reason:eligible&&(!authorized||valid)?null:'Vínculo do destinatário ou autorização indisponível. Confira no WhatsApp original e na configuração do número.',session};
+  const ownOperator=!operator||(state?.grant.actorId===operator.actorId&&state?.grant.actorSessionId===operator.actorSessionId);
+  return {eligible,canStart:Boolean(valid&&!existing&&ownOperator),authorized,authorizedUntil:authorized?new Date(state.grant.expiresAt).toISOString():null,reason:eligible&&(!authorized||valid)?null:'Vínculo do destinatário ou autorização indisponível. Confira no WhatsApp original e na configuração do número.',session};
 }
 export function authorizedReceptionSession(contactId,numeroId,binding,{allowPaused=false}={}){
   const state=stateOf(numeroId);
@@ -83,10 +89,11 @@ export function currentReceptionSession(contactId,numeroId,sessionId,binding,{al
   if(!allowPaused&&(state.session.paused||globalChanged(contact,state.session)))return null;
   return state.session;
 }
-export function changeReceptionSession(contactId,numeroId,{action,sessionId,binding,actorId}){
+export function changeReceptionSession(contactId,numeroId,{action,sessionId,binding,actorId,actorSessionId}){
+  const authority=receptionAuthority(actorId,actorSessionId,unidadeAtualId());
+  if(!authority)throw error('Operador autorizado necessário.',403);
   const state=stateOf(numeroId),contact=validNumberContact(contactId,numeroId);
   const own=state?.grant.contactId===contactId;
-  if(!actorId)throw error('Operador autorizado necessário.',403);
   if(action==='revoke'){
     if(!own){if(aliveGrant(state))throw error('Autorização indisponível.');return receptionStatus(contactId,numeroId,binding);}
     if(state.session&&!state.session.revoked&&state.session.id!==sessionId)throw error('Sessão mudou; atualize a conversa.');
@@ -94,10 +101,11 @@ export function changeReceptionSession(contactId,numeroId,{action,sessionId,bind
     return receptionStatus(contactId,numeroId,binding);
   }
   if(!contact||!binding)throw error('Vínculo verificado do destinatário necessário.');
+  if(aliveGrant(state)&&(state.grant.actorId!==actorId||state.grant.actorSessionId!==actorSessionId))throw error('Autorização pertence a outra sessão administrativa. Revogue antes de iniciar.',403);
   if(action==='authorize'){
     if(aliveGrant(state)){
       if(!own||state.grant.binding!==binding)throw error('Autorização existente precisa ser revogada antes de continuar.');
-    }else save(numeroId,{grant:{boot,unitId:unidadeAtualId(),numeroId,contactId,binding,actorId,expiresAt:Date.now()+grantMs},session:null});
+    }else save(numeroId,{grant:{boot,unitId:unidadeAtualId(),numeroId,contactId,binding,actorId,actorSessionId,authority,expiresAt:Date.now()+grantMs},session:null});
     return receptionStatus(contactId,numeroId,binding);
   }
   if(!own||!aliveGrant(state)||state.grant.binding!==binding)throw error('Autorize o contato novamente.');

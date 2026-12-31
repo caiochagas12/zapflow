@@ -299,6 +299,7 @@ export function ConnectionsHub({
 
   // Guardrails state
   const [guardrails, setGuardrails] = useState<GuardrailsState | null>(null);
+  const [guardrailsError, setGuardrailsError] = useState(false);
   const [guardMetrics, setGuardMetrics] = useState<{ sentToday: number; aiToday: number }>({ sentToday: 0, aiToday: 0 });
   const [editingGuardId, setEditingGuardId] = useState<string | null>(null);
   const [guardDraft, setGuardDraft] = useState<Record<string, unknown>>({});
@@ -376,11 +377,16 @@ export function ConnectionsHub({
   }, []);
 
   const loadGuardrails = useCallback(async () => {
-    const r = await fetch('/api/system/guardrails');
-    const out = await r.json();
-    if (out.ok) {
+    try {
+      const r = await fetch('/api/system/guardrails', {cache:'no-store'});
+      const out = await r.json();
+      if (!r.ok || !out.ok) throw new Error();
       setGuardrails(out.guardrails);
       setGuardMetrics(out.metrics || { sentToday: 0, aiToday: 0 });
+      setGuardrailsError(false);
+    } catch {
+      setGuardrails(null);
+      setGuardrailsError(true);
     }
   }, []);
 
@@ -693,7 +699,13 @@ export function ConnectionsHub({
       if (out.ok) {
         setGuardrails(out.guardrails);
         onToast(nextVal ? 'Trava ligada' : 'Trava desligada');
+      } else {
+        onToast('Configuração recusada. Nenhuma alteração confirmada.');
+        await loadGuardrails();
       }
+    } catch {
+      onToast('Não foi possível verificar a atualização da trava.');
+      await loadGuardrails();
     } finally {
       setBusy(false);
     }
@@ -713,7 +725,13 @@ export function ConnectionsHub({
         setGuardrails(out.guardrails);
         setEditingGuardId(null);
         onToast('Trava atualizada');
+      } else {
+        onToast('Configuração recusada. Nenhuma alteração confirmada.');
+        await loadGuardrails();
       }
+    } catch {
+      onToast('Não foi possível verificar a atualização da trava.');
+      await loadGuardrails();
     } finally {
       setBusy(false);
     }
@@ -1570,6 +1588,7 @@ export function ConnectionsHub({
       {subTab === 'calendario-campos' && <CalendarioECampos onToast={onToast} />}
 
       {/* === SUB-ABA 4: TRAVAS (Bento Energy + Garimpo /travas) === */}
+      {subTab === 'travas' && guardrailsError && <section className="folha" role="alert">Não foi possível comprovar a configuração das travas. Revisão necessária.</section>}
       {subTab === 'travas' && guardrails && (
         <div className="sys-guards">
           <div className="bento-grid-3">
