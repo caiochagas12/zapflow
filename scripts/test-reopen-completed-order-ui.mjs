@@ -51,6 +51,7 @@ try{
   };
   await drop(delivered.order,'entrega',false);
   assert.equal((await api(`/api/production/orders/${delivered.order.id}`)).order_stage,'concluido');
+  assert.equal((await api(`/api/orders/${delivered.order.id}/logistics`)).logistics.state,'entregue','cancelar mantem entrega');
   await drop(delivered.order,'entrega',true);
   await drop(itemized.order,'em_producao',true);
   for(const [f,stage] of [[delivered,'entrega'],[itemized,'em_producao']]){
@@ -68,7 +69,18 @@ try{
   const row=id=>page.locator('section[aria-label="Lista de pedidos"] tbody tr').filter({hasText:id});
   await expect(row(delivered.order.id).locator('.kb-order-stage')).toHaveText(/Pronto|Envio/);
   await expect(row(itemized.order.id).locator('.kb-order-stage')).toHaveText('Em produção');
-  await expect(row(delivered.order.id).locator('.kb-order-logistics-status')).not.toHaveText('Entregue');
+  await expect(row(delivered.order.id).locator('.atlas-order-stage-stack')).toHaveText('Pronto / Envio');
+  await expect(row(delivered.order.id).locator('.kb-order-logistics-status')).toHaveCount(0);
+  await row(delivered.order.id).getByRole('button',{name:'Abrir',exact:true}).click();
+  const sheet=page.getByRole('dialog',{name:'Arquivos e arte do pedido'});
+  await expect(sheet).toBeVisible();
+  await expect(sheet.locator('.kb-order-logistics-status')).toHaveText('Aguardando prepara\u00e7\u00e3o');
+  await sheet.getByRole('button',{name:'Fechar',exact:true}).click();
+  await expect(sheet).toHaveCount(0);
+  const logistics=await api(`/api/orders/${delivered.order.id}/logistics`);
+  assert.equal(logistics.logistics.state,'preparacao');
+  assert.equal(logistics.logistics.recipient,null);
+  assert.ok(logistics.history.some(h=>h.from_state==='entregue'&&h.to_state==='preparacao'&&h.actual_delivery_at&&h.actor));
   const current=await api(`/api/production/orders/${itemized.order.id}`);
   const reconcluded=await api(`/api/production/orders/${itemized.order.id}/stage-group`,{method:'PATCH',body:{fromStage:'em_producao',toStage:'concluido',expectedVersion:current.aggregate_version,override:true}});
   assert.equal(reconcluded.order_stage,'concluido','item cancelado não impede nova conclusão do grupo ativo');
