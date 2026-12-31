@@ -55,7 +55,33 @@ export function unresolvedCatalogRequest(text, products = []) {
   if (/^(?:\d{1,3}(?: folhas?| unidades?)?(?: a\d)?|no pix|por pix)$/.test(subject)) return false;
   return !/^(?:saber|falar|perguntar|ajuda|atendimento|personalizar|personalizados?|personaliza(?:cao|coes)|brindes?|produtos?|servicos?|pagar|pagamento|pix|cartao|enviar|mandar|retirar|retirada|buscar|cancelar|confirmar|entender|(?:a |uma )?arte|(?:um |o )?orcamento|informacoes|informacao|um presente|entrega|prazo|pedido)\b/.test(subject);
 }
-function quantityForProduct(customerMessages, product) {
+const QUANTITY_WORDS = {um:1,uma:1,dois:2,duas:2,tres:3,quatro:4,cinco:5,seis:6,sete:7,oito:8,nove:9,dez:10,onze:11,doze:12,treze:13,catorze:14,quatorze:14,quinze:15,dezesseis:16,dezessete:17,dezoito:18,dezenove:19,vinte:20,trinta:30,quarenta:40,cinquenta:50,sessenta:60,setenta:70,oitenta:80,noventa:90,cem:100};
+const HUNDREDS = {cento:100,duzentos:200,duzentas:200,trezentos:300,trezentas:300,quatrocentos:400,quatrocentas:400,quinhentos:500,quinhentas:500,seiscentos:600,seiscentas:600,setecentos:700,setecentas:700,oitocentos:800,oitocentas:800,novecentos:900,novecentas:900};
+const NUMBER_WORD = '(?:'+[...Object.keys(QUANTITY_WORDS), ...Object.keys(HUNDREDS), 'mil', 'milhao', 'milhoes'].join('|')+')';
+const WRITTEN_QUANTITY = NUMBER_WORD+'(?: e '+NUMBER_WORD+')*';
+
+export function parseShortQuantity(value) {
+  const text=String(value || '').toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[.!?]/g,'').trim();
+  if (/^[1-9]\d{0,2}$/.test(text)) return Number(text);
+  const number = QUANTITY_WORDS[text];
+  return Number.isInteger(number) ? number : null;
+}
+
+function parseWrittenQuantity(text) {
+  const [first,...rest] = text.split(' e ');
+  const simple = QUANTITY_WORDS[first];
+  if (!rest.length) return simple ?? (first === 'cento' ? null : HUNDREDS[first] ?? null);
+  if (rest.length > 2) return null;
+  if (HUNDREDS[first]) {
+    const remainder = parseWrittenQuantity(rest.join(' e '));
+    return remainder > 0 && remainder < 100 ? HUNDREDS[first] + remainder : null;
+  }
+  const unit = QUANTITY_WORDS[rest[0]];
+  if (rest.length === 1 && simple >= 20 && simple <= 90 && unit >= 1 && unit <= 9) return simple + unit;
+  return null;
+}
+
+export function quantityForProduct(customerMessages, product, {includeSpelledUnit = false} = {}) {
   const aliases = aliasesFor(product).filter(alias => !/\d/.test(alias)).map((alias) => alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   if (!aliases.length) return null;
   const aliasesPattern = aliases.length ? `(?:${aliases.join('|')})` : '';
@@ -63,6 +89,11 @@ function quantityForProduct(customerMessages, product) {
     const body = normalize(typeof message === 'object' ? message?.body : message);
     const match = body.match(new RegExp(`\\b(\\d{1,3})\\s*(?:(?:unidades?|folhas?)\\s+(?:(?:de|do)\\s+)?(?:produto\\s+)?(?:folhas?\\s+de\\s+)?|de\\s+)?${aliasesPattern}\\b`, 'i'));
     if (match) return Number(match[1]);
+    const written = body.match(new RegExp(`\\b(${WRITTEN_QUANTITY})\\s+(?:(?:unidades?|folhas?)\\s+(?:(?:de|do)\\s+)?(?:produto\\s+)?(?:folhas?\\s+de\\s+)?|de\\s+)?${aliasesPattern}\\b`, 'i'));
+    if (written) {
+      const quantity = parseWrittenQuantity(written[1]);
+      return quantity === 1 && !includeSpelledUnit ? null : quantity;
+    }
   }
   return null;
 }
@@ -296,7 +327,7 @@ export function catalogPriceReply({ currentText = '', contextTexts = [], product
     const price = Number(selectedVariant?.price ?? product.price);
     if (!Number.isFinite(price) || price <= 0 || (activeVariants.length > 0 && !selectedVariant)) return '';
     if (!quantity) {
-      if (matches.length !== 1 || /\d/.test(normalized)) return '';
+      if (matches.length !== 1 || /\d/.test(normalized) || new RegExp(`\\b(?:${NUMBER_WORD} e ${NUMBER_WORD}|mil|milhao|milhoes)\\b`).test(normalized)) return '';
       const unit = product.unit || 'un';
       return /^(?:un|unidade)$/i.test(unit)
         ? `A unidade custa ${money(Math.round(price * 100))}.`
