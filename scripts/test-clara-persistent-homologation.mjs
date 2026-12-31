@@ -351,7 +351,13 @@ try {
     process.exit(code);
   }
   if (realReception) {
-    const {runReception}=await import('./lib/clara-real-reception.mjs');
+    if (process.argv.includes('--qualification-normal')) {
+      const {runNormalQualification}=await import('./lib/clara-local-normal-qualification.mjs');
+      process.exit(await runNormalQualification({unit,principal,other,setupContact,normalTurn,db,naUnidade,setSettingDaUnidade,createCatalogProduct,modelRequests,metrics:receptionMetrics,blocked:()=>receptionBlocked,started:receptionStarted}));
+    }
+    const {runReception}=await import(process.argv.includes('--qualification-long')
+      ? './lib/clara-local-qualification.mjs'
+      : './lib/clara-real-reception.mjs');
     const code=await runReception({unit,principal,other,setupContact,textTurn,db,naUnidade,setSettingDaUnidade,createCatalogProduct,modelRequests,metrics:receptionMetrics,blocked:()=>receptionBlocked,started:receptionStarted});
     process.exit(code);
   }

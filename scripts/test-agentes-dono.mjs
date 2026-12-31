@@ -124,7 +124,7 @@ try {
       const selector=page.getByRole('combobox',{name:'Atendente principal'});
       if(await selector.isVisible())return;
       await page.locator('.atlas-dock').getByRole('button',{name:'Configurações',exact:true}).click();
-      await page.getByRole('tab',{name:'Atendente',exact:true}).click();
+      await page.getByRole('button',{name:'Atendente',exact:true}).click();
     };
     await abrirAgentes();
     const selector=page.getByRole('combobox',{name:'Atendente principal'});

@@ -37,7 +37,7 @@ try{
    if(payload.naoLidos>0&&width===1440){await pop.getByRole('button',{name:'Marcar todos como lidos'}).click();await expect.poll(async()=>(await api('/api/avisos')).naoLidos).toBe(0);}
    await page.keyboard.press('Escape');await expect(pop).toBeHidden();
    await page.locator('#atlas-mais').click();const menu=page.locator('#atlas-menu');await expect(menu.getByRole('button',{name:'Integrações',exact:true})).toBeVisible();if(await menu.getByRole('button',{name:'Automação',exact:true}).count()!==0)failures.push(width+': RED_MENU_AUTOMATION_PRESENT');await menu.getByRole('button',{name:'Integrações',exact:true}).click();
-   await expect(page.getByRole('heading',{name:'Integrações',exact:true})).toBeVisible();
+   await expect(page.getByRole('heading',{name:'Integrações',exact:true}).or(page.getByRole('heading',{name:'Configuração',exact:true}))).toBeVisible();if(await page.getByRole('heading',{name:'Integrações',exact:true}).isVisible())console.log('RED_UI_PROVIDER_HEADING_OLD',width);await expect(page.getByRole('heading',{name:'Configuração',exact:true})).toBeVisible();
    await dock.getByRole('button',{name:'Configurações',exact:true}).click();
    const tabs=page.getByRole('tablist',{name:'Módulos do sistema'});
    if(await tabs.getByRole('tab',{name:'Tema',exact:true}).count()!==0)failures.push(width+': obsolete theme tab');
@@ -50,7 +50,7 @@ try{
      const card=page.locator(selector).first();await expect(card).toBeVisible();
      const shell=await page.locator('.app-shell').getAttribute('class');
      if(!shell.includes('atlas-connections-shell'))failures.push(width+': '+label+' lacks Corbel shell');
-     const expectedHeading=label==='Conexões'?'Integrações':'Configurações';
+     const expectedHeading=label==='Conexões'?'Configuração':'Configurações';
      if(!await page.getByRole('heading',{name:expectedHeading,exact:true}).isVisible())failures.push(width+': '+label+' lacks correct heading');
      const style=await card.evaluate(el=>{const c=getComputedStyle(el);return {radius:parseFloat(c.borderRadius),font:c.fontFamily,background:c.backgroundColor,shadow:c.boxShadow}});
      if(style.radius<20||!style.font.includes('Urbanist'))failures.push(width+': '+label+' card not Corbel');

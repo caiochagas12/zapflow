@@ -15,4 +15,6 @@ Fotos locais do catálogo ficam em `catalog_product_photos`, no banco da unidade
 
 O custo do produto tem estado explícito: cost_known=1 para valores informados (inclusive zero), cost_known=0 quando não informado. O campo numérico cost permanece por compatibilidade, mas margens ficam nulas quando o custo necessário é desconhecido. Composições e novos snapshots de estoque/pedido propagam essa condição sem alterar quantidades, preço ou históricos.
 
+Preços informativos multiplicam a quantidade explícita (dígitos ou por extenso) pelo preço cadastrado: não significam aprovação de produção, prazo, pagamento ou estoque. [Parser](../../../server/ai-order-checklist.mjs) · [EVAL](../../../scripts/test-clara-quantity-spelling.mjs)
+
 **Impacto previsto.** Cadastrar o catálogo real afeta o resumo enviado ao LLM, a recomendação automática e a geração de propostas. O cadastro deve acontecer depois deste mapa e sem transportar dados operacionais para a árvore versionável.

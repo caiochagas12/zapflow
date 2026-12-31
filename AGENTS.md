@@ -24,6 +24,9 @@ O caso de retomada segura da IA é coberto por `scripts/test-scope-review-resume
 - Antes de avaliar atendimento, confirme que o modelo solicitado está disponível. Conte tentativas e respostas com texto separadamente. Bloqueio de rede, modelo ausente, zero chamadas ou divergência entre esses contadores tornam a execução **inconclusiva**. Corrija o ambiente e repita antes de atribuir falhas à Clara ou divulgar porcentagens.
 - Mantenha `scripts/test-clara-eval-isolation.mjs` na suíte comum. Ao alterar o EVAL ou seu modo de execução, verifique o bloqueio e a execução real. Informe resultados de atendimento, segurança e regressão separadamente. Aprovação nesses cenários não comprova criação de pedido operacional em produção.
 
+## Qualificação local antes de publicar PR da Clara
+
+Antes de abrir ou atualizar uma PR com mudanças de atendimento comercial, execute `npm run test:clara:local` em checkout isolado: casos determinísticos, conversas completas com Qwen local, receptor normal com transporte em memória, regressões adjacentes e mídia com OCR por/eng. Corrija e repita localmente; qualquer FAIL, BLOCKED ou NOT_RUN relevante impede afirmar homologação. O comando guarda logs e hashes dos arquivos, não substitui o Proof Gate autorizado por commit nem a CI integral. Nunca use a 4180 para preparar fixtures.
 ## Persistência e entrega
 
 Não declare uma correção concluída sem evidência do EVAL correspondente. Em alterações visuais, valide o fluxo renderizado na tela. Preserve dados e mudanças locais sem relação com a tarefa. Na entrega, informe o EVAL executado, resultado, card ICM consultado e limitações materiais.

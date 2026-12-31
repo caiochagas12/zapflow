@@ -163,12 +163,12 @@ function catalogProduct(products, id) {
   if (!candidate) return null;
   // A lista recebida pelo prompt deve ser a da unidade atual; a consulta local
   // impede que um contrato injete um produto de outra unidade ou um objeto forjado.
-  const current = db.prepare('SELECT id, name, category, description, price, active FROM products WHERE id = ?').get(String(id || ''));
+  const current = db.prepare('SELECT id, name, category, description, price, active, item_type FROM products WHERE id = ?').get(String(id || ''));
   return current?.active ? { ...candidate, ...current } : null;
 }
 
 export function verifiedCatalogProductRef(products, id) {
-  if (typeof id !== 'string' || !/^prd_[a-f0-9]{12}$/.test(id)) return null;
+  if (typeof id !== 'string' || !/^(?:prd|prod)_[a-f0-9]{12}$/.test(id)) return null;
   const product = catalogProduct(products, id);
   return product?.id === id && product.item_type !== 'raw_material' ? id : null;
 }

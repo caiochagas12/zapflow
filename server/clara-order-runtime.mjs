@@ -1,5 +1,5 @@
 import { BANCO_EM_MEMORIA, contextoAtual, db, ehUnidadePrincipal, getSettingDaUnidade, uid } from './db.mjs';
-import { paymentSelectionFromText } from './ai-order-checklist.mjs';
+import { paymentSelectionFromText, parseShortQuantity as shortQuantity, quantityForProduct, contextualQuoteCorrectionQuantity } from './ai-order-checklist.mjs';
 
 export function claraAutonomousOrderAllowedInLab() {
   return BANCO_EM_MEMORIA && getSettingDaUnidade('clara_autonomous_order_enabled', false) === true;
@@ -62,13 +62,7 @@ export function readClaraOrderRuntime(contactId) {
   try { return { productId: row.product_id, ...JSON.parse(row.state_json), updatedAt: row.updated_at }; } catch { return null; }
 }
 
-function shortQuantity(value) {
-  const text=normalize(value).replace(/[.!?]/g,'').trim();
-  if (/^[1-9]\d{0,2}$/.test(text)) return Number(text);
-  const number = ({um:1,uma:1,dois:2,duas:2,tres:3,quatro:4,cinco:5,seis:6,sete:7,oito:8,nove:9,dez:10,onze:11,doze:12,treze:13,catorze:14,quatorze:14,quinze:15,dezesseis:16,dezessete:17,dezoito:18,dezenove:19,vinte:20,trinta:30,quarenta:40,cinquenta:50,sessenta:60,setenta:70,oitenta:80,noventa:90,cem:100})[text];
-  return Number.isInteger(number) ? number : null;
-}
-export function updateClaraOrderRuntime(contactId, { product, customerMessages = [], currentText = '', currentMessageId = null, currentImage = false, awaitingConfirmation = false, priorAi = '' } = {}) {
+export function updateClaraOrderRuntime(contactId, { product, products = [product], customerMessages = [], currentText = '', currentMessageId = null, currentImage = false, awaitingConfirmation = false, priorAi = '' } = {}) {
   const body = String(currentText || '');
   const normalized = normalize(body);
   const existing = readClaraOrderRuntime(contactId);
@@ -81,11 +75,15 @@ export function updateClaraOrderRuntime(contactId, { product, customerMessages =
   if (/\b(?:camisetas?|blusas?|banners?|adesivos?)\b/.test(normalized) && !/\bcanecas?\b/.test(normalized)) return null;
   const replace = !existing || existing.phase === 'confirmed' || existing.productId !== product.id || (currentOtherProduct && /\b(?:quero|preciso|pedido|comprar)\b/.test(normalized));
   const state = replace ? { messageRefs: (customerMessages || []).filter((m) => m?.messageId).map((m) => m.messageId), quantity: null, payment: null, artwork: null, phase: 'collecting' } : { ...existing };
-  const qty = normalized.match(/\b([1-9]\d{0,2})\s*(?:unidades?\s+de\s+)?canecas?\b/) || normalized.match(/\b([1-9]\d{0,2})\s+caneca\b/);
+  const explicitQuantity = quantityForProduct([body], {name:'caneca'}, {includeSpelledUnit:true,strictExplicit:true});
+  const priorCustomerTexts = customerMessages.filter(m => m?.messageId !== currentMessageId).map(m => String(m?.body || m || ''));
+  const quoteCorrection = !replace && !currentOtherProduct ? contextualQuoteCorrectionQuantity(body, priorCustomerTexts, products, product.id) : null;
   const correctingSummary = awaitingConfirmation || /^confirmando:.*esta correto\?$/is.test(normalize(priorAi));
   const revisedQty = correctingSummary && normalized.match(/^(?:nao[, ]+)?(?:mude para|troque para|quero|sao|na verdade|serao)[,\s]+([1-9]\d{0,2})[.! ]*$/i);
   const confirmedArtQty = (currentImage || (customerMessages || []).some(m=>m?.hasImage)) && normalized.match(/^(?:essa mesma|e essa|isso mesmo|e isso|sim)[, ]+(?:sao|serao)\s+([1-9]\d{0,2})(?: unidades?)?[.! ]*$/i);
-  if (qty || revisedQty || confirmedArtQty) state.quantity = Number((qty || revisedQty || confirmedArtQty)[1]);
+  if (explicitQuantity !== null && explicitQuantity > 0 && explicitQuantity <= 999) state.quantity = explicitQuantity;
+  else if (quoteCorrection !== null && quoteCorrection > 0) state.quantity = quoteCorrection;
+  else if (revisedQty || confirmedArtQty) state.quantity = Number((revisedQty || confirmedArtQty)[1]);
   else if (state.phase === 'collecting' && /^(?:qual quantidade voce precisa|quantas unidades|quantas canecas)(?: voce precisa)?[?!. ]*$/.test(normalize(priorAi))) state.quantity = shortQuantity(body) || state.quantity;
   if (!state.quantity) {
     state.quantity = [...(customerMessages||[])].reverse().filter(m=>m.answersQuantity).map(m=>shortQuantity(m.body)).find(Boolean) || null;

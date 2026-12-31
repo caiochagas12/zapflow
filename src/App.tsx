@@ -275,6 +275,10 @@ function ImagemRecebida({ src, alt, borrada }: { src: string; alt: string; borra
   );
 }
 
+function settingsSection(tab:string|null,section:string|null):SystemSubTab {
+  if(tab==='agents'||section==='atendente')return 'configuracoes';
+  return ['provedores','unidade','chaves','configuracoes','regras','calendario-campos','travas'].includes(section||'')?section as SystemSubTab:tab==='settings'?'configuracoes':'provedores';
+}
 export default function App() {
   const initialNav = useMemo(() => loadNavState(), []);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -309,7 +313,7 @@ export default function App() {
   });
   const setTab = useCallback((next: NavTab) => setTabState(RETIRED_NAV_TABS.has(next) ? 'dashboard' : next), []);
   const [dashDays, setDashDays] = useState<number>(30);
-  const [systemSubTab, setSystemSubTab] = useState<SystemSubTab>(()=>{const q=new URLSearchParams(window.location.search),section=q.get('section');return q.get('tab')==='agents'&&[null,'agentes','skills'].includes(section)?'atendente':(['provedores','unidade','chaves','configuracoes','regras','calendario-campos','travas','atendente'].includes(section||'')?section as SystemSubTab:q.get('tab')==='settings'?'configuracoes':'provedores');});
+  const [systemSubTab, setSystemSubTab] = useState<SystemSubTab>(()=>{const q=new URLSearchParams(window.location.search);return settingsSection(q.get('tab'),q.get('section'));});
   const [atlasSettingsFromDock, setAtlasSettingsFromDock] = useState(()=>{const q=new URLSearchParams(window.location.search);return (q.get('tab')==='settings'&&q.get('section')!=='provedores')||(q.get('tab')==='agents'&&[null,'agentes','skills'].includes(q.get('section')));});
   useEffect(()=>{if(tab!=='connections')setAtlasSettingsFromDock(false);},[tab]);
   const [systemGroup, setSystemGroup] = useState<string>(() => {
@@ -769,7 +773,7 @@ export default function App() {
   useEffect(() => {
     const onPop = () => {
       const q=new URLSearchParams(window.location.search),t=q.get('tab'),section=q.get('section');
-      if(t==='settings'||t==='connections'||(t==='agents'&&[null,'agentes','skills'].includes(section))){const next=t==='agents'?'atendente':(['provedores','unidade','chaves','configuracoes','regras','calendario-campos','travas','atendente'].includes(section||'')?section as SystemSubTab:t==='settings'?'configuracoes':'provedores');setSystemSubTab(next);if(next==='atendente')setAgentsSubTab('agentes');setTab('connections');return;}
+      if(t==='settings'||t==='connections'||(t==='agents'&&[null,'agentes','skills'].includes(section))){setSystemSubTab(settingsSection(t,section));setTab('connections');return;}
       if(t==='agents'&&AGENTS_SUBS.includes(section as AgentsSubTab))setAgentsSubTab(section as AgentsSubTab);
       setTab(t && NAV_TABS.includes(t as NavTab) ? (t as NavTab) : 'dashboard');
     };
@@ -835,15 +839,14 @@ export default function App() {
     RETIRED_NAV_TABS.has(t) ? false : t === 'equipe' ? true : t === 'rede' ? podeRede : t === 'operations' ? veSala || veFicha : t === 'gestao' ? veGestao : (MODULO_DA_ABA[t] || []).some((m) => podeNoCargo(eu, m));
   const canSettings=podeNoCargo(eu,'configuracoes'),canAttendant=podeNoCargo(eu,'agentes');
   const openSettings=(next:SystemSubTab='configuracoes')=>{
-    if(next==='atendente'||!canSettings){setSystemSubTab('atendente');setAgentsSubTab('agentes');}
+    if(!canSettings&&canAttendant)setSystemSubTab('configuracoes');
     else setSystemSubTab(next);
     setTab('connections');
   };
   useEffect(()=>{
     if(!eu.carregado)return;
-    if(tab==='agents'&&(agentsSubTab==='agentes'||agentsSubTab==='skills')&&canAttendant){setSystemSubTab('atendente');setAgentsSubTab('agentes');setTab('connections');}
-    if(tab==='connections'&&systemSubTab==='atendente'&&!canAttendant&&canSettings)setSystemSubTab('provedores');
-    if(tab==='connections'&&systemSubTab!=='atendente'&&!canSettings&&canAttendant){setSystemSubTab('atendente');setAgentsSubTab('agentes');}
+    if(tab==='agents'&&(agentsSubTab==='agentes'||agentsSubTab==='skills')&&canAttendant){setSystemSubTab('configuracoes');setAgentsSubTab('agentes');setTab('connections');}
+    if(tab==='connections'&&systemSubTab!=='configuracoes'&&!canSettings&&canAttendant)setSystemSubTab('configuracoes');
   },[tab,agentsSubTab,systemSubTab,eu.carregado,canSettings,canAttendant,setTab]);
   // Mural sem ciência + convites sem resposta: o número em "Calendário e mural".
   const [equipePendentes, setEquipePendentes] = useState(0);
@@ -1786,7 +1789,7 @@ export default function App() {
   );
 
   const consultaStage = tab === 'agents' && agentsSubTab === 'consulta';
-  const agentsStage = tab === 'connections' && systemSubTab === 'atendente' && canAttendant && eu.carregado;
+  const agentsStage = tab === 'connections' && systemSubTab === 'configuracoes' && canAttendant && eu.carregado;
   const operationsStage = tab === 'operations';
   const atlasOrders = tab === 'pedidos' || tab === 'kanban';
   const atlasCatalog = tab === 'catalog';
@@ -2322,7 +2325,7 @@ export default function App() {
           <div className="atlas-nav-shell">
           <AtlasNavigation<NavTab> items={([
             ['dashboard','Dashboard'],['pedidos','Pedidos'],['catalog','Catálogo'],['customers','Clientes'],['cash','Financeiro'],['inbox','Conversas'],['kanban','Produção'],
-          ] as const).filter(([id])=>podeAba(id)).map(([id,label])=>({id,label,count:id==='pedidos'?data.orders.filter(o=>o.op_stage!=='cancelado').length:id==='inbox'?(data.unifiedMetrics?.sidebar.inboxAwaiting || data.unifiedMetrics?.sidebar.inboxTotal || data.contacts.length):undefined}))} current={tab} highlightMore={!(tab==='connections'&&(atlasSettingsFromDock||systemSubTab==='atendente'))} expanded={menuAberto} onNavigate={id=>{setMenuAberto(false);setTab(id);window.scrollTo({top:0,behavior:'instant'});}} onMore={()=>{
+          ] as const).filter(([id])=>podeAba(id)).map(([id,label])=>({id,label,count:id==='pedidos'?data.orders.filter(o=>o.op_stage!=='cancelado').length:id==='inbox'?(data.unifiedMetrics?.sidebar.inboxAwaiting || data.unifiedMetrics?.sidebar.inboxTotal || data.contacts.length):undefined}))} current={tab} highlightMore={!(tab==='connections'&&(atlasSettingsFromDock||systemSubTab==='configuracoes'))} expanded={menuAberto} onNavigate={id=>{setMenuAberto(false);setTab(id);window.scrollTo({top:0,behavior:'instant'});}} onMore={()=>{
             if(menuAberto){setMenuAberto(false);return;}
             setMenuAberto(true);requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('#atlas-menu .nav-list button:not([hidden])')?.focus());
           }}/>
@@ -2353,7 +2356,7 @@ export default function App() {
         </header>}
 
         {atlasDashboard && <nav className="atlas-dock" aria-label="Atalhos do painel">
-          {podeAba('connections') && <button type="button" title="Configurações" aria-label="Configurações" aria-current={tab==='connections'&&(atlasSettingsFromDock||systemSubTab==='atendente')?'page':undefined} onClick={() => {setAtlasSettingsFromDock(true);openSettings('configuracoes');}}><Settings size={18} strokeWidth={1.7}/></button>}
+          {podeAba('connections') && <button type="button" title="Configurações" aria-label="Configurações" aria-current={tab==='connections'&&(atlasSettingsFromDock||systemSubTab==='configuracoes')?'page':undefined} onClick={() => {setAtlasSettingsFromDock(true);openSettings('configuracoes');}}><Settings size={18} strokeWidth={1.7}/></button>}
           {podeNoCargo(eu,'consulta') && <button type="button" title="Consulta" aria-label="Consulta" onClick={() => { setTab('agents'); setAgentsSubTab('consulta'); setShowNewToolForm(false); }}><Bot size={18} strokeWidth={1.7}/></button>}
           <hr aria-hidden/>
           {avisosTopo}
@@ -3154,7 +3157,7 @@ export default function App() {
           </div>
         )}
 
-        {atlasConnections && <div className="atlas-pedido-titulo"><AtlasRiseTitle text={systemSubTab==='provedores'?'Integrações':'Configurações'}/>{acoesTopo}</div>}
+        {atlasConnections && <div className="atlas-pedido-titulo"><AtlasRiseTitle text={systemSubTab==='provedores'?'Configuração':'Configurações'}/>{acoesTopo}</div>}
         {tab === 'connections' && eu.carregado && canSettings && (
           <ConnectionsHub
             instagram={instagramScope||undefined}
@@ -3205,8 +3208,8 @@ export default function App() {
 
           return (
             <div
-              className={agentsSubTab === 'consulta' ? 'miolo-flush' : `miolo ${agentsSubTab === 'agentes' || agentsSubTab === 'skills' ? 'agent-reference-workspace' : ''}`}
-              style={{ display: 'flex', flexDirection: 'column', gap: agentsSubTab === 'consulta' ? 10 : 14 }}
+              className={agentsStage ? 'miolo agent-reference-workspace' : agentsSubTab === 'consulta' ? 'miolo-flush' : 'miolo'}
+              id={agentsStage?'atendente':undefined} role={agentsStage?'region':undefined} aria-label={agentsStage?'Atendente':undefined} tabIndex={agentsStage?-1:undefined} style={{ display: 'flex', flexDirection: 'column', gap: !agentsStage&&agentsSubTab === 'consulta' ? 10 : 14 }}
             >
               {!agentsStage && <div className="toolbar-linha" style={agentsSubTab === 'consulta' ? { padding: '0 4px' } : undefined}>
                 <div className="segmentado" role="tablist" aria-label="Consulta e capacidades">
@@ -3240,14 +3243,14 @@ export default function App() {
                   </button>
                 </div>
 
-                {agentsSubTab === 'conectadas' && (
+                {!agentsStage && agentsSubTab === 'conectadas' && (
                   <button className="btn btn-acao" type="button" onClick={() => setShowNewToolForm((v) => !v)}>
                     <Plus size={15} /> {showNewToolForm ? 'Fechar' : 'Conectar API custom'}
                   </button>
                 )}
               </div>}
 
-              {agentsSubTab === 'consulta' && (
+              {!agentsStage && agentsSubTab === 'consulta' && (
                 <ConsultChat
                   initialPrompt={consultPrompt}
                   onConsumedPrompt={() => setConsultPrompt('')}
@@ -3376,7 +3379,7 @@ export default function App() {
                 </>
               )}
 
-              {agentsSubTab === 'mapa' && (
+              {!agentsStage && agentsSubTab === 'mapa' && (
                 <NicheCrmHub
                   playbooks={playbooks}
                   catalog={catalog}
@@ -3390,7 +3393,7 @@ export default function App() {
               )}
 
               {/* SUB-ABA: BIBLIOTECA COM FILTRO POR NICHO + MÓDULO CRM */}
-              {agentsSubTab === 'biblioteca' && (
+              {!agentsStage && agentsSubTab === 'biblioteca' && (
                 <>
                   {data.gereAgentes === false && (
                     <p className="aviso-travado" role="note">
@@ -3592,7 +3595,7 @@ export default function App() {
               )}
 
               {/* SUB-ABA 2: APIS CONECTADAS + FORMULÁRIO CUSTOM SOB DEMANDA */}
-              {agentsSubTab === 'conectadas' && (
+              {!agentsStage && agentsSubTab === 'conectadas' && (
                 <>
                   {showNewToolForm && (
                     <section className="folha" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -3723,7 +3726,7 @@ export default function App() {
               {agentsStage && (
                 <>
                   <section className="folha" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <div className="folha-titulo">Atendente da empresa</div>
+                    <div className="folha-titulo" role="heading" aria-level={2}>Atendente da empresa</div>
                     <p className="agent-detail-hint">Apenas um perfil atende todas as conversas. Perfis antigos são mantidos no histórico.</p>
                     {!data.agentRouting?.primaryAgentId && <div className="skill-save-error" role="alert">Escolha o atendente antes de ativar a IA.</div>}
                     {data.gereAgentes && <div className="grade-2">

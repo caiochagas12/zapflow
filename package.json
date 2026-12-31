@@ -12,6 +12,7 @@
     "test": "node scripts/run-tests.mjs",
     "test:clara-eval": "node scripts/eval-clara-50.mjs",
     "test:clara-reception": "node scripts/test-clara-persistent-homologation.mjs --real-reception",
+    "test:clara:local": "node scripts/run-clara-local-qualification.mjs",
     "test:clara-mugs": "node scripts/test-clara-persistent-homologation.mjs --real-mugs",
     "test:clara-mugs:docker": "pwsh -NoProfile -File scripts/run-clara-mugs-docker.ps1",
     "test:clara-payments:docker": "pwsh -NoProfile -File scripts/run-clara-payments-docker.ps1",

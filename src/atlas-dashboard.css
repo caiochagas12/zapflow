@@ -1017,7 +1017,7 @@ html[data-theme] .app-shell.atlas-shell.atlas-connections-shell.agents-stage{bac
 @media(max-width:600px){.atlas-connections-shell.agents-stage .agent-reference-workspace > .folha{padding:14px}.atlas-connections-shell.agents-stage .agent-reference-workspace .grade-2:has(select[aria-label="Atendente principal"]){grid-template-columns:minmax(0,1fr)}.atlas-connections-shell.agents-stage .agent-reference-workspace .grade-2:has(select[aria-label="Atendente principal"]) button{width:100%}.atlas-connections-shell.agents-stage .agent-reference-workspace .agent-folder-open,.atlas-connections-shell.agents-stage .agent-team-summary{padding:14px}}
 
 /* No separate Skills workspace: keep a deliberate gap between the system tabs and primary card. */
-.atlas-connections-shell.agents-stage .agent-reference-workspace{padding-top:18px}
+.atlas-connections-shell.agents-stage .agent-reference-workspace{padding-top:18px;scroll-margin-top:96px}
 .atlas-connections-shell.agents-stage .agent-profile-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(max-width:600px){.atlas-connections-shell.agents-stage .agent-reference-workspace{padding-top:12px}.atlas-connections-shell.agents-stage .agent-profile-metrics{grid-template-columns:minmax(0,1fr)}}
 

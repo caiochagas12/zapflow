@@ -71,9 +71,17 @@ try {
   await expect(sheet).toBeVisible();
   await expect(sheet.getByRole('combobox',{name:'Logística do pedido '+order.order.id})).toHaveCount(0);
   await expect(sheet.locator('.kb-order-logistics-status')).toHaveText('Em andamento');
+  await expect(sheet.getByText('Atualizando.',{exact:true})).toHaveCount(0);
   await sheet.getByRole('button',{name:'Fechar',exact:true}).click();
   await expect(sheet).toHaveCount(0);
-  assert.equal(await completedRow.locator('.kb-order-logistics-status').innerText(), 'Entregue', 'pedido concluído mantém estado logístico persistido');
+  await expect(completedRow.locator('.atlas-order-stage-stack')).toHaveText('Concluído');
+  await expect(completedRow.locator('.kb-order-logistics-status')).toHaveCount(0);
+  assert.equal((await ok(`/api/orders/${completedOrder.order.id}/logistics`)).logistics.state,'entregue','pedido concluído mantém estado logístico persistido');
+  await completedRow.getByRole('button',{name:'Abrir',exact:true}).click();
+  await expect(sheet.getByText('Atualizando.',{exact:true})).toHaveCount(0);
+  await expect(sheet.locator('.kb-order-eyebrow')).toContainText(completedOrder.order.id);
+  await expect(sheet.locator('.kb-order-logistics-status')).toHaveText('Entregue');
+  await sheet.getByRole('button',{name:'Fechar',exact:true}).click();
   assert.equal(await row.locator('.kb-order-deadline').innerText(), '—', 'prazo ausente aparece como travessão');
   assert.equal(await row.locator('.kb-order-deadline.is-empty').count(), 1, 'travessão recebe tratamento visual discreto');
   const statusColors = await list.evaluate((root) => Object.fromEntries(['.is-producing', '.is-complete'].map((selector) => [selector, getComputedStyle(root.querySelector(selector)).color])));
@@ -99,7 +107,7 @@ try {
   });
   assert.ok(desktopGeometry.tableWidth >= desktopGeometry.wrapWidth - 1, `tabela preenche a lista: ${JSON.stringify(desktopGeometry)}`);
   assert.equal(desktopGeometry.display, 'flex', `status ocupa linha única: ${JSON.stringify(desktopGeometry)}`);
-  assert.equal(desktopGeometry.align, 'center', `status e logística alinhados: ${JSON.stringify(desktopGeometry)}`);
+  assert.equal(desktopGeometry.align, 'center', `status alinhado: ${JSON.stringify(desktopGeometry)}`);
   assert.equal(desktopGeometry.selectors,0, `lista sem seleção de status: ${JSON.stringify(desktopGeometry)}`);
 
   await page.setViewportSize({ width: 390, height: 844 });
