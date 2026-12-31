@@ -37,6 +37,8 @@ import {
   revertFinanceImport,
 } from './finance-v3.mjs';
 
+import { registerOperatorPayment } from './clara-reviewed-payment.mjs';
+
 export function registerFinanceV3Routes(app) {
   // 1. Visão geral consolidada
   app.get('/api/finance/v3/overview', (req, res) => {
@@ -86,7 +88,7 @@ export function registerFinanceV3Routes(app) {
 
   app.post('/api/finance/v3/entries/:id/payment', (req, res) => {
     try {
-      res.json(registerEntryPayment(req.params.id, { ...(req.body || {}), actor: 'owner' }));
+      res.json(registerOperatorPayment(req.params.id, { ...(req.body || {}), actor: String(req.authUser?.id || 'owner') }, req.authType==='session' ? req.authUser?.id : null));
     } catch (err) {
       res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'Erro ao registrar pagamento.' });
     }

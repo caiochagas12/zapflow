@@ -1,8 +1,9 @@
-import { db, getSettingDaUnidade, uid, unidadeAtualId } from './db.mjs';
-import { redeDb } from './rede.mjs';
+import { db, getSettingDaUnidade, uid, unidadeAtualId, naUnidade, aoAbrirUnidade } from './db.mjs';
+import { redeDb, podeAbrirUnidade } from './rede.mjs';
 import { alcanceNoModulo, pode, permissoesNaUnidade } from './permissoes.mjs';
-import { criarAviso } from './avisos.mjs';
-import { claraHomologationAllowed } from './clara-order-runtime.mjs';
+import { criarAviso, avisarPorWhatsApp } from './avisos.mjs';
+import { deferBackground } from './shutdown.mjs';
+import { claraHomologationAllowed, claraHomologationUnitSelected, isCancellationRequest } from './clara-order-runtime.mjs';
 import { claraSignalConfirmed } from './clara-pix-homologation.mjs';
 import { artworkTasks, assertProductionAssetsReady } from './order-assets.mjs';
 
@@ -61,4 +62,83 @@ export function recheckClaraProductionNotices(contactId) {
     db.exec('RELEASE clara_production_notice_resume');
     throw error;
   }
+}
+
+aoAbrirUnidade(()=>db.exec(`CREATE TABLE IF NOT EXISTS clara_operator_pix_receipts (
+  payment_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, operator_id TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK(amount_cents > 0)
+)`));
+
+export function authorizedOperatorPixReceipt(entry, paymentId, actor) {
+  if (!entry || entry.origin_type!=='order' || !entry.order_id || !authorizedUser(actor,'financeiro','criar')) return false;
+  const order=db.prepare("SELECT id FROM orders WHERE id=? AND customer_origin='WhatsApp' AND substr(client_request_id,1,6)='clara_'").get(entry.order_id);
+  if (!order || claraHomologationUnitSelected())return false;
+  const p=db.prepare("SELECT * FROM fin_entry_payments WHERE id=? AND entry_id=? AND kind='payment' AND method='pix' AND created_by=?").get(paymentId,entry.id,actor);
+  if (!p || !Number.isSafeInteger(p.amount_cents) || p.amount_cents<=0)return false;
+  return db.prepare('INSERT OR IGNORE INTO clara_operator_pix_receipts(payment_id,order_id,operator_id,amount_cents) VALUES(?,?,?,?)').run(p.id,order.id,actor,p.amount_cents).changes===1;
+}
+
+function authorizedUser(id, module, action) {
+  const user=redeDb.prepare('SELECT id, ativo, dono FROM auth_users WHERE id=?').get(id);
+  return user?.ativo===1 && podeAbrirUnidade(user,unidadeAtualId()) && pode(permissoesNaUnidade(id,unidadeAtualId()),module,action);
+}
+
+function reviewedPixSignal(orderId) {
+  if (claraHomologationUnitSelected()) return undefined;
+  const order=db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+  if (!order || order.customer_origin!=='WhatsApp' || !order.client_request_id?.startsWith('clara_')) return undefined;
+  const summaryId=order.client_request_id.slice('clara_'.length);
+  const decision=db.prepare(`SELECT rowid FROM messages WHERE contact_id=? AND sender='note'
+    AND json_extract(meta_json,'$.claraOrderReview.summaryId')=?
+    AND json_extract(meta_json,'$.claraOrderDecision.orderId')=?
+    AND json_extract(meta_json,'$.claraOrderDecision.action')='approve' LIMIT 1`).get(order.contact_id,summaryId,orderId);
+  const summary=db.prepare("SELECT body,meta_json FROM messages WHERE id=? AND contact_id=? AND sender='ai'").get(summaryId,order.contact_id);
+  const meta=JSON.parse(summary?.meta_json||'{}'), quote=meta.claraQuote;
+  if (decision && quote && !quote.homologation && quote.payment!=='PIX') return undefined;
+  if (!decision || !quote || meta.sent!==true || meta.ambiguous || meta.simulated || quote.homologation || quote.payment!=='PIX' || quote.text!==summary.body || quote.logistics!=='retirada' || quote.items?.length!==1 || order.logistics_state!=='retirada') return null;
+  const item=quote.items[0], total=Math.round(Number(order.total_amount)*100), deposit=Math.ceil(total/2);
+  const lines=db.prepare('SELECT * FROM order_lines WHERE order_id=?').all(orderId);
+  if (!Number.isSafeInteger(total) || total<=0 || quote.totalCents!==total || order.deposit_required_cents!==deposit || JSON.parse(order.payment_terms_json||'{}').kind!=='upfront_50' || lines.length!==1) return null;
+  const line=lines[0];
+  if (line.cancelled_qty!==0 || line.product_id!==item.product_id || (line.variant_id||null)!==(item.variant_id||null) || line.ordered_qty!==item.quantity || line.unit_price_cents!==item.unit_price_cents) return null;
+  if (db.prepare('SELECT 1 FROM clara_pix_intents WHERE order_id=?').get(orderId)) return null;
+  const entry=db.prepare("SELECT * FROM fin_entries WHERE origin_type='order' AND origin_ref_id=? AND order_id=?").get(orderId,orderId);
+  if (!entry || entry.currency!=='BRL' || !['partial','paid','overdue'].includes(entry.status) || entry.refunded_cents!==0 || entry.amount_cents-entry.discount_cents!==total || entry.paid_cents<deposit) return null;
+  const payments=db.prepare('SELECT id,kind,amount_cents,method,created_by FROM fin_entry_payments WHERE entry_id=?').all(entry.id);
+  if (payments.some(p=>p.kind!=='payment' || !Number.isSafeInteger(p.amount_cents) || p.amount_cents<=0) || payments.reduce((sum,p)=>sum+p.amount_cents,0)!==entry.paid_cents) return null;
+  const confirmed=db.prepare('SELECT payment_id,operator_id,amount_cents FROM clara_operator_pix_receipts WHERE order_id=?').all(orderId);
+  const pix=payments.filter(p=>p.method==='pix' && confirmed.some(c=>c.payment_id===p.id && c.operator_id===p.created_by && c.amount_cents===p.amount_cents)).reduce((sum,p)=>sum+p.amount_cents,0);
+  if (pix<deposit) return null;
+  if (db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender='note' AND
+    (json_extract(meta_json,'$.claraCancellationReview')=1 OR json_extract(meta_json,'$.pilotCommercialReview')=1 OR json_extract(meta_json,'$.scopeReview')=1 OR json_extract(meta_json,'$.securityBlocked')=1 OR json_extract(meta_json,'$.claraReview')=1) LIMIT 1`).get(order.contact_id,decision.rowid)) return null;
+  if (db.prepare("SELECT body,meta_json FROM messages WHERE contact_id=? AND rowid>? AND sender='client'").all(order.contact_id,decision.rowid).some(m=>isCancellationRequest(m.body)||JSON.parse(m.meta_json||'{}').securityBlocked===true))return null;
+  return {order,deposit,numeroId:quote.pilotNumeroId};
+}
+
+export function reviewedClaraPixSignalState(orderId) {
+  const state=reviewedPixSignal(orderId);
+  return state===undefined ? null : Boolean(state);
+}
+
+function reviewedPixReady(orderId) {
+  const state=reviewedPixSignal(orderId);
+  if (!state || !['recebido','preparo','aprovacao','fila_producao'].includes(state.order.op_stage)) return null;
+  const operator=getSettingDaUnidade('clara_production_operator_id');
+  if (typeof operator!=='string' || !operator || !authorizedUser(operator,'funil','ver') || alcanceNoModulo(permissoesNaUnidade(operator,unidadeAtualId()),'funil')!=='unidade') return null;
+  const {order,deposit,numeroId}=state;
+  try { assertProductionAssetsReady(orderId,'em_producao'); } catch(error){ if(error.statusCode===409)return null;throw error; }
+  const tasks=db.prepare(`SELECT t.status,a.id attachment FROM (${artworkTasks}) t LEFT JOIN artwork_versions v ON v.id=t.versionId LEFT JOIN order_attachments a ON a.id=v.attachment_id AND a.order_id=t.orderId WHERE t.orderId=?`).all(orderId);
+  if (!tasks.length || tasks.some(t=>t.status!=='approved'||!t.attachment)) return null;
+  return {operator,order,deposit,numeroId};
+}
+
+export function recordReviewedClaraProductionNotice(orderId) {
+  const ready=reviewedPixReady(orderId);
+  if (!ready)return false;
+  const {operator,order,numeroId}=ready, unidade=unidadeAtualId();
+  const chave='clara-production-ready:'+orderId, titulo='Pedido liberado para produção', texto='Pedido #'+orderId+': sinal confirmado e arte aprovada. Confira o pedido na produção.';
+  if (!criarAviso({chave,tipo:'clara_production_ready',titulo,texto,clienteId:order.contact_id,responsavelId:operator,somenteInterno:true}))return false;
+  const id=db.prepare('SELECT id FROM avisos WHERE chave=?').get(chave).id;
+  deferBackground(()=>naUnidade(unidade,()=>avisarPorWhatsApp({id,titulo,texto,responsavelId:operator,unidade,somenteResponsavel:true,numeroId,validarEnvio:()=>Boolean(getSettingDaUnidade('clara_production_whatsapp_enabled',false)===true && numeroId && db.prepare('SELECT 1 FROM wa_numeros WHERE id=? AND ativo=1').get(numeroId) && db.prepare('SELECT 1 FROM avisos WHERE id=? AND chave=?').get(id,chave) && reviewedPixReady(orderId)?.operator===operator)})));
+  return true;
 }
