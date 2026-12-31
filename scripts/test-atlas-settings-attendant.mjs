@@ -27,6 +27,7 @@ try {
     await expect(page.locator('.sys-account-wrap')).toBeVisible();
     await workspace.waitFor({state:'visible',timeout:3000}).catch(()=>{});
     if(params().get('tab')!=='settings'||params().get('section')!=='configuracoes')failures.push(width+': wrong account route');
+    if(await att.count()===1)console.log('RED_UI_ATTENDANT_PARALLEL_TAB',width);
     if(await att.count()!==0)failures.push(width+': attendant still parallel');
     if(await page.locator('.sys-account-wrap').count()!==1||await workspace.count()!==1)failures.push(width+': account/attendant not integrated');
     if(await jump.count()!==1)failures.push(width+': missing account shortcut');
@@ -40,7 +41,8 @@ try {
     for(const alias of ['/?tab=settings&section=atendente','/?tab=agents','/?tab=agents&section=skills']){
       await page.goto(alias);await dismissOnboarding(page);
       await expect(workspace).toBeVisible();
-      if(params().get('section')!=='configuracoes')failures.push(width+': legacy route not canonical '+alias);
+      if(params().get('section')==='atendente')console.log('RED_UI_LEGACY_ATTENDANT_ALIAS',width,alias);
+      if(params().get('tab')!=='settings'||params().get('section')!=='configuracoes')failures.push(width+': legacy route not canonical '+alias);
       if(await page.locator('.sys-account-wrap').count()!==1)failures.push(width+': legacy route does not show account');
       await expect(workspace.getByRole('combobox',{name:'Atendente principal'})).toBeVisible();
     }
@@ -76,7 +78,7 @@ try {
     }else{
       await page.locator('.agent-reference-workspace').waitFor();
       await expect(page.getByRole('tablist',{name:'Módulos do sistema'})).toHaveCount(0);
-      await expect(page.getByRole('tab',{name:'API e chaves',exact:true})).toHaveCount(0);await expect(page.locator('.sys-account-wrap')).toHaveCount(0);await expect(page).toHaveURL(/section=configuracoes/);
+      await expect(page.getByRole('tab',{name:'API e chaves',exact:true})).toHaveCount(0);await expect(page.locator('.sys-account-wrap')).toHaveCount(0);await expect.poll(()=>new URL(page.url()).searchParams.get('tab')).toBe('settings');await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('configuracoes');
     }
     await ctx.close();console.log('PASS_SETTINGS_PERMISSION_BOUNDARY',module);
   }

@@ -42,12 +42,13 @@ try{
     if(theme==='dark'){await page.locator('.atlas-dock').getByRole('button',{name:'Tema escuro'}).click();await expect(page.locator('html')).toHaveAttribute('data-theme','dark');}
     const geo=await row(ready.id).evaluate(el=>{const headers=[...el.closest('table').querySelectorAll('th')],cells=[...el.cells],vi=headers.findIndex(h=>/Valor|Total/.test(h.textContent)),si=headers.findIndex(h=>/Status|Etapa/.test(h.textContent)),stage=el.querySelector('.kb-order-stage'),log=el.querySelector('.kb-order-logistics-status')||el.querySelector('.kb-order-logistics'),v=cells[vi].getBoundingClientRect(),s=cells[si].getBoundingClientRect(),a=stage.getBoundingClientRect(),b=log?.getBoundingClientRect();return {labels:headers.map(h=>h.textContent),adjacent:si===vi+1&&Math.abs(v.right-s.left)<=1,headAlign:getComputedStyle(headers[vi]).textAlign,valueAlign:getComputedStyle(cells[vi]).textAlign,stageCenter:a.y+a.height/2,logisticsCenter:b?b.y+b.height/2:null,point:getComputedStyle(stage,'::before').backgroundColor,logistics:log?.textContent,selects:el.querySelectorAll('select').length};});
     console.log('ORDER_STATUS_GEOMETRY',JSON.stringify({width,theme,...geo}));
-    if(!geo.adjacent||geo.headAlign!=='right'||geo.valueAlign!=='right'||!geo.labels.includes('Status')||geo.selects!==0)failures.push(width+': order list status/geometry');
+    if(!geo.adjacent||geo.headAlign!=='right'||geo.valueAlign!=='right'||!geo.labels.includes('Status')||geo.selects!==0||geo.logisticsCenter!==null||geo.logistics!==undefined)failures.push(width+': order list status/geometry');
     for(const [id,label] of [[ready.id,'Pronto / Envio'],[completed.id,'Concluído'],[pending.id,'Em produção']]){
       const status=row(id).locator('.atlas-order-stage-stack');
       const actual=(await status.innerText()).trim();
       const secondary=await status.locator('.kb-order-logistics-status').count();
       console.log('ORDER_STATUS_ONLY',JSON.stringify({width,label,actual,secondary}));
+      if(secondary>0)console.log('RED_UI_ORDERS_SECONDARY_LOGISTICS',width,label);
       if(actual!==label||secondary!==0)failures.push(width+': secondary logistics present or wrong stage '+label);
     }
     assert.notEqual(geo.point,'rgba(0, 0, 0, 0)');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
