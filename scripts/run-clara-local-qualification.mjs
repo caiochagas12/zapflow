@@ -8,8 +8,15 @@ import path from 'node:path';
 
 const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const evidence=mkdtempSync(path.join(os.tmpdir(),'zapflow-clara-qualification-'));
-const env=Object.fromEntries(['PATH','PATHEXT','SystemRoot','WINDIR','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA','COMSPEC','TZ'].filter(k=>process.env[k]!==undefined).map(k=>[k,process.env[k]]));
+const env=Object.fromEntries(['PATH','PATHEXT','SystemRoot','WINDIR','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA','COMSPEC','TZ','TESSDATA_PREFIX'].filter(k=>process.env[k]!==undefined).map(k=>[k,process.env[k]]));
 Object.assign(env,{NODE_ENV:'test',ZAPFLOW_TEST_MEMORY:'1'});
+// Local Windows OCR can use its documented per-user language directory without elevation.
+if(process.platform==='win32'){
+  const ocrDir=path.join(process.env.ProgramFiles||'C:\\Program Files','Tesseract-OCR');
+  if(existsSync(path.join(ocrDir,'tesseract.exe')))env.PATH=ocrDir+path.delimiter+(env.PATH||'');
+  const userData=env.LOCALAPPDATA&&path.join(env.LOCALAPPDATA,'Tesseract-OCR','tessdata');
+  if(!env.TESSDATA_PREFIX&&userData&&existsSync(path.join(userData,'por.traineddata'))&&existsSync(path.join(userData,'eng.traineddata')))env.TESSDATA_PREFIX=userData;
+}
 const lock=JSON.parse(readFileSync(path.join(root,'package-lock.json'),'utf8'));
 const applicable=(values,actual)=>!values||(!values.includes('!'+actual)&&(values.every(v=>v.startsWith('!'))||values.includes(actual)));
 const dependencyIssues=[];
