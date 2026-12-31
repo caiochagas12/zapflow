@@ -81,18 +81,18 @@ function parseWrittenQuantity(text) {
   return null;
 }
 
-export function quantityForProduct(customerMessages, product, {includeSpelledUnit = false} = {}) {
+export function quantityForProduct(customerMessages, product, {includeSpelledUnit = false, strictExplicit = false} = {}) {
   const aliases = aliasesFor(product).filter(alias => !/\d/.test(alias)).map((alias) => alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   if (!aliases.length) return null;
   const aliasesPattern = aliases.length ? `(?:${aliases.join('|')})` : '';
   for (const message of [...customerMessages].reverse()) {
     const body = normalize(typeof message === 'object' ? message?.body : message);
-    const match = body.match(new RegExp(`\\b(\\d{1,3})\\s*(?:(?:unidades?|folhas?)\\s+(?:(?:de|do)\\s+)?(?:produto\\s+)?(?:folhas?\\s+de\\s+)?|de\\s+)?${aliasesPattern}\\b`, 'i'));
+    const match = body.match(new RegExp(`\\b(${strictExplicit ? '\\d+' : '\\d{1,3}'})\\s*(?:(?:unidades?|folhas?)\\s+(?:(?:de|do)\\s+)?(?:produto\\s+)?(?:folhas?\\s+de\\s+)?|de\\s+)?${aliasesPattern}\\b`, 'i'));
     if (match) return Number(match[1]);
     const written = body.match(new RegExp(`\\b(${WRITTEN_QUANTITY})\\s+(?:(?:unidades?|folhas?)\\s+(?:(?:de|do)\\s+)?(?:produto\\s+)?(?:folhas?\\s+de\\s+)?|de\\s+)?${aliasesPattern}\\b`, 'i'));
     if (written) {
       const quantity = parseWrittenQuantity(written[1]);
-      return quantity === 1 && !includeSpelledUnit ? null : quantity;
+      return quantity === 1 && !includeSpelledUnit ? null : quantity ?? (strictExplicit ? 0 : null);
     }
   }
   return null;

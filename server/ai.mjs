@@ -10,7 +10,7 @@ import { customerOrderContext } from './customer-order-context.mjs';
 import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import { pauseForSecurityReview } from './scope-review.mjs';
-import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, catalogProductsMentioned, unresolvedCatalogRequest, knownCardAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours, pickupAddressInquiry } from './ai-order-checklist.mjs';
+import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, catalogProductsMentioned, unresolvedCatalogRequest, knownCardAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours, pickupAddressInquiry, quantityForProduct } from './ai-order-checklist.mjs';
 import { claraPilotMode, currentReceptionSession, pauseReceptionReview } from './clara-pilot.mjs';
 import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraReview, readClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
 import {
@@ -878,15 +878,18 @@ export function knownDeliveryDeadlineReply(text, history, companyProfile, produc
   const currentProducts = catalogProductsMentioned(input, products);
   if (currentProducts.some(p => !mugs(p.name))) return mugs(input) || /\bprazo\b/.test(input) ? null : '';
   const explicitMugs = mugs(input);
-  const contextualDeadline = /^(?:e )?(?:(?:(?:qual (?:e )?(?:o )?)?prazo(?: minimo)?(?: (?:do pedido|para entrega))?)|(?:daqui )?\d+\s*dias?\s*(?:tem como|consegue)|(?:tem como|consegue(?: entregar)?|entrega(?:r|m)?) (?:em|daqui) \d+\s*dias?)$/.test(input);
+  const readyDeadline = /^(?:e )?(?:qual (?:e )?(?:o )?)?prazo(?: minimo)? (?:para|pra) (?:ficar|ficarem) pront[oa]s?$/.test(input);
+  const contextualDeadline = readyDeadline || /^(?:e )?(?:(?:(?:qual (?:e )?(?:o )?)?prazo(?: minimo)?(?: (?:do pedido|para entrega))?)|(?:daqui )?\d+\s*dias?\s*(?:tem como|consegue)|(?:tem como|consegue(?: entregar)?|entrega(?:r|m)?) (?:em|daqui) \d+\s*dias?)$/.test(input);
   if (!explicitMugs && !contextualDeadline) return /\bprazo (?:para|pra|de) (?!entrega\b|retirada\b|pedido\b)\S+/.test(input) ? null : '';
   const previous = [...(history || [])].reverse().filter(m=>!m.sender || m.sender==='client')
     .map(m=>String(m.body || '')).filter(body=>normalize(body)!==input)
     .find(body=>mugs(body) || catalogProductsMentioned(body,products).length || unresolvedCatalogRequest(body,products) || catalogAvailabilityReply({currentText:body,products})==='Não fazemos.');
-  if (!explicitMugs && !mugs(previous)) return /\bprazo\b/.test(input) && (catalogProductsMentioned(previous, products).length || unresolvedCatalogRequest(previous,products)) ? null : '';
-  const quantity = input.match(/\b(\d+)\s*canecas?\b/)?.[1] || (/\bum(?:a)?\s+caneca\b/.test(input)?1:null) || (mugs(previous) ? normalize(previous).match(/\b(\d+)\s*canecas?\b/)?.[1] : null);
+  if (!explicitMugs && !mugs(previous)) return readyDeadline || (/\bprazo\b/.test(input) && (catalogProductsMentioned(previous, products).length || unresolvedCatalogRequest(previous,products))) ? null : '';
+  const mugProduct = {name:'caneca'};
+  const quantity = quantityForProduct([input], mugProduct, {includeSpelledUnit:true,strictExplicit:true}) ?? (mugs(previous) ? quantityForProduct([previous], mugProduct, {includeSpelledUnit:true,strictExplicit:true}) : null);
   const days = input.match(/\b(?:daqui\s*)?(\d+)\s*dias?\b/)?.[1];
-  if (!quantity) return 'Qual quantidade de canecas você precisa?';
+  if (quantity === null) return 'Qual quantidade de canecas você precisa?';
+  if (!Number.isSafeInteger(quantity) || quantity < 1) return null;
   const requestedHours = Number(days) * 24;
   const hours = mugDeadlineHours(Number(quantity), companyProfile);
   if (!hours) return null;
