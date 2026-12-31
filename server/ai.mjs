@@ -10,7 +10,7 @@ import { customerOrderContext } from './customer-order-context.mjs';
 import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import { pauseForSecurityReview } from './scope-review.mjs';
-import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, catalogProductsMentioned, unresolvedCatalogRequest, knownCardAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours, pickupAddressInquiry, quantityForProduct, parseShortQuantity } from './ai-order-checklist.mjs';
+import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, catalogProductsMentioned, unresolvedCatalogRequest, knownCardAcceptanceReply, knownPixAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours, pickupAddressInquiry, quantityForProduct, isContextualDeadlineQuestion, quantityAfterProductAnchor } from './ai-order-checklist.mjs';
 import { claraPilotMode, currentReceptionSession, pauseReceptionReview } from './clara-pilot.mjs';
 import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraReview, readClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
 import {
@@ -879,7 +879,7 @@ export function knownDeliveryDeadlineReply(text, history, companyProfile, produc
   if (currentProducts.some(p => !mugs(p.name))) return mugs(input) || /\bprazo\b/.test(input) ? null : '';
   const explicitMugs = mugs(input);
   const readyDeadline = /^(?:e )?(?:qual (?:e )?(?:o )?)?prazo(?: minimo)? (?:para|pra) (?:ficar|ficarem) pront[oa]s?$/.test(input);
-  const contextualDeadline = readyDeadline || /^(?:e )?(?:(?:(?:qual (?:e )?(?:o )?)?prazo(?: minimo)?(?: (?:do pedido|para entrega))?)|(?:daqui )?\d+\s*dias?\s*(?:tem como|consegue)|(?:tem como|consegue(?: entregar)?|entrega(?:r|m)?) (?:em|daqui) \d+\s*dias?)$/.test(input);
+  const contextualDeadline = isContextualDeadlineQuestion(input);
   if (!explicitMugs && !contextualDeadline) return /\bprazo (?:para|pra|de) (?!entrega\b|retirada\b|pedido\b)\S+/.test(input) ? null : '';
   const customerHistory = (history || []).filter(m=>!m.sender || m.sender==='client')
     .map(m=>String(m.body || '')).filter(body=>normalize(body)!==input);
@@ -887,21 +887,10 @@ export function knownDeliveryDeadlineReply(text, history, companyProfile, produc
   const previous = customerHistory[productIndex];
   if (!explicitMugs && !mugs(previous)) return readyDeadline || (/\bprazo\b/.test(input) && (catalogProductsMentioned(previous, products).length || unresolvedCatalogRequest(previous,products))) ? null : '';
   const mugProduct = {name:'caneca'};
-  let quantity = quantityForProduct([input], mugProduct, {includeSpelledUnit:true,strictExplicit:true});
+  let quantity = quantityForProduct([text], mugProduct, {includeSpelledUnit:true,strictExplicit:true});
   if (quantity === null && mugs(previous)) {
     quantity = quantityForProduct([previous], mugProduct, {includeSpelledUnit:true,strictExplicit:true});
-    let adjacent = quantity !== null;
-    for (const body of customerHistory.slice(productIndex+1)) {
-      const correction = body.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/[.!?]+$/, '');
-      if (/^(?:na verdade|corrigindo|correcao|sao|serao|(?:nao[, ]+)?(?:mude|troque) para)\b/.test(correction)) {
-        const value = correction.match(/^(?:(?:na verdade|corrigindo|correcao)[,:\s]+(?:sao|serao)|(?:nao[, ]+)?(?:mude|troque) para)\s+(\d+|[a-z]+)$/)?.[1];
-        quantity = adjacent && value ? (parseShortQuantity(value) ?? 0) : 0;
-      } else {
-        // A standalone quantity may belong to some other fact.
-        if (/^\d+$/.test(correction) || parseShortQuantity(correction) !== null) quantity = 0;
-        adjacent = false;
-      }
-    }
+    quantity = quantityAfterProductAnchor(quantity,customerHistory.slice(productIndex+1),{invalidateBare:true});
   }
   const days = input.match(/\b(?:daqui\s*)?(\d+)\s*dias?\b/)?.[1];
   if (quantity === null) return 'Qual quantidade de canecas você precisa?';
@@ -1423,6 +1412,8 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   }
   const explicitCardInquiry = knownCardAcceptanceReply(factText,companyProfile)
     || String(factText).split(/[.!?]+/).filter(Boolean).map(part=>knownCardAcceptanceReply(part.trim()+'?',companyProfile)).find(Boolean) || '';
+  const pixInquiry=knownPixAcceptanceReply(factText,companyProfile);
+  if(pixInquiry===null && !orderSupport.reply && !approvalId && !approvalContext.pending.length)return pauseForReview(contactId,'Aceitação de Pix sem regra confirmada. Atendimento pausado.');
   const catalogAvailability = catalogAvailabilityReply({ currentText: factText, products });
   const catalogPrice = catalogPriceReply({ currentText: factText, contextTexts: priorCustomerTexts, products, companyProfile });
   if (catalogPrice === null && !orderSupport.reply && !approvalId && !approvalContext.pending.length) {
@@ -1434,7 +1425,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     ? checklistReply || 'Recebi a arte, obrigado.'
     : '';
   const missingOrderContextReply = missingOrderContextArtReply(text, hasKnownOrderContext);
-  let directReply = pickupReply || orderSupport.reply || deliveryCoverageReply || deadlineReply || explicitCardInquiry || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || (confirming ? checklistReply : imageConfirmedPrice) || checklistReply || imageReceiptReply;
+  let directReply = pickupReply || orderSupport.reply || deliveryCoverageReply || deadlineReply || explicitCardInquiry || pixInquiry || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || (confirming ? checklistReply : imageConfirmedPrice) || checklistReply || imageReceiptReply;
   let claraQuote;
   const orderModule = !approvalId && !approvalContext.pending.length && strictMugDecision && (directReply === closing || /^Confirmando:/i.test(checklistReply)) ? await import('./clara-operational-order.mjs') : null;
   if(!isCurrent())return {stale:true,replyText:null};

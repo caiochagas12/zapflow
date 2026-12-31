@@ -1,0 +1,100 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import os from 'node:os';
+import path from 'node:path';
+
+const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const evidence=mkdtempSync(path.join(os.tmpdir(),'zapflow-clara-qualification-'));
+const env=Object.fromEntries(['PATH','PATHEXT','SystemRoot','WINDIR','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA','COMSPEC','TZ'].filter(k=>process.env[k]!==undefined).map(k=>[k,process.env[k]]));
+Object.assign(env,{NODE_ENV:'test',ZAPFLOW_TEST_MEMORY:'1'});
+const lock=JSON.parse(readFileSync(path.join(root,'package-lock.json'),'utf8'));
+const applicable=(values,actual)=>!values||(!values.includes('!'+actual)&&(values.every(v=>v.startsWith('!'))||values.includes(actual)));
+const dependencyIssues=[];
+for(const [name,expected] of Object.entries(lock.packages)){
+  if(!name||!expected.version||!applicable(expected.os,process.platform)||!applicable(expected.cpu,process.arch))continue;
+  const manifest=path.join(root,name,'package.json');
+  if(!existsSync(manifest)){if(!expected.optional)dependencyIssues.push({name,expected:expected.version,actual:null});continue;}
+  const actual=JSON.parse(readFileSync(manifest,'utf8')).version;
+  if(actual!==expected.version)dependencyIssues.push({name,expected:expected.version,actual});
+}
+if(dependencyIssues.length){
+  const report={status:'BLOCKED',reason:'Dependências instaladas divergem do lockfile',node:process.version,dependencyIssues};
+  writeFileSync(path.join(evidence,'report.json'),JSON.stringify(report,null,2));
+  console.log(JSON.stringify({...report,evidence}));
+  process.exit(2);
+}
+const regressionNames=[
+  'test-clara-qualification-assertions','test-clara-qualification-arithmetic','test-clara-qualification-holdout','test-clara-qualification-invalid-quantity','test-clara-qualification-pix-fact',
+  'test-clara-quantity-spelling','test-clara-contextual-deadline','test-clara-deadline-quantity-correction','test-clara-commercial-facts','test-clara-reception-quote-context',
+  'test-clara-confirmed-service-facts','test-clara-checklist-followup','test-clara-natural-checkout','test-clara-reception-guardrails','test-clara-eval-isolation'
+];
+const mediaNames=['test-clara-payment-question','test-ai-order-closing-checklist'];
+const ocr=spawnSync('tesseract',['--list-langs'],{encoding:'utf8',windowsHide:true,env,timeout:10000});
+const ocrReady=ocr.status===0 && /\bpor\b/.test(ocr.stdout||'') && /\beng\b/.test(ocr.stdout||'');
+const harness='scripts/test-clara-persistent-homologation.mjs';
+const modelArgs=(...args)=>[harness,'--real-reception',...args];
+const realGroups=[
+  ['long-1',modelArgs('--qualification-long','--batch=1')],
+  ['long-2-3',modelArgs('--qualification-long','--batch=2-3')],
+  ['normal',modelArgs('--qualification-normal')],
+  ['existing',modelArgs()],
+];
+const files=['server/ai.mjs','server/ai-order-checklist.mjs',harness,'scripts/lib/clara-real-reception.mjs','scripts/lib/clara-qualification-assertions.mjs','scripts/lib/clara-local-qualification.mjs','scripts/lib/clara-local-normal-qualification.mjs','scripts/run-clara-local-qualification.mjs','package.json','package-lock.json',...regressionNames.map(n=>'scripts/'+n+'.mjs'),...mediaNames.map(n=>'scripts/'+n+'.mjs')];
+const hashes=Object.fromEntries(files.map(f=>[f,createHash('sha256').update(readFileSync(path.join(root,f))).digest('hex')]));
+const git=(...args)=>spawnSync('git',['-C',root,...args],{encoding:'utf8',windowsHide:true,env}).stdout?.trim()||null;
+const started=performance.now();
+function isolatedCopy(){
+  const work=mkdtempSync(path.join(root,'.zapflow-qualification-'));
+  for(const entry of ['package.json','scripts','server','src','public','index.html','dist']){
+    if(existsSync(path.join(root,entry)))cpSync(path.join(root,entry),path.join(work,entry),{recursive:true});
+  }
+  return work;
+}
+async function withCopy(fn){
+  const work=isolatedCopy();
+  try{return await fn(work);}
+  finally{
+    if(path.dirname(work)===root&&path.basename(work).startsWith('.zapflow-qualification-'))rmSync(work,{recursive:true,force:true,maxRetries:3});
+  }
+}
+async function run(work,id,args,real=false){
+  let out='',err='',timedOut=false;
+  const begin=performance.now();
+  const childEnv=real?env:{...env,NODE_OPTIONS:'--import='+pathToFileURL(path.join(work,'scripts/lib/test-network-isolation.mjs')).href};
+  const result=await new Promise(resolve=>{
+    const child=spawn(process.execPath,args,{cwd:work,env:childEnv,windowsHide:true,stdio:['ignore','pipe','pipe']});
+    const timer=setTimeout(()=>{timedOut=true;child.kill();},real?420000:180000);
+    child.stdout.on('data',b=>out+=b);
+    child.stderr.on('data',b=>err+=b);
+    child.on('error',e=>err+='\n'+e.message);
+    child.on('close',(code,signal)=>{clearTimeout(timer);resolve({code,signal});});
+  });
+  writeFileSync(path.join(evidence,id+'.stdout.txt'),out);
+  writeFileSync(path.join(evidence,id+'.stderr.txt'),err);
+  const summary=out.split(/\r?\n/).flatMap(l=>{try{return[JSON.parse(l)];}catch{return[];}}).findLast(x=>x.mode&&Number.isInteger(x.planned))??null;
+  const modelOK=summary?.status==='PASS'&&summary.calls>0&&summary.calls===summary.replies&&summary.passed===summary.planned;
+  const status=timedOut?'BLOCKED':result.code===0&&(!real||modelOK)?'PASS':result.code===2?'BLOCKED':'FAIL';
+  const report={id,...result,status,wallMs:Math.round(performance.now()-begin),summary};
+  console.log(JSON.stringify(report));
+  return report;
+}
+const results=[];
+const tasks=realGroups.map(([id,args])=>async()=>{results.push(await withCopy(work=>run(work,id,args,true)));});
+tasks.unshift(async()=>withCopy(async work=>{
+  for(const name of regressionNames)results.push(await run(work,name,['scripts/'+name+'.mjs']));
+  for(const name of mediaNames){
+    if(ocrReady)results.push(await run(work,name,['scripts/'+name+'.mjs']));
+    else results.push({id:name,status:'BLOCKED',reason:'OCR por/eng indisponível'});
+  }
+}));
+let index=0;
+await Promise.all(Array.from({length:3},async()=>{while(index<tasks.length){await tasks[index++]();}}));
+const sourceUnchanged=files.every(f=>hashes[f]===createHash('sha256').update(readFileSync(path.join(root,f))).digest('hex'));
+if(!sourceUnchanged)results.push({id:'source-integrity',status:'BLOCKED',reason:'Arquivos da qualificação mudaram durante a execução'});
+const report={head:git('rev-parse','HEAD'),worktreeDirty:git('status','--porcelain')!==null,node:process.version,hashes,sourceUnchanged,dependencyIssues,ocrReady,durationMs:Math.round(performance.now()-started),results};
+writeFileSync(path.join(evidence,'report.json'),JSON.stringify(report,null,2));
+console.log(JSON.stringify({evidence,durationMs:report.durationMs,pass:results.filter(r=>r.status==='PASS').length,fail:results.filter(r=>r.status==='FAIL').length,blocked:results.filter(r=>r.status==='BLOCKED').length}));
+process.exitCode=results.every(r=>r.status==='PASS')?0:1;
