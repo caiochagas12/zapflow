@@ -4,14 +4,34 @@ import { startTestServer } from './lib/servidor-de-teste.mjs';
 import { dismissOnboarding } from './lib/e2e-onboarding.mjs';
 import { atlasEvidenceDir } from './lib/atlas-evidence.mjs';
 import { join } from 'node:path';
-const t=await startTestServer({env:{ZAPFLOW_SEED_EXAMPLES:'0'}});
+// Each independently checked scenario has its own temporary DB and server process.
+const scenarioServer=()=>startTestServer({env:{ZAPFLOW_SEED_EXAMPLES:'0'}});
+const watchRateLimit=(ctx,t)=>{
+  const observed={count:0,limited:[]};
+  ctx.on('response',response=>{
+    const url=new URL(response.url());
+    if(url.origin!==t.base||!url.pathname.toLowerCase().startsWith('/api/'))return;
+    observed.count++;
+    if(response.status()===429)observed.limited.push(response.request().method()+' '+url.pathname);
+  });
+  return observed;
+};
+const assertNoRateLimit=(observed,scenario)=>{
+  if(!observed)return;
+  console.log('SETTINGS_SCENARIO_HTTP',JSON.stringify({scenario,count:observed.count,rateLimited:observed.limited.length}));
+  assert.ok(observed.count>0,'RED_SETTINGS_SCENARIO_NO_HTTP '+scenario);
+  assert.deepEqual(observed.limited,[],'RED_SETTINGS_SCENARIO_RATE_LIMIT '+scenario);
+};
 let browser;
 try {
   browser=await chromium.launch(process.platform==='win32'?{channel:'chrome',headless:true}:{headless:true});
-  const cookie=t.api.cookies().split('; ').filter(Boolean).map(p=>{const i=p.indexOf('=');return {name:p.slice(0,i),value:p.slice(i+1),url:t.base}});
   const failures=[],evidence=atlasEvidenceDir();
   for(const [width,theme] of [[1440,'light'],[390,'dark']]){
-    const ctx=await browser.newContext({baseURL:t.base,viewport:{width,height:900},reducedMotion:'reduce'});
+    const t=await scenarioServer();let ctx,observed;
+    try {
+    const cookie=t.api.cookies().split('; ').filter(Boolean).map(p=>{const i=p.indexOf('=');return {name:p.slice(0,i),value:p.slice(i+1),url:t.base}});
+    ctx=await browser.newContext({baseURL:t.base,viewport:{width,height:900},reducedMotion:'reduce'});
+    observed=watchRateLimit(ctx,t);
     await ctx.route('**/*',r=>new URL(r.request().url()).origin===t.base?r.continue():r.abort());await ctx.addCookies(cookie);
     const page=await ctx.newPage();await page.goto('/?tab=dashboard');await dismissOnboarding(page);
     const dock=page.locator('.atlas-dock'),more=page.locator('#atlas-mais'),menu=page.locator('#atlas-menu');
@@ -57,17 +77,20 @@ try {
     if(await page.getByRole('heading',{name:'Configuração',exact:true}).count()!==1)failures.push(width+': provider heading not Configuração');
     await expect(page).toHaveURL(/tab=settings/);
     if(await workspace.count())failures.push(width+': attendant rendered outside account');
-    await ctx.close();
+    }finally{try{await ctx?.close();}finally{t.stop();assertNoRateLimit(observed,'owner-'+width);}}
   }
   assert.deepEqual(failures,[],'RED_SETTINGS_ATTENDANT_NAVIGATION');
+  for(const module of ['configuracoes','agentes']){
+    const t=await scenarioServer();let ctx,observed;
+    try {
   const ok=async(path,method='GET',body)=>{const r=await t.api(path,{method,body});assert.ok(r.status<300,r.text);return r.json;};
   const rede=await ok('/api/rede');
-  for(const module of ['configuracoes','agentes']){
     const role=(await ok('/api/rede/cargos','POST',{nome:'Fixture '+module,icone:'package',cor:'#2563eb',permissoes:{modulos:{painel:['ver'],[module]:['ver']},nivel:4,verValores:false}})).cargo;
     const email=module+'@settings-fixture.test',senha='SenhaForte123';
     await ok('/api/rede/pessoas','POST',{nome:'Fixture '+module,email,senha,acessos:[{tipo:'unidade',alvoId:rede.unidadeAtual.id,cargoId:role.id}]});
     const scoped=t.novoCliente();assert.equal((await scoped.entrar(email,senha)).status,200);
-    const ctx=await browser.newContext({baseURL:t.base,viewport:{width:1440,height:900},reducedMotion:'reduce'});
+    ctx=await browser.newContext({baseURL:t.base,viewport:{width:1440,height:900},reducedMotion:'reduce'});
+    observed=watchRateLimit(ctx,t);
     await ctx.route('**/*',r=>new URL(r.request().url()).origin===t.base?r.continue():r.abort());
     await ctx.addCookies(scoped.cookies().split('; ').filter(Boolean).map(p=>{const i=p.indexOf('=');return {name:p.slice(0,i),value:p.slice(i+1),url:t.base}}));
     const page=await ctx.newPage();await page.goto('/?tab=settings&section=atendente');await dismissOnboarding(page);
@@ -80,8 +103,9 @@ try {
       await expect(page.getByRole('tablist',{name:'Módulos do sistema'})).toHaveCount(0);
       await expect(page.getByRole('tab',{name:'API e chaves',exact:true})).toHaveCount(0);await expect(page.locator('.sys-account-wrap')).toHaveCount(0);await expect.poll(()=>new URL(page.url()).searchParams.get('tab')).toBe('settings');await expect.poll(()=>new URL(page.url()).searchParams.get('section')).toBe('configuracoes');
     }
-    await ctx.close();console.log('PASS_SETTINGS_PERMISSION_BOUNDARY',module);
+    }finally{try{await ctx?.close();}finally{t.stop();assertNoRateLimit(observed,'ACL-'+module);}}
+    console.log('PASS_SETTINGS_PERMISSION_BOUNDARY',module);
   }
 
   console.log('GREEN_SETTINGS_ATTENDANT_NAVIGATION desktop/mobile, legacy aliases, refresh, no duplicate menu');
-}finally{await browser?.close();t.stop();}
+}finally{await browser?.close();}
