@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { db, getSetting, setSetting, uid } from './db.mjs';
 import { redeDb, migrarLoginParaRede, ehDono, ID_UNIDADE_PRINCIPAL } from './rede.mjs';
 import { registrarAuditoria } from './auditoria.mjs';
+import { installReceptionAuthoritySchema } from './clara-pilot-authority.mjs';
 
 const SESSION_COOKIE = 'zapflow_sid';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -47,6 +48,7 @@ try { redeDb.exec('ALTER TABLE auth_users ADD COLUMN dono INTEGER NOT NULL DEFAU
 // Pessoa desativada não entra mais, mas o histórico dela fica.
 try { redeDb.exec('ALTER TABLE auth_users ADD COLUMN ativo INTEGER NOT NULL DEFAULT 1'); } catch {}
 migrarLoginParaRede();
+installReceptionAuthoritySchema();
 
 function sha256(input) {
   return crypto.createHash('sha256').update(String(input)).digest('hex');

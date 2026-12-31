@@ -50,9 +50,21 @@ if(process.env.WA_NUMERO_ID){
   const {db,unidadeAtualId,setSettingDaUnidade,getSettingDaUnidade,naUnidade}=await import('../server/db.mjs');
   const {criarNumero,editarNumero,lerNumero,iniciarNumero,pararNumero,estadoDoProcesso,_comandoParaTeste,enviarTexto,verifiedReceptionBinding,pastaDeMidia}=await import('../server/wa-numeros.mjs');
   const {changeReceptionSession,receptionStatus,numberAutomationAllowed}=await import('../server/clara-pilot.mjs');
-  const {resumeReceptionSession,retryFailedAiTurn,aoResponderAoSistema,aoChegarMensagemDeCliente,handleInboundMessage}=await import('../server/inbound.mjs');
+  const {resumeReceptionSession,retryFailedAiTurn,aoResponderAoSistema,aoChegarMensagemDeCliente,handleInboundMessage,hasPendingReceptionWork}=await import('../server/inbound.mjs');
   const {ligarIaSimulada}=await import('./lib/ia-simulada.mjs');
   const unit=unidadeAtualId(),started=[];
+  // Synthetic operator/session in the same in-memory authorization store; no production bypass.
+  const {hashPassword}=await import('../server/auth-security.mjs');
+  const {redeDb:authDb}=await import('../server/rede.mjs');
+  const fixtureActor='fixture-admin',authNow=new Date().toISOString();
+  let fixtureActorSession='fixture-admin-session',sessionSequence=0;
+  authDb.prepare("INSERT INTO auth_users(id,name,email,role,password_hash,dono,ativo,created_at,updated_at) VALUES (?,?,?,'admin',?,1,1,?,?)")
+    .run(fixtureActor,'Fixture admin','reception@fixture.test',hashPassword('FixturePassword123'),authNow,authNow);
+  const insertFixtureSession=()=>authDb.prepare('INSERT INTO auth_sessions(id,user_id,token_hash,expires_at,created_at,last_seen_at) VALUES (?,?,?,?,?,?)')
+    .run(fixtureActorSession,fixtureActor,'fixture-reception-session-hash-'+sessionSequence,new Date(Date.now()+3600000).toISOString(),authNow,authNow);
+  const endFixtureSession=()=>authDb.prepare('DELETE FROM auth_sessions WHERE id=? AND user_id=?').run(fixtureActorSession,fixtureActor);
+  const newFixtureSession=()=>{fixtureActorSession='fixture-admin-session-'+(++sessionSequence);insertFixtureSession();};
+  insertFixtureSession();
   let sequence=0,interpreter=0,notices=0,onGenerate=null;
   const model=ligarIaSimulada({resposta:()=>{onGenerate?.();return 'Sim, atendemos empresas.';}});
   aoResponderAoSistema(()=>{interpreter++;return null;});
@@ -83,7 +95,7 @@ if(process.env.WA_NUMERO_ID){
     return wait(()=>db.prepare("SELECT rowid,* FROM messages WHERE json_extract(meta_json,'$.waId')=?").get(waId),'incoming persisted');
   };
   const status=(c,n)=>receptionStatus(c,n,verifiedReceptionBinding(c,n));
-  const act=(c,n,action,sessionId)=>changeReceptionSession(c,n,{action,sessionId,binding:verifiedReceptionBinding(c,n),actorId:'fixture-admin'});
+  const act=(c,n,action,sessionId)=>changeReceptionSession(c,n,{action,sessionId,binding:verifiedReceptionBinding(c,n),actorId:fixtureActor,actorSessionId:fixtureActorSession});
   const resume=(c,n,id)=>resumeReceptionSession(c,n,id,x=>verifiedReceptionBinding(x,n),(text,opts)=>enviarTexto(lerNumero(n),db.prepare('SELECT phone FROM contacts WHERE id=?').get(c).phone,text,{typing:false,receptionCheck:opts?.receptionCheck}));
   const phoneA='5566900000101',phoneB='5566900000102',peerA='123456780000101@lid';
   try{
@@ -131,7 +143,7 @@ if(process.env.WA_NUMERO_ID){
     assert.equal(getSettingDaUnidade('auto_reply_rules').aiFallback,false);
     console.log('PASS_PRIVATE_LEASE_FALLBACK_OFF separate reception with general fallback disabled');
     const prompt=JSON.stringify(model.chamadas.at(-1));
-    for(const old of ['MARCADOR_ANTIGO','DOSSIER_ANTIGO','RESUMO_ANTIGO','PEDIDO_ANTIGO','COMBINADO_ANTIGO','APROVACAO_ANTIGA','ARTE_ANTIGA','isolatedReceptionSessionId',session.id])assert.ok(!prompt.includes(old),old);
+    for(const old of ['MARCADOR_ANTIGO','DOSSIER_ANTIGO','RESUMO_ANTIGO','PEDIDO_ANTIGO','COMBINADO_ANTIGO','APROVACAO_ANTIGA','ARTE_ANTIGA','isolatedReceptionSessionId',session.id,'actorSessionId',fixtureActorSession,...[getSettingDaUnidade('clara_private_reception_session:'+a).grant.authority].filter(Boolean)])assert.ok(!prompt.includes(old),old);
     assert.equal((await attempts(a))[0].jid,peerA);
     await inbound(a,phoneB,'Olá cliente comum');await sleep(100);assert.equal((await attempts(a)).length,1);
     const beforeOtherIngress=model.chamadas.length;
@@ -255,6 +267,30 @@ if(process.env.WA_NUMERO_ID){
     act(c,a,'revoke',session.id);kill(false);
     assert.equal(snapshot(),initial);
     console.log('PASS_PRIVATE_LEASE_EMERGENCY no generation, no send during generation or worker permission, no commercial mutations');
+    // Revocation of the authorizing session must also be respected across both asynchronous boundaries.
+    await freshLease();
+    let authorityGenerated=false;
+    onGenerate=()=>{authorityGenerated=true;endFixtureSession();onGenerate=null;};
+    await inbound(a,phoneA,'Como funciona o atendimento para empresas?',peerA);
+    await wait(()=>authorityGenerated,'authority revoked while generation is in flight');
+    await wait(()=>!hasPendingReceptionWork(),'generation with revoked authority finished');
+    assert.equal(status(c,a).authorized,false);
+    assert.equal((await attempts(a)).length,count1+1,'generation after authority revocation cannot send');
+    const revokedCalls=model.chamadas.length;
+    await inbound(a,phoneA,'Olá após encerrar sessão administrativa',peerA);
+    await wait(()=>!hasPendingReceptionWork(),'inbound without authority finished');
+    assert.equal(model.chamadas.length,revokedCalls,'no generation without authority');
+    newFixtureSession();await freshLease();
+    await cmd(a,{tipo:'fixture_hold'});
+    await inbound(a,phoneA,'Qual o preço de uma caneca?',peerA);
+    await wait(async()=> (await cmd(a,{tipo:'fixture_attempts'})).held===1,'authority revoked before final transport permission');
+    endFixtureSession();await cmd(a,{tipo:'fixture_release'});
+    await wait(()=>!hasPendingReceptionWork(),'revoked transport request finished');
+    assert.equal(status(c,a).authorized,false);
+    assert.equal((await attempts(a)).length,count1+1,'worker must not deliver after session revocation');
+    newFixtureSession();act(c,a,'revoke',session.id);
+    assert.equal(snapshot(),initial);
+    console.log('PASS_PRIVATE_AUTHORITY_ASYNC no new generation or send after administrative session revocation');
     // A normal turn already in model generation cannot become operational after mode activation.
     setSettingDaUnidade('auto_reply_rules',{...getSettingDaUnidade('auto_reply_rules'),enabled:true,aiFallback:true});
     const legacyPhone='5566900000160';
@@ -338,6 +374,7 @@ if(process.env.WA_NUMERO_ID){
     assert.ok(started.session.id);
     assert.equal((await post('reset','stale-id')).status,409);
     assert.ok(!JSON.stringify(started).includes('@s.whatsapp.net')&&!JSON.stringify(started).includes(account));
+    assert.doesNotMatch(JSON.stringify(started),/actorSessionId|authority|actorId/,'administrative identity stays internal');
     const anonymous=await t.novoCliente()(endpoint+'?numeroId='+numeroId,{headers});
     assert.ok([401,403].includes(anonymous.status));
     const cargos=(await t.api('/api/rede/cargos')).json.cargos;

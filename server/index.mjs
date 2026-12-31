@@ -9,7 +9,7 @@ import { db, getSetting, localDate, setSetting, uid, fecharBoot, naUnidade, comU
 import { escolherUnidadeMiddleware, manterUnidade, conferirAcessoAUnidade, ID_UNIDADE_PRINCIPAL, idsDasUnidadesAtivas, ehDono, podeAbrirUnidade, redeDb, fecharBancosParaShutdown } from './rede.mjs';
 import { registerRedeRoutes } from './rede-routes.mjs';
 import { registerEquipeRoutes } from './equipe-routes.mjs';
-import { exigirPermissaoMiddleware, filtrarBootstrap, filtrarMetricas, pode, temAcessoTotal } from './permissoes.mjs';
+import { exigirPermissaoMiddleware, filtrarBootstrap, filtrarMetricas, pode } from './permissoes.mjs';
 import { alcanceMiddleware, clienteNoAlcanceDoModulo, atendeFila, consultaLiberada, filtroClienteDasMetricas, motivoContraAcaoDaConsulta, midiaNoAlcance, semReais, veValores } from './alcance.mjs';
 import { registerPerfilRoutes } from './perfil.mjs';
 import { registerVerComoRoutes, verComoMiddleware } from './ver-como.mjs';
@@ -41,6 +41,7 @@ import { connectWhatsApp, disconnectWhatsApp, sendWhatsAppAudio } from './bailey
 import { numeroDoTelefone, pastaDeMidia, retomarNumerosDaUnidade, pararNumerosParaShutdown, verifiedReceptionBinding, lerNumero, enviarTexto } from './wa-numeros.mjs';
 import { registerNumerosRoutes } from './wa-numeros-routes.mjs';
 import { receptionStatus, changeReceptionSession } from './clara-pilot.mjs';
+import { receptionAuthority } from './clara-pilot-authority.mjs';
 import { registerClaraPilotReadinessRoute } from './clara-pilot-readiness.mjs';
 import { registerMapaRoutes } from './mapa.mjs';
 import { registerOperacaoRoutes } from './operacao.mjs';
@@ -1514,7 +1515,7 @@ registerClaraPilotReadinessRoute(app);
 
 function receptionContact(req,res){
   const contact=db.prepare('SELECT * FROM contacts WHERE id=?').get(req.params.id);
-  if(req.authType!=='session'||!req.authUser?.id||req.verComoPor||(!ehDono(req.authUser)&&(!temAcessoTotal(req.permissoes)||!pode(req.permissoes,'configuracoes','editar')||!pode(req.permissoes,'conversas','editar')))){
+  if(req.authType!=='session'||req.verComoPor||!receptionAuthority(req.authUser?.id,req.authUser?.sessionId,unidadeAtualId())){
     res.status(403).json({ok:false,error:'Somente administrador autorizado pode gerenciar a sessão Clara.'});return null;
   }
   if(!contact||!clienteNoAlcanceDoModulo(req,'conversas',contact)){
@@ -1526,7 +1527,7 @@ app.get('/api/contacts/:id/clara-reception-session',(req,res)=>{
   const contact=receptionContact(req,res);if(!contact)return;
   const numeroId=String(req.query?.numeroId||'');
   if(!numeroId||numeroId.length>160)return res.status(400).json({ok:false,error:'Número de origem necessário.'});
-  res.json(receptionStatus(contact.id,numeroId,verifiedReceptionBinding(contact.id,numeroId)));
+  res.json(receptionStatus(contact.id,numeroId,verifiedReceptionBinding(contact.id,numeroId),{actorId:req.authUser.id,actorSessionId:req.authUser.sessionId}));
 });
 app.post('/api/contacts/:id/clara-reception-session',async(req,res)=>{
   const contact=receptionContact(req,res);if(!contact)return;
@@ -1535,10 +1536,10 @@ app.post('/api/contacts/:id/clara-reception-session',async(req,res)=>{
   if(!numeroId||numeroId.length>160||!['authorize','start','reset','pause','resume','revoke'].includes(action))return res.status(400).json({ok:false,error:'Ação ou número inválido.'});
   const verify=id=>verifiedReceptionBinding(id,numeroId);
   try{
-    const status=changeReceptionSession(contact.id,numeroId,{action,sessionId,binding:verify(contact.id),actorId:req.authUser.id});
+    const status=changeReceptionSession(contact.id,numeroId,{action,sessionId,binding:verify(contact.id),actorId:req.authUser.id,actorSessionId:req.authUser.sessionId});
     if(action==='resume'){
       const result=await resumeReceptionSession(contact.id,numeroId,sessionId,verify,(text,options)=>enviarTexto(lerNumero(numeroId),contact.phone,text,{typing:false,receptionCheck:options?.receptionCheck}));
-      const next=receptionStatus(contact.id,numeroId,verify(contact.id));
+      const next=receptionStatus(contact.id,numeroId,verify(contact.id),{actorId:req.authUser.id,actorSessionId:req.authUser.sessionId});
       return res.status(result.ok?200:409).json({ok:result.ok,...next,...(!result.ok?{error:result.reason}:{})});
     }
     res.json({ok:true,...status});
