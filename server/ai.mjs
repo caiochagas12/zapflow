@@ -893,8 +893,8 @@ export function knownDeliveryDeadlineReply(text, history, companyProfile, produc
     let adjacent = quantity !== null;
     for (const body of customerHistory.slice(productIndex+1)) {
       const correction = body.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/[.!?]+$/, '');
-      if (/^(?:na verdade|corrigindo|correcao|sao|serao)\b/.test(correction)) {
-        const value = correction.match(/^(?:na verdade|corrigindo|correcao)[,:\s]+(?:sao|serao)\s+(\d+|[a-z]+)$/)?.[1];
+      if (/^(?:na verdade|corrigindo|correcao|sao|serao|(?:nao[, ]+)?(?:mude|troque) para)\b/.test(correction)) {
+        const value = correction.match(/^(?:(?:na verdade|corrigindo|correcao)[,:\s]+(?:sao|serao)|(?:nao[, ]+)?(?:mude|troque) para)\s+(\d+|[a-z]+)$/)?.[1];
         quantity = adjacent && value ? (parseShortQuantity(value) ?? 0) : 0;
       } else {
         // A standalone quantity may belong to some other fact.

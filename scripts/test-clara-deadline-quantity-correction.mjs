@@ -38,6 +38,12 @@ const cases=[
  ['ambiguous correction',['Quanto fica 15 canecas?','Na verdade, são 16 ou 15.'],null],
  ['unsupported written correction',['Quanto fica 15 canecas?','Na verdade, são mil.'],null],
  ['missing rules',['Quanto fica 15 canecas?','Na verdade, são 16.'],null,question,{}],
+ ['mude para 16',['Quanto fica 15 canecas?','Mude para 16.'],48],
+ ['troque para 31',['Quanto fica 30 canecas?','Troque para 31.'],72],
+ ['mude invalido',['Quanto fica 15 canecas?','Mude para 0.'],null],
+ ['troque ambiguo',['Quanto fica 15 canecas?','Troque para 16 ou 15.'],null],
+ ['mude apos pergunta neutra',['Quanto fica 15 canecas?','Aceita cartao?','Mude para 16.'],null],
+ ['troque apos intervencao neutra',['Quanto fica 15 canecas?','Obrigado.','Troque para 16.'],null],
  ['ordinary quote preserved',['Quanto fica quinze canecas?'],24],
 ];
 let passed=0, seq=0;
