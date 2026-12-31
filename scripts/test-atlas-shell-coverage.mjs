@@ -33,7 +33,7 @@ try{
    await page.screenshot({path:join(evidence,`shell-${route}-${width}-${theme}.png`)});
    console.log('PASS_SHELL',route,width,theme);
   }
-  await page.goto('/?tab=connections');await expect(page.getByRole('heading',{name:'Integrações',exact:true})).toBeVisible();await page.locator('.atlas-dock').getByRole('button',{name:'Configurações',exact:true}).click();await expect(page.getByRole('heading',{name:'Configurações',exact:true})).toBeVisible();
+  await page.goto('/?tab=connections');await expect(page.getByRole('heading',{name:'Configuração',exact:true})).toBeVisible();await page.locator('.atlas-dock').getByRole('button',{name:'Configurações',exact:true}).click();await expect(page.getByRole('heading',{name:'Configurações',exact:true})).toBeVisible();
   await page.goto('/?tab=rede');await expect(page.getByRole('heading',{name:'Equipe',exact:true})).toBeVisible();await page.locator('#atlas-mais').click();const people=page.locator('#atlas-menu').getByRole('button',{name:'Pessoas e cargos',exact:true});if(await people.getAttribute('aria-expanded')!=='true')await people.click();await expect(page.locator('#atlas-menu').getByRole('button',{name:'Cargos',exact:true})).toBeVisible();await page.keyboard.press('Escape');
   await ctx.close();
  }

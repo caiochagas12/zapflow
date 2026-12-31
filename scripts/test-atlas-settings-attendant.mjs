@@ -21,17 +21,40 @@ try {
     await page.keyboard.press('Escape');await dock.getByRole('button',{name:'Configurações',exact:true}).click();
     await expect(page.getByRole('heading',{name:'Configurações',exact:true})).toBeVisible();
     const tabs=page.getByRole('tablist',{name:'Módulos do sistema'}),att=tabs.getByRole('tab',{name:'Atendente',exact:true});
-    if(new URL(page.url()).searchParams.get('tab')!=='settings')failures.push(width+': old canonical URL');
-    if(await att.count()!==1)failures.push(width+': missing attendant tab');
+    const params=()=>new URL(page.url()).searchParams;
+    const workspace=page.locator('.agent-reference-workspace');
+    const jump=page.locator('.sys-account-wrap').getByRole('button',{name:'Atendente',exact:true});
+    await expect(page.locator('.sys-account-wrap')).toBeVisible();
+    await workspace.waitFor({state:'visible',timeout:3000}).catch(()=>{});
+    if(params().get('tab')!=='settings'||params().get('section')!=='configuracoes')failures.push(width+': wrong account route');
+    if(await att.count()!==0)failures.push(width+': attendant still parallel');
+    if(await page.locator('.sys-account-wrap').count()!==1||await workspace.count()!==1)failures.push(width+': account/attendant not integrated');
+    if(await jump.count()!==1)failures.push(width+': missing account shortcut');
     else {
-      await att.click();await expect(page.locator('.agent-reference-workspace')).toBeVisible();
+      await page.screenshot({path:join(evidence,'settings-account-'+width+'.png')});
+      await jump.click();await expect(page.getByRole('region',{name:'Atendente',exact:true})).toBeVisible();await expect(workspace).toBeFocused();
       await expect(more).not.toHaveAttribute('aria-current','true');
-      await expect(page).toHaveURL(/tab=settings.*section=atendente/);
-      await page.reload();await expect(page.locator('.agent-reference-workspace')).toBeVisible();await expect(more).not.toHaveAttribute('aria-current','true');
+      await expect(workspace.getByRole('combobox',{name:'Atendente principal'})).toBeVisible();
       await page.screenshot({path:join(evidence,`settings-attendant-${width}.png`)});
-      await page.goto('/?tab=agents');await expect(page.locator('.agent-reference-workspace')).toBeVisible();await expect(page).toHaveURL(/tab=settings.*section=atendente/);
-      await page.goto('/?tab=connections');await expect(page.getByRole('heading',{name:'Integrações',exact:true})).toBeVisible();await expect(page).toHaveURL(/tab=settings/);
     }
+    for(const alias of ['/?tab=settings&section=atendente','/?tab=agents','/?tab=agents&section=skills']){
+      await page.goto(alias);await dismissOnboarding(page);
+      await expect(workspace).toBeVisible();
+      if(params().get('section')!=='configuracoes')failures.push(width+': legacy route not canonical '+alias);
+      if(await page.locator('.sys-account-wrap').count()!==1)failures.push(width+': legacy route does not show account');
+      await expect(workspace.getByRole('combobox',{name:'Atendente principal'})).toBeVisible();
+    }
+    await page.reload();await expect(workspace).toBeVisible();await expect(more).not.toHaveAttribute('aria-current','true');
+    // Returning from Consulta cannot render consultation content inside the account.
+    await page.goto('/?tab=agents&section=consulta');
+    await dock.getByRole('button',{name:'Configurações',exact:true}).click();
+    await expect(page.locator('.sys-account-wrap')).toBeVisible();
+    await workspace.waitFor({state:'visible',timeout:3000}).catch(()=>{});
+    if(await workspace.count()!==1||await page.getByRole('tablist',{name:'Consulta e capacidades'}).count())failures.push(width+': wrong account workspace after Consulta');
+    await page.goto('/?tab=connections');await expect(page.getByRole('tab',{name:'Conexões',exact:true})).toBeVisible();
+    if(await page.getByRole('heading',{name:'Configuração',exact:true}).count()!==1)failures.push(width+': provider heading not Configuração');
+    await expect(page).toHaveURL(/tab=settings/);
+    if(await workspace.count())failures.push(width+': attendant rendered outside account');
     await ctx.close();
   }
   assert.deepEqual(failures,[],'RED_SETTINGS_ATTENDANT_NAVIGATION');
@@ -48,12 +71,12 @@ try {
     const page=await ctx.newPage();await page.goto('/?tab=settings&section=atendente');await dismissOnboarding(page);
     if(module==='configuracoes'){
       await page.getByRole('tab',{name:'Conexões',exact:true}).waitFor();
-      await expect(page.getByRole('tab',{name:'Atendente',exact:true})).toHaveCount(0);
+      await expect(page.getByRole('tab',{name:'Atendente',exact:true})).toHaveCount(0); await expect(page.getByRole('button',{name:'Atendente',exact:true})).toHaveCount(0);
       await expect(page.locator('.agent-reference-workspace')).toHaveCount(0);
     }else{
       await page.locator('.agent-reference-workspace').waitFor();
       await expect(page.getByRole('tablist',{name:'Módulos do sistema'})).toHaveCount(0);
-      await expect(page.getByRole('tab',{name:'API e chaves',exact:true})).toHaveCount(0);
+      await expect(page.getByRole('tab',{name:'API e chaves',exact:true})).toHaveCount(0);await expect(page.locator('.sys-account-wrap')).toHaveCount(0);await expect(page).toHaveURL(/section=configuracoes/);
     }
     await ctx.close();console.log('PASS_SETTINGS_PERMISSION_BOUNDARY',module);
   }

@@ -48,7 +48,7 @@ import { emitZapFlowSync } from '../lib/liveSync';
 import { InstagramConnectionCard } from './InstagramManual';
 import { copyToClipboard } from '../lib/clipboard';
 
-export type SystemSubTab = 'provedores' | 'unidade' | 'chaves' | 'configuracoes' | 'regras' | 'calendario-campos' | 'travas' | 'atendente';
+export type SystemSubTab = 'provedores' | 'unidade' | 'chaves' | 'configuracoes' | 'regras' | 'calendario-campos' | 'travas';
 
 type FieldDef = {
   id: string;
@@ -814,7 +814,7 @@ export function ConnectionsHub({
       <div className="toolbar-linha sys-toolbar">
         <AtlasOrderSegments label="Módulos do sistema" tabs selected={subTab} onSelect={id=>onSubTabChange(id as SystemSubTab)} items={[
           {id:'provedores',label:'Conexões'},{id:'unidade',label:'Esta unidade'},{id:'chaves',label:'API e chaves'},{id:'configuracoes',label:'Conta e sistema'},
-          {id:'regras',label:'Regras de trabalho'},{id:'calendario-campos',label:'Calendário e campos'},{id:'travas',label:'Travas',count:activeGuardCount},...(showAttendant?[{id:'atendente',label:'Atendente'}]:[])
+          {id:'regras',label:'Regras de trabalho'},{id:'calendario-campos',label:'Calendário e campos'},{id:'travas',label:'Travas',count:activeGuardCount}
         ]}/>
         <div className="sys-top-actions">
           <button type="button" className="btn" onClick={onOpenOnboarding}>
@@ -1436,6 +1436,12 @@ export function ConnectionsHub({
             </div>
           </section>
 
+          {showAttendant&&<section className="sys-expand">
+            <button type="button" className="sys-expand-head" aria-label="Atendente" onClick={()=>{const target=document.getElementById('atendente');if(!target)return;const header=document.querySelector('.atlas-header');target.style.scrollMarginTop=((header?.getBoundingClientRect().height||80)+16)+'px';target.scrollIntoView({block:'start'});target.focus({preventScroll:true});}}>
+              <span className="sys-expand-left"><span className="sys-icon-chip sm"><User size={15}/></span><span><strong>Atendente</strong><small>Perfil e prontidão da Clara</small></span></span>
+              <span className="sys-expand-right"><span>Abrir</span><ChevronRight size={16}/></span>
+            </button>
+          </section>}
           <h4 className="sys-label-caps">Você</h4>
           <section className={`sys-expand ${openConfigSection === 'profile' ? 'open' : ''}`}>
             <button type="button" className="sys-expand-head" onClick={() => setOpenConfigSection((v) => (v === 'profile' ? null : 'profile'))}>

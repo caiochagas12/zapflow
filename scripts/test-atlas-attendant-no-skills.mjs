@@ -32,7 +32,7 @@ try{
    await page.screenshot({path:join(evidence,`no-skills-profile-${width}.png`)});await d.locator('.agent-detail-close').click();
    assert.deepEqual(writes,[],'navigation must not mutate skills or agents');
    await page.goto('/?tab=agents&section=skills');await expect(w).toBeVisible();
-   if(await page.locator('.skills-hero').count()||!new URL(page.url()).searchParams.get('section')?.includes('atendente'))failures.push(width+': legacy skills route exposed');
+   if(await page.locator('.skills-hero').count()||!new URL(page.url()).searchParams.get('section')?.includes('configuracoes'))failures.push(width+': legacy skills route exposed');
    await ctx.close();
  }
  const after=await ok('/api/bootstrap');assert.ok(after.importedAgentSkills.some(x=>x.id===skill.id));assert.deepEqual(after.agents.find(a=>a.id===id).skills,[skill.id]);
