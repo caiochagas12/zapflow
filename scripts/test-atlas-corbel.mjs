@@ -201,7 +201,12 @@ try {
           await expect(menu.getByRole('button',{name:'Automação',exact:true})).toHaveCount(0);
           await menu.getByRole('button',{name:nome,exact:true}).click();
           await expect(page).toHaveURL(url=>destino==='connections'?url.searchParams.get('tab')==='settings'&&url.searchParams.get('section')==='provedores':url.searchParams.get('tab')===destino);
-          if(nome !== 'Orçamentos') await expect(page.getByRole('heading',{name:nome,exact:true,level:1})).toBeVisible();
+          if(nome !== 'Orçamentos') {
+            const oldHeading=page.getByRole('heading',{name:nome,exact:true,level:1}),heading=page.getByRole('heading',{name:'Configuração',exact:true,level:1});
+            await expect(oldHeading.or(heading)).toBeVisible();
+            if(await oldHeading.isVisible())console.log('RED_UI_PROVIDER_HEADING_OLD',width);
+            await expect(heading).toBeVisible();
+          }
           if(await nav.isVisible()) await nav.getByRole('button',{name:'Dashboard',exact:true}).click();
           else await page.goto('/?tab=dashboard');
           await expect(nav).toBeVisible();
