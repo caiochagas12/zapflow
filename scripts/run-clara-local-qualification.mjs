@@ -34,6 +34,7 @@ if(dependencyIssues.length){
   process.exit(2);
 }
 const regressionNames=[
+  'test-catalog-reference-parity',
   'test-clara-context-quantity-quote','test-clara-context-quantity-receptor','test-clara-order-runtime','test-clara-qualification-assertions','test-clara-qualification-arithmetic','test-clara-qualification-holdout','test-clara-qualification-invalid-quantity','test-clara-qualification-pix-fact',
   'test-clara-quantity-spelling','test-clara-contextual-deadline','test-clara-deadline-quantity-correction','test-clara-commercial-facts','test-clara-reception-quote-context',
   'test-clara-confirmed-service-facts','test-clara-checklist-followup','test-clara-natural-checkout','test-clara-reception-guardrails','test-clara-eval-isolation'
@@ -50,7 +51,7 @@ const realGroups=[
   ['normal',modelArgs('--qualification-normal')],
   ['existing',modelArgs()],
 ];
-const files=['server/ai.mjs','server/ai-order-checklist.mjs','server/clara-order-runtime.mjs',harness,'scripts/lib/clara-real-reception.mjs','scripts/lib/clara-qualification-assertions.mjs','scripts/lib/clara-local-qualification.mjs','scripts/lib/clara-local-normal-qualification.mjs','scripts/run-clara-local-qualification.mjs','package.json','package-lock.json',...regressionNames.map(n=>'scripts/'+n+'.mjs'),...mediaNames.map(n=>'scripts/'+n+'.mjs'),...orderNames.map(n=>'scripts/'+n+'.mjs')];
+const files=['server/human-approval.mjs','server/ai.mjs','server/ai-order-checklist.mjs','server/clara-order-runtime.mjs',harness,'scripts/lib/clara-real-reception.mjs','scripts/lib/clara-qualification-assertions.mjs','scripts/lib/clara-local-qualification.mjs','scripts/lib/clara-local-normal-qualification.mjs','scripts/run-clara-local-qualification.mjs','package.json','package-lock.json',...regressionNames.map(n=>'scripts/'+n+'.mjs'),...mediaNames.map(n=>'scripts/'+n+'.mjs'),...orderNames.map(n=>'scripts/'+n+'.mjs')];
 const hashes=Object.fromEntries(files.map(f=>[f,createHash('sha256').update(readFileSync(path.join(root,f))).digest('hex')]));
 const git=(...args)=>spawnSync('git',['-C',root,...args],{encoding:'utf8',windowsHide:true,env}).stdout?.trim()||null;
 const started=performance.now();
