@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { db, getSetting, getSettingDaUnidade, setSettingDaUnidade, unidadeAtualId } from './db.mjs';
+import { readGuardrailConfiguration } from './guardrail-config.mjs';
+import { db, getSettingDaUnidade, setSettingDaUnidade, unidadeAtualId } from './db.mjs';
 
 const key = id => `clara_pilot_number:${id}`;
 const sessionKey = id => `clara_private_reception_session:${id}`;
@@ -32,8 +33,8 @@ export function receptionBinding(route) {
   return crypto.createHash('sha256').update(JSON.stringify([route.identity,route.peer,route.unitId,route.numeroId,route.account,route.generation])).digest('hex');
 }
 export function receptionEmergencyStopped(){
-  const guard=getSetting('guardrails_config',null);
-  return guard?.pausa?.ligado===true&&(!Array.isArray(guard._configured)||guard._configured.includes('pausa'));
+  const state=readGuardrailConfiguration();
+  return !state.valid || state.paused;
 }
 export function invalidateAllReceptionGrants(){
   for(const {key} of db.prepare("SELECT key FROM settings WHERE key LIKE 'clara_private_reception_session:%'").all())invalidateReceptionGrant(key.slice('clara_private_reception_session:'.length));

@@ -1,6 +1,7 @@
 import { db, getSetting, getSettingDaUnidade, unidadeAtualId } from './db.mjs';
 import { ehDono, podeAbrirUnidade, redeDb } from './rede.mjs';
-import { claraPilotMode, receptionEmergencyStopped } from './clara-pilot.mjs';
+import { claraPilotMode } from './clara-pilot.mjs';
+import { readGuardrailConfiguration } from './guardrail-config.mjs';
 import { getAutoReplyConfig, hasPendingReceptionWork } from './inbound.mjs';
 import { receptionTransportReadiness } from './wa-numeros.mjs';
 import { lerAjuste } from './ajustes.mjs';
@@ -39,7 +40,7 @@ export function pilotReadinessSnapshot() {
   let number, numberError=false;
   try { number=oneNumber(); } catch { numberError=true; }
   const checks = {
-    emergency: check(()=>receptionEmergencyStopped()),
+    emergency: check(()=>{const state=readGuardrailConfiguration();return state.valid ? state.paused : null;}),
     numberMode: numberError ? 'unknown' : check(()=>{
       if (!number || number.provedor !== 'baileys' || number.ativo !== 1 || number.resposta_automatica !== 0) return false;
       const mode=claraPilotMode(number.id);
