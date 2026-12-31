@@ -10,8 +10,8 @@ const file = join(directory, 'test.sqlite');
 let db;
 try {
   db = new DatabaseSync(file);
-  db.exec(`CREATE TABLE agents (id TEXT PRIMARY KEY, name TEXT, role TEXT, niche TEXT, system_prompt TEXT, skills_json TEXT);
-    INSERT INTO agents VALUES ('test-agent', 'Clara', 'sdr', 'geral', 'Instruções originais', '[]');`);
+  db.exec(`CREATE TABLE agents (id TEXT PRIMARY KEY, name TEXT, role TEXT, niche TEXT, system_prompt TEXT, skills_json TEXT, system_prompt_customized INTEGER NOT NULL DEFAULT 0);
+    INSERT INTO agents VALUES ('test-agent', 'Clara', 'sdr', 'geral', 'Instruções originais', '[]', 0);`);
   const request = (body, id = 'test-agent') => {
     const response = { code: 200, body: null, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
     createAgentUpdateHandler(db)({ params: { id }, body }, response);

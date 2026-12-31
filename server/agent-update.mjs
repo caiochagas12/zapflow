@@ -10,12 +10,15 @@ export function createAgentUpdateHandler(db) {
         return res.status(400).json({ error: 'Os campos do agente devem ser textos.' });
       }
     }
+    const prompt = system_prompt === undefined || system_prompt === null ? null : system_prompt.trim();
     const result = db.prepare(`UPDATE agents SET
       name = COALESCE(?, name), role = COALESCE(?, role), niche = COALESCE(?, niche),
-      system_prompt = COALESCE(?, system_prompt), skills_json = COALESCE(?, skills_json)
+      system_prompt = COALESCE(?, system_prompt),
+      system_prompt_customized = CASE WHEN ? IS NULL THEN system_prompt_customized ELSE 1 END,
+      skills_json = COALESCE(?, skills_json)
       WHERE id = ?`).run(
       name?.trim() || null, role || null, niche?.trim() || null,
-      system_prompt === undefined || system_prompt === null ? null : system_prompt.trim(),
+      prompt, prompt,
       skills === undefined ? null : JSON.stringify([...new Set(skills)]), req.params.id
     );
     if (!result.changes) return res.status(404).json({ error: 'Agente não encontrado.' });
