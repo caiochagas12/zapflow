@@ -90,3 +90,72 @@ console.log('PASS_ARTWORK_DESIGN_INTAKE exact bound operator approval, one order
 const {customerRequestsDesignBrief}=await import('../server/ai-order-checklist.mjs');
 assert.equal(customerRequestsDesignBrief(['Preciso que desenhe uma flor azul na arte da caneca.']),true);
 for(const text of ['Vocês fazem desenhos na arte?', 'Não quero que desenhe uma flor.', 'Quero 10 canecas personalizadas.', 'Já tenho a arte pronta.']) assert.equal(customerRequestsDesignBrief([text]),false,text);
+
+// Continue the same text-only design order after the private session has closed.
+// The operator creates the artwork, records the customer's approval and requests the signal.
+const {sendApprovedClaraSignal,claraArtworkSignalStatus}=await import('../server/clara-artwork-signal.mjs');
+const {registerOrderAssetRoutes,approvedClaraArtwork}=await import('../server/order-assets.mjs');
+const routes=new Map();registerOrderAssetRoutes({post:(p,f)=>routes.set(p,f),get(){}});
+function requestAsset(route,params,body,actor=operator,authType='session'){
+ let status=200,out;
+ routes.get(route)({params,body,authType,authUser:{id:actor}},{status(n){status=n;return this},json(v){out=v;return v}});
+ return {status,out};
+}
+function asset(route,params,body){
+ const r=requestAsset(route,params,body);assert.ok(r.status<400,JSON.stringify(r.out));return r.out;
+}
+const orderId=decision.orderId;
+const ledger=()=>db.prepare("SELECT id,amount_cents,discount_cents,paid_cents,status FROM fin_entries WHERE order_id=?").all(orderId);
+const beforeLedger=ledger();assert.equal(beforeLedger.length,1);assert.equal(beforeLedger[0].paid_cents,0);
+const mustNotSend=async()=>assert.fail('No Pix transport without customer-approved design');
+const dispatch=(send)=>sendApprovedClaraSignal(orderId,{actorId:operator,actorSessionId,verifiedBinding:()=>binding(a),send});
+setSettingDaUnidade('pix_config',{key:'design-fixture@example.invalid',merchantName:'Grafica Fixture',city:'PAULISTA'});
+assert.equal(claraArtworkSignalStatus(orderId),'awaiting_art');
+assert.equal((await dispatch(mustNotSend)).status,'awaiting_art');
+const lineId=db.prepare('SELECT id FROM order_lines WHERE order_id=?').get(orderId).id;
+const attachment=asset('/api/orders/:id/attachments',{id:orderId},{filename:'arte-flor-azul.png',dataUrl:'data:image/png;base64,'+actual,orderLineId:lineId}).attachment;
+const versionRoute='/api/orders/:id/lines/:lineId/artwork-versions';
+const reviewRoute='/api/orders/:id/artwork/:versionId/review';
+const newVersion=()=>asset(versionRoute,{id:orderId,lineId},{attachmentId:attachment.id}).artwork;
+const review=(v,body)=>asset(reviewRoute,{id:orderId,versionId:v.id},body);
+const v1=newVersion();
+assert.equal((await dispatch(mustNotSend)).status,'awaiting_art');
+assert.equal(requestAsset(reviewRoute,{id:orderId,versionId:v1.id},{action:'approved',approvalSource:'ai_assumed'}).status,409);
+assert.equal(requestAsset(reviewRoute,{id:orderId,versionId:v1.id},{action:'approved',approvalSource:'customer_approved'},operator,'api').status,409);
+review(v1,{action:'approved'}); // Legacy generic approval is insufficient for the signal.
+assert.equal(approvedClaraArtwork(orderId),null);
+assert.equal((await dispatch(mustNotSend)).status,'awaiting_art');
+review(v1,{action:'approved',approvalSource:'customer_approved'});
+assert.equal(claraArtworkSignalStatus(orderId),'ready');
+const v2=newVersion(); // Client requests design change; old confirmation cannot survive a revision.
+assert.equal(claraArtworkSignalStatus(orderId),'awaiting_art');
+assert.equal((await dispatch(mustNotSend)).status,'awaiting_art');
+assert.equal(requestAsset(reviewRoute,{id:orderId,versionId:v1.id},{action:'approved',approvalSource:'customer_approved'}).status,409);
+review(v2,{action:'revision_requested'});
+assert.equal((await dispatch(mustNotSend)).status,'awaiting_art');
+review(v2,{action:'approved',approvalSource:'customer_approved'});
+assert.equal(claraArtworkSignalStatus(orderId),'ready');
+const sends=[];
+const send=async({phone,numeroId:outNumber,text,image,receptionCheck})=>{
+ assert.equal(phone,a);assert.equal(outNumber,numeroId);assert.equal(receptionCheck(),true);
+ assert.match(text,/137,50/);assert.match(text,/design-fixture@example\.invalid/);
+ assert.ok(text.includes('5406137.50'));assert.doesNotMatch(text,/ord_[a-f0-9]+/i);
+ assert.equal(image.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+ sends.push(text);return {sent:true,waId:'design-fixture-payment-1'};
+};
+assert.equal((await dispatch(send)).status,'sent');
+assert.equal((await dispatch(mustNotSend)).status,'sent');
+assert.equal(sends.length,1);
+assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,1);
+assert.deepEqual(ledger(),beforeLedger);
+assert.equal(db.prepare('SELECT COUNT(*) n FROM fin_pix_charges').get().n,0);
+const delivery=db.prepare('SELECT * FROM clara_artwork_pix_delivery WHERE order_id=?').get(orderId);
+assert.equal(delivery.status,'sent');
+const sentMessage=db.prepare('SELECT body,meta_json FROM messages WHERE id=?').get(delivery.message_id);
+const meta=JSON.parse(sentMessage.meta_json);
+assert.equal(meta.pix.amount,137.5);assert.equal(meta.pix.txid,delivery.txid);assert.equal(meta.sent,true);assert.equal(meta.waId,'design-fixture-payment-1');
+assert.doesNotMatch(meta.pix.brCode,/ord_[a-f0-9]+/i);
+assert.equal(db.prepare("SELECT count(*) n FROM messages WHERE json_extract(meta_json,'$.claraPaymentRequest')=1 AND json_extract(meta_json,'$.orderId')=?").get(orderId).n,1);
+const orderNotice=db.prepare('SELECT texto FROM avisos WHERE chave=?').get('clara-order-registered:'+orderId);
+assert.ok(orderNotice);assert.doesNotMatch(orderNotice.texto,/ord_[a-f0-9]+/i);
+console.log('PASS_ARTWORK_DESIGN_SIGNAL text-only intake, operator artwork, explicit customer approval, stale revision and invalid approval blocked, exact QR once, no duplicate order or ledger and no technical ID');
