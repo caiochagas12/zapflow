@@ -134,33 +134,34 @@ function approveArt(id,source='supplied_ready'){
 }
 
 assert.equal(decision.paymentRequestStatus,'awaiting_art');
-const second='5566900000103';
-await turn(second,'Oi');
-const secondContact=db.prepare('SELECT id FROM contacts WHERE phone=?').get(second).id;
-act(secondContact,second,'authorize',null,'mug_order_review');
-const secondSession=act(secondContact,second,'start').session;
-for(const [body,img] of [['Quero 10 canecas personalizadas.',false],['Segue a arte.',true],['PIX',false],['Retirada',false],['Sim, confirmo.',false]])await turn(second,body,secondSession.id,img);
-const secondNote=db.prepare("SELECT id FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraOrderReview.privateSessionId')=?").get(secondContact,secondSession.id);
-assert.ok(secondNote);
-const secondDecision=decideClaraOrderReview(secondContact,secondNote.id,'approve',operator,{actorSessionId,binding:binding(second),requestPix:true});
-assert.ok(secondDecision.orderId);
+const cases=[{id:decision.orderId,phone:a,contact}];
+for(const phone of ['5566900000103','5566900000104','5566900000105']){
+ await turn(phone,'Oi');
+ const recipient=db.prepare('SELECT id FROM contacts WHERE phone=?').get(phone).id;
+ act(recipient,phone,'authorize',null,'mug_order_review');
+ const session=act(recipient,phone,'start').session;
+ for(const [body,img] of [['Quero 10 canecas personalizadas.',false],['Segue a arte.',true],['PIX',false],['Retirada',false],['Sim, confirmo.',false]])await turn(phone,body,session.id,img);
+ const note=db.prepare("SELECT id FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraOrderReview.privateSessionId')=?").get(recipient,session.id);
+ assert.ok(note);
+ const result=decideClaraOrderReview(recipient,note.id,'approve',operator,{actorSessionId,binding:binding(phone),requestPix:true});
+ assert.ok(result.orderId);cases.push({id:result.orderId,phone,contact:recipient});
+}
 function snapshots(id){
  const order=db.prepare('SELECT id,total_amount,deposit_required_cents FROM orders WHERE id=?').get(id);
  const ledger=db.prepare("SELECT id,amount_cents,discount_cents,paid_cents FROM fin_entries WHERE order_id=?").all(id);
  assert.equal(ledger.length,1);assert.equal(ledger[0].paid_cents,0);assert.equal(order.deposit_required_cents,13750);
  return {order,ledger};
 }
-const cases=[{id:decision.orderId,phone:a,contact},{id:secondDecision.orderId,phone:second,contact:secondContact}];
 for(const c of cases){
  c.original=snapshots(c.id);
  assert.equal(claraArtworkSignalStatus(c.id),'awaiting_art');
 }
 assert.equal(db.prepare('SELECT count(*) n FROM clara_artwork_pix_delivery').get().n,0);
 fs.writeFileSync(path.join(root,'restart-state.json'),JSON.stringify({cases,numeroId,operator,actorSessionId}));
-console.log('PASS_RESTART_SEED: two uncharged pending orders on original ledger');
+console.log('PASS_RESTART_SEED: four uncharged pending orders on original ledger');
 process.exit(0);
 }
-const {db,unidadeAtualId}=await import('../server/db.mjs');
+const {db,unidadeAtualId,setSettingDaUnidade}=await import('../server/db.mjs');
 await import('../server/kanban.mjs');await import('../server/operations-workspace.mjs');
 const {sendApprovedClaraSignal,claraArtworkSignalStatus}=await import('../server/clara-artwork-signal.mjs');
 const {registerOrderAssetRoutes}=await import('../server/order-assets.mjs');
@@ -173,7 +174,7 @@ for(const c of cases){
  assert.deepEqual({...db.prepare('SELECT id,total_amount,deposit_required_cents FROM orders WHERE id=?').get(c.id)},c.original.order);
  assert.deepEqual(db.prepare('SELECT id,amount_cents,discount_cents,paid_cents FROM fin_entries WHERE order_id=?').all(c.id).map(row=>({...row})),c.original.ledger);
 }
-assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,2);
+assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,cases.length);
 assert.equal(db.prepare('SELECT count(*) n FROM fin_pix_charges').get().n,0);
 if(phase==='approve'){
  assert.equal(db.prepare('SELECT count(*) n FROM clara_artwork_pix_delivery').get().n,0);
@@ -195,17 +196,26 @@ if(phase==='approve'){
 }else if(phase==='deliver'){
  let count=0;
  for(const [i,c] of cases.entries()){
+  let calls=0;
   assert.equal(claraArtworkSignalStatus(c.id),'ready');
   const result=await dispatch(c,async({phone,text,image,receptionCheck})=>{
-   assert.equal(phone,c.phone);assert.equal(receptionCheck(),true);count++;
-   assert.match(text,/137,50/);assert.match(text,/fixture@example\.invalid/);
-   assert.doesNotMatch(text,/ord_[a-f0-9]+/i);assert.equal(image.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
-   return i?{sent:true}:{sent:true,waId:'restart-one-confirmed'};
+   assert.equal(phone,c.phone);assert.equal(receptionCheck(),true);count++;calls++;
+   if(calls===1){
+    assert.match(text,/137,50/);assert.doesNotMatch(text,/000201|fixture@example\.invalid|ord_[a-f0-9]+/i);
+    assert.equal(image.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+    if(i===1)return {sent:true}; // No receipt: never try the copy.
+    if(i===3)setSettingDaUnidade('guardrails_config',{pausa:{ligado:true}});
+    return {sent:true,waId:'restart-qr-'+i};
+   }
+   assert.equal(image,null);assert.match(text,/^000201.*5406137\.50.*6304[0-9A-F]{4}$/);
+   assert.match(text,/fixture@example\.invalid/);assert.doesNotMatch(text,/[\r\n]|ord_[a-f0-9]+/i);
+   return i===2?{sent:false,ambiguous:true}:{sent:true,waId:'restart-copy-'+i};
   });
   assert.equal(result.status,i?'uncertain':'sent');
+  assert.equal(calls,[2,1,2,1][i]);
  }
- assert.equal(count,2);
- console.log('PASS_RESTART_DELIVER: valid approval persisted; confirmed and uncertain attempts each ran once');
+ assert.equal(count,6);
+ console.log('PASS_RESTART_DELIVER: separate code, ambiguous QR/copy and revoked authority never retried');
 }else if(phase==='verify'){
  for(const [i,c] of cases.entries()){
   const row=db.prepare('SELECT * FROM clara_artwork_pix_delivery WHERE order_id=?').get(c.id);
@@ -213,11 +223,19 @@ if(phase==='approve'){
   assert.equal((await dispatch(c,mustNotSend)).status,row.status);
   const message=db.prepare('SELECT body,meta_json FROM messages WHERE id=?').get(row.message_id);
   const meta=JSON.parse(message.meta_json);
-  assert.equal(meta.sent,!i);assert.equal(meta.pix.amount,137.5);assert.equal(meta.pix.txid,row.txid);
+  assert.equal(meta.sent,i!==1);assert.equal(meta.pix.amount,137.5);assert.equal(meta.pix.txid,row.txid);
   assert.ok(meta.pix.brCode.includes('5406137.50'));assert.doesNotMatch(meta.pix.brCode,/ord_[a-f0-9]+/i);
+  assert.doesNotMatch(message.body,/000201|fixture@example\.invalid|ord_[a-f0-9]+/i);
   assert.equal(db.prepare("SELECT count(*) n FROM messages WHERE json_extract(meta_json,'$.claraPaymentRequest')=1 AND json_extract(meta_json,'$.orderId')=?").get(c.id).n,1);
+  const copies=db.prepare("SELECT body,meta_json FROM messages WHERE json_extract(meta_json,'$.claraPaymentCopy')=1 AND json_extract(meta_json,'$.orderId')=?").all(c.id);
+  assert.equal(copies.length,i===0||i===2?1:0);
+  if(copies.length){
+   assert.equal(copies[0].body,meta.pix.brCode);
+   assert.equal(JSON.parse(copies[0].meta_json).sent,i===0);
+   assert.equal(JSON.parse(copies[0].meta_json).qrMessageId,row.message_id);
+  }
  }
- assert.equal(db.prepare('SELECT count(*) n FROM clara_artwork_pix_delivery').get().n,2);
+ assert.equal(db.prepare('SELECT count(*) n FROM clara_artwork_pix_delivery').get().n,cases.length);
  console.log('PASS_RESTART_VERIFY: no duplicate send, same order and ledger, QR metadata persisted, ambiguous attempt terminal');
 }else assert.fail('unknown phase');
 process.exit(0);
