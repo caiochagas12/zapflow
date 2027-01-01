@@ -148,7 +148,7 @@ export function claraNoticeSummary(order, line=null, total=Math.round(Number(ord
 function commercialNoticeText(ready,received,requestOutcome=null) {
   const {order,line,total,deposit}=ready;
   const prefix=received?'Sinal confirmado: ':requestOutcome==='sent'?'Solicitação Pix enviada; sinal pendente: ':requestOutcome==='unconfirmed'?'Envio Pix não confirmado; sinal pendente: ':'Sinal pendente: ';
-  return (claraNoticeSummary(order,line,total)+prefix+brl(deposit)+'. Retirada. Confira os detalhes no CRM.').slice(0,600);
+  return (claraNoticeSummary(order,line,total)+prefix+brl(deposit)+'. Retirada. '+(received?'Confira os detalhes no CRM.':'A arte está pronta para produção? Confira a arte e o briefing no CRM antes de solicitar o sinal.')).slice(0,600);
 }
 
 function dispatchCommercialNotice({id,titulo,texto,chave,ready,evaluate}) {

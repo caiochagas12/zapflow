@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import {db,uid,aoAbrirUnidade,unidadeAtualId} from './db.mjs';
 import {reviewedPixOrder} from './clara-production-notice.mjs';
 import {buildReviewedClaraPixRequest} from './clara-pix-request.mjs';
+import './clara-private-pix-delivery.mjs';
 import {approvedClaraArtwork} from './order-assets.mjs';
 import {generatePixCharge} from './pix.mjs';
 import {receptionAuthority} from './clara-pilot-authority.mjs';
