@@ -125,6 +125,9 @@ function jidDoNumero(numero, phone, conta) {
 }
 export function verifiedReceptionBinding(contactId,numeroId){
   if(claraPilotMode(numeroId)!=='isolated_reception')return null;
+  return verifiedOrderPaymentBinding(contactId,numeroId);
+}
+export function verifiedOrderPaymentBinding(contactId,numeroId){
   const numero=lerNumero(numeroId);
   const contact=db.prepare('SELECT * FROM contacts WHERE id=?').get(contactId);
   const est=processos.get(chave(unidadeAtualId(),numeroId));
@@ -668,7 +671,8 @@ export async function enviarPorApi(prov, cfg, phone, text) {
 }
 
 /** Manda texto por um número. Nunca lança: devolve { sent, reason }. */
-export async function enviarTexto(numero, phone, text, { typing = true, jid = null, receptionCheck = null } = {}) {
+export async function enviarTexto(numero, phone, text, { typing = true, jid = null, receptionCheck = null, pixImage = null } = {}) {
+  if(pixImage&&(!receptionCheck||!Buffer.isBuffer(pixImage)||pixImage.length>200000||!pixImage.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))))return {sent:false,reason:'QR Pix inválido ou não autorizado.'};
   numero=numero?.id ? lerNumero(numero.id) : null;
   if (!numero?.ativo) return { sent: false, reason: 'Número WhatsApp indisponível nesta unidade. Confira a origem da conversa antes de enviar.' };
   if (numero.provedor !== 'baileys') {
@@ -687,7 +691,7 @@ export async function enviarTexto(numero, phone, text, { typing = true, jid = nu
     return {sent:false,provider:'baileys',numeroId:numero.id,reason};
   }
   if(receptionCheck&&!receptionCheck())return {sent:false,provider:'baileys',numeroId:numero.id,reason:'Sessão indisponível.'};
-  const r = await pedirAoProcesso(est, { tipo: 'enviar', jid: destino, conta:contaDoNumero(est),conteudo: { text: String(text) }, digitacao: typing ? String(text).length : -1, exigePermissao:Boolean(receptionCheck) },90_000,receptionCheck);
+  const r = await pedirAoProcesso(est, { tipo: 'enviar', jid: destino, conta:contaDoNumero(est),conteudo: pixImage ? {image:pixImage,caption:String(text),mimetype:'image/png'} : { text: String(text) }, digitacao: typing ? String(text).length : -1, exigePermissao:Boolean(receptionCheck) },90_000,receptionCheck);
   return r.ok ? { sent: true, provider: 'baileys', numeroId: numero.id, waId: r.waId || null } : { sent: false, provider: 'baileys', numeroId: numero.id, reason: r.erro };
 }
 

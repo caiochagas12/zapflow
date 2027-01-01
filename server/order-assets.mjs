@@ -37,6 +37,10 @@ export function initOrderAssetsSchema() {
       id TEXT PRIMARY KEY, artwork_version_id TEXT NOT NULL, action TEXT NOT NULL,
       actor TEXT NOT NULL, observations TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS clara_artwork_approvals (
+      version_id TEXT PRIMARY KEY, event_id TEXT NOT NULL, operator_id TEXT NOT NULL,
+      source TEXT NOT NULL CHECK(source IN ('supplied_ready','customer_approved'))
+    );
     CREATE INDEX IF NOT EXISTS idx_artwork_line ON artwork_versions(order_line_id, version_no DESC);
   `);
 }
@@ -142,6 +146,23 @@ export const artworkTasks = `
     WHERE newest.order_line_id=l.id AND newest.personalization_id IS t.personalization_id
     ORDER BY newest.version_no DESC LIMIT 1
   )`;
+
+export function approvedClaraArtwork(orderId) {
+  try { assertProductionAssetsReady(orderId,'em_producao'); } catch { return null; }
+  const rows=db.prepare(`SELECT t.versionId,t.status,a.id attachmentId,a.sha256,a.storage_relpath,a.order_line_id attachmentLine,t.lineId,
+    c.event_id,c.operator_id,c.source,e.action,e.id latestEvent
+    FROM (${artworkTasks}) t LEFT JOIN artwork_versions v ON v.id=t.versionId
+    LEFT JOIN order_attachments a ON a.id=v.attachment_id AND a.order_id=t.orderId
+    LEFT JOIN clara_artwork_approvals c ON c.version_id=v.id
+    LEFT JOIN artwork_events e ON e.id=(SELECT e2.id FROM artwork_events e2 WHERE e2.artwork_version_id=v.id ORDER BY e2.rowid DESC LIMIT 1)
+    WHERE t.orderId=? ORDER BY t.lineId,t.personalizationId`).all(orderId);
+  if(!rows.length||rows.some(r=>r.status!=='approved'||!r.attachmentId||(r.attachmentLine&&r.attachmentLine!==r.lineId)||!r.operator_id||r.action!=='approved'||r.latestEvent!==r.event_id||!['supplied_ready','customer_approved'].includes(r.source)))return null;
+  for(const r of rows){
+    const file=path.resolve(ASSET_DIR,r.storage_relpath);
+    if(!file.startsWith(path.resolve(ASSET_DIR)+path.sep)||!fs.existsSync(file)||crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==r.sha256)return null;
+  }
+  return crypto.createHash('sha256').update(JSON.stringify(rows.map(r=>[r.versionId,r.attachmentId,r.sha256,r.event_id,r.operator_id,r.source]))).digest('hex');
+}
 
 export function assertProductionAssetsReady(orderId, toStage, lineId = null) {
   if (['recebido', 'preparo', 'aprovacao', 'cancelado'].includes(toStage)) return;
@@ -414,7 +435,13 @@ export function registerOrderAssetRoutes(app) {
   app.get('/api/orders/:id/personalizations', (req, res) => { if (!orderFor(req.params.id)) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); const rows = db.prepare('SELECT p.* FROM order_personalizations p JOIN order_lines l ON l.id = p.order_line_id WHERE l.order_id = ? ORDER BY l.id, p.unit_index').all(req.params.id).map((p) => ({ ...p, specs: JSON.parse(p.specs_json || '{}') })); res.json({ ok: true, personalizations: rows }); });
   app.get('/api/orders/:id/artwork', (req, res) => { if (!orderFor(req.params.id)) return res.status(404).json({ ok: false, error: 'Pedido não encontrado.' }); res.json({ ok: true, artwork: latestArtwork(req.params.id) }); });
   app.post('/api/orders/:id/lines/:lineId/artwork-versions', (req, res) => { try { const line = lineFor(req.params.id, req.params.lineId); if (!line) fail('Linha do pedido não encontrada.', 404); const personalizationId = req.body?.personalizationId ? String(req.body.personalizationId) : null; if (personalizationId && !db.prepare('SELECT id FROM order_personalizations WHERE id = ? AND order_line_id = ?').get(personalizationId, line.id)) fail('Personalização inválida.', 404); const attachmentId = req.body?.attachmentId || null; if (attachmentId && !db.prepare('SELECT 1 FROM order_attachments WHERE id=? AND order_id=? AND (order_line_id IS NULL OR order_line_id=?)').get(attachmentId, req.params.id, line.id)) fail('Anexo inválido para este item.', 404); const latest = db.prepare('SELECT MAX(version_no) AS n FROM artwork_versions WHERE order_line_id = ? AND personalization_id IS ?').get(line.id, personalizationId)?.n || 0; const id = uid('art'); const now = new Date().toISOString(); db.prepare('INSERT INTO artwork_versions (id, order_line_id, personalization_id, version_no, attachment_id, status, created_by, created_at, observations) VALUES (?, ?, ?, ?, ?, \'pending\', ?, ?, ?)').run(id, line.id, personalizationId, Number(latest) + 1, attachmentId, actor(req), now, String(req.body?.observations || '')); res.status(201).json({ ok: true, artwork: db.prepare('SELECT * FROM artwork_versions WHERE id = ?').get(id) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
-  app.post('/api/orders/:id/artwork/:versionId/review', (req, res) => { try { const v = db.prepare('SELECT av.* FROM artwork_versions av JOIN order_lines l ON l.id = av.order_line_id WHERE av.id = ? AND l.order_id = ?').get(req.params.versionId, req.params.id); if (!v) fail('Versão de arte não encontrada.', 404); const action = String(req.body?.action || ''); const status = { approved: 'approved', rejected: 'rejected', revision_requested: 'revision_requested' }[action]; if (!status) fail('Ação de aprovação inválida.'); const now = new Date().toISOString(); db.exec('BEGIN'); try { db.prepare('UPDATE artwork_versions SET status = ? WHERE id = ?').run(status, v.id); db.prepare('INSERT INTO artwork_events (id, artwork_version_id, action, actor, observations, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(uid('artev'), v.id, action, actor(req), String(req.body?.observations || ''), now); if (status === 'approved') { recordClaraProductionNotice(req.params.id); recordReviewedClaraProductionNotice(req.params.id); } db.exec('COMMIT'); } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; } res.json({ ok: true, artwork: db.prepare('SELECT * FROM artwork_versions WHERE id = ?').get(v.id) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
+  app.post('/api/orders/:id/artwork/:versionId/review', (req, res) => { try { const v = db.prepare('SELECT av.* FROM artwork_versions av JOIN order_lines l ON l.id = av.order_line_id WHERE av.id = ? AND l.order_id = ?').get(req.params.versionId, req.params.id); if (!v) fail('Versão de arte não encontrada.', 404); const action = String(req.body?.action || ''); const status = { approved: 'approved', rejected: 'rejected', revision_requested: 'revision_requested' }[action]; if (!status) fail('Ação de aprovação inválida.'); const source=req.body?.approvalSource;
+    if(source!==undefined&&(status!=='approved'||!['supplied_ready','customer_approved'].includes(source)||req.authType!=='session'||!req.authUser?.id||!v.attachment_id))fail('Confirme a origem da aprovação e o arquivo vigente.',409);
+    if(source!==undefined&&db.prepare('SELECT 1 FROM artwork_versions WHERE order_line_id=? AND personalization_id IS ? AND version_no>?').get(v.order_line_id,v.personalization_id,v.version_no))fail('A versão da arte mudou.',409);
+    const now = new Date().toISOString(); db.exec('BEGIN'); try { db.prepare('UPDATE artwork_versions SET status = ? WHERE id = ?').run(status, v.id);
+    const eventId=uid('artev');
+    db.prepare('INSERT INTO artwork_events (id, artwork_version_id, action, actor, observations, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(eventId, v.id, action, actor(req), String(req.body?.observations || ''), now);
+    if(source!==undefined)db.prepare('INSERT INTO clara_artwork_approvals(version_id,event_id,operator_id,source) VALUES(?,?,?,?) ON CONFLICT(version_id) DO UPDATE SET event_id=excluded.event_id,operator_id=excluded.operator_id,source=excluded.source').run(v.id,eventId,req.authUser.id,source); if (status === 'approved') { recordClaraProductionNotice(req.params.id); recordReviewedClaraProductionNotice(req.params.id); } db.exec('COMMIT'); } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; } res.json({ ok: true, artwork: db.prepare('SELECT * FROM artwork_versions WHERE id = ?').get(v.id) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.get('/api/proposals/:id/documents/quotation', (req, res) => {
     try {
       const pdf = proposalPdf(req.params.id, { includeValues: req.authType !== 'session' || req.permissoes?.verValores !== false });

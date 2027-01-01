@@ -162,7 +162,7 @@ process.on('message', async (cmd) => {
   if (cmd?.tipo === 'enviar') {
     try {
       // O áudio atravessa o canal entre processos como bytes: volta a ser Buffer aqui.
-      const conteudo = cmd.conteudo?.audio ? { ...cmd.conteudo, audio: Buffer.from(cmd.conteudo.audio) } : cmd.conteudo;
+      const conteudo = cmd.conteudo?.audio ? { ...cmd.conteudo, audio: Buffer.from(cmd.conteudo.audio) } : cmd.conteudo?.image ? {...cmd.conteudo,image:Buffer.from(cmd.conteudo.image)} : cmd.conteudo;
       const r = await enviarComoGente(cmd.jid, conteudo, cmd.digitacao ?? 0, cmd.presenca || 'composing',cmd.conta,cmd.exigePermissao?()=>pedirPermissao(cmd.id):null);
       lembrarEnviada(r);
       avisar({ tipo: 'resposta', id: cmd.id, ok: true, waId: r?.key?.id || null });

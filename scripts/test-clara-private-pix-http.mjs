@@ -10,7 +10,7 @@ if(process.env.WA_NUMERO_ID){
  const ev=new EventEmitter(),attempts=[],held=[];let hold=false;
  const original=process.send.bind(process);
  process.send=(m,...args)=>hold&&m?.tipo==='permitir-envio'?(held.push(m),true):original(m,...args);
- globalThis.__fixtureSocket={ev,user:{id:'5566900000000@s.whatsapp.net',name:'Fixture'},async presenceSubscribe(){},async sendPresenceUpdate(){},async sendMessage(jid,content){attempts.push({jid,text:content.text});return {key:{id:'fixture-out-'+attempts.length}};},end(){},async logout(){}};
+ globalThis.__fixtureSocket={ev,user:{id:'5566900000000@s.whatsapp.net',name:'Fixture'},async presenceSubscribe(){},async sendPresenceUpdate(){},async sendMessage(jid,content){attempts.push({jid,text:content.text||content.caption,image:content.image?Buffer.from(content.image).toString('base64'):null});return {key:{id:'fixture-out-'+attempts.length}};},end(){},async logout(){}};
  globalThis.__fixtureArt=Buffer.from(art,'base64');
  const fake=Buffer.from("export default function makeWASocket(){setImmediate(()=>globalThis.__fixtureSocket.ev.emit('connection.update',{connection:'open'}));return globalThis.__fixtureSocket;} export const DisconnectReason={restartRequired:515}; export async function useMultiFileAuthState(){return {state:{},saveCreds(){}};} export async function fetchLatestBaileysVersion(){return {version:[2,1,0]};} export async function downloadMediaMessage(){return [globalThis.__fixtureArt];}").toString('base64');
  registerHooks({resolve(spec,ctx,next){return spec==='@whiskeysockets/baileys'?{url:'data:text/javascript;base64,'+fake,shortCircuit:true}:next(spec,ctx);}});
@@ -60,23 +60,46 @@ if(process.env.WA_NUMERO_ID){
     assert.equal((await attempts()).length,n,'silent approval boundary');
     return {phone,contact,endpoint,sessionId:started.session.id,n,review,reviewRoute:'/api/contacts/'+contact.id+'/clara-order-review',body:{noteId:review.id,action:'approve',requestPix:true}};
   }
-  const first=await prepare('5566900000198');
-  const result=await api(first.reviewRoute,'POST',first.body);
-  assert.equal(result.paymentRequestStatus,'sent','RED_PRIVATE_PIX_HTTP exact authorized payment request not delivered');
+  async function register(fixture){
+    const result=await api(fixture.reviewRoute,'POST',fixture.body);
+    assert.equal(result.paymentRequestStatus,'awaiting_art');
+    assert.equal((await attempts()).length,fixture.n,'no deposit before artwork approval, even with old requestPix');
+    assert.equal((await api(fixture.endpoint+'?numeroId='+number)).authorized,false);
+    const path='/api/orders/'+result.orderId;
+    assert.equal((await api(path+'/clara-pix-signal')).status,'awaiting_art');
+    assert.equal((await api(path+'/clara-pix-signal','POST')).status,'awaiting_art');
+    const assets=(await api(path+'/attachments')).attachments;
+    const version=(await api(path+'/lines/'+assets[0].order_line_id+'/artwork-versions','POST',{attachmentId:assets[0].id})).artwork;
+    assert.equal((await api(path+'/clara-pix-signal')).status,'awaiting_art');
+    await api(path+'/artwork/'+version.id+'/review','POST',{action:'approved'});
+    assert.equal((await api(path+'/clara-pix-signal')).status,'awaiting_art','generic approval does not attest ready art');
+    return {path,version,result,assets};
+  }
+  const first=await prepare('5566900000198'), order=await register(first);
+  await api(order.path+'/artwork/'+order.version.id+'/review','POST',{action:'approved',approvalSource:'supplied_ready'});
+  assert.equal((await api(order.path+'/clara-pix-signal')).status,'ready');
+  const result=await api(order.path+'/clara-pix-signal','POST');
+  assert.equal(result.status,'sent');
   const sends=await attempts();assert.equal(sends.length,first.n+1);assert.equal(sends.at(-1).jid,first.phone+'@s.whatsapp.net');
   assert.match(sends.at(-1).text,/137,50/);assert.match(sends.at(-1).text,/fixture@example\.invalid/);
-  assert.equal((await api(first.endpoint+'?numeroId='+number)).authorized,false);
-  const retry=await api(first.reviewRoute,'POST',first.body);assert.equal(retry.orderId,result.orderId);assert.equal((await attempts()).length,first.n+1);
+  assert.doesNotMatch(sends.at(-1).text,/ord_[a-f0-9]+/i);
+  assert.equal(Buffer.from(sends.at(-1).image,'base64').subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  assert.match(sends.at(-1).text,/541?6?137\.50|5406137\.50/);
+  const retry=await api(first.reviewRoute,'POST',first.body);assert.equal(retry.orderId,order.result.orderId);
+  assert.equal((await api(order.path+'/clara-pix-signal','POST')).status,'sent');
+  assert.equal((await attempts()).length,first.n+1);
   assert.equal((await api('/api/finance/v3/entries')).entries[0].paid_cents,0);
-  console.log('PASS_PRIVATE_PIX_HTTP verified QR worker permission, exact contact and amount, one request and revoked lease');
-  const second=await prepare('5566900000199');
+  console.log('PASS_PRIVATE_PIX_HTTP artwork provenance, exact QR + caption, one scoped transport and no paid ledger');
+  const second=await prepare('5566900000199'), order2=await register(second);
+  await api(order2.path+'/artwork/'+order2.version.id+'/review','POST',{action:'approved',approvalSource:'customer_approved'});
   await cmd({tipo:'fixture_hold'});
-  const approval=t.api(second.reviewRoute,{method:'POST',headers,body:second.body});let early=false;approval.then(()=>{early=true;});
-  await wait(async()=>{if(early)assert.fail('approval returned before worker permission');return (await cmd({tipo:'fixture_attempts'})).held===1;},'worker permission held');
-  assert.equal((await api(second.endpoint,'POST',{numeroId:number,action:'revoke',sessionId:second.sessionId})).authorized,false);
+  const approval=t.api(order2.path+'/clara-pix-signal',{method:'POST',headers});let early=false;approval.then(()=>{early=true;});
+  await wait(async()=>{if(early)assert.fail('request returned before worker permission');return (await cmd({tipo:'fixture_attempts'})).held===1;},'worker permission held');
+  await api(order2.path+'/lines/'+order2.assets[0].order_line_id+'/artwork-versions','POST',{attachmentId:order2.assets[0].id});
   await cmd({tipo:'fixture_release'});
-  const revoked=await approval;assert.equal(revoked.status,200);assert.notEqual(revoked.json.paymentRequestStatus,'sent');
+  const revoked=await approval;assert.equal(revoked.status,200);assert.notEqual(revoked.json.status,'sent');
   assert.equal((await attempts()).length,second.n);
-  console.log('PASS_PRIVATE_PIX_HTTP_REVOKE revoked while waiting for worker permission, no payment request sent');
+  assert.notEqual((await api(order2.path+'/clara-pix-signal','POST')).status,'sent');
+  console.log('PASS_PRIVATE_PIX_HTTP_REVOKE newer pending version while waiting for worker permission, no duplicate');
  }finally{if(number)await t.api('/api/whatsapp/numeros/'+number+'/desconectar',{method:'POST',body:{}});t.stop();}
 }

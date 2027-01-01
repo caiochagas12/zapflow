@@ -9,7 +9,7 @@ import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import './operations-workspace.mjs';
 import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected } from './clara-order-runtime.mjs';
 import { createClaraPixIntent } from './clara-pix-homologation.mjs';
-import { stagePrivatePixRequest } from './clara-private-pix-delivery.mjs';
+
 import { recordClaraOrderRegisteredNotice } from './clara-production-notice.mjs';
 export { claraPixRequestText } from './clara-pix-homologation.mjs';
 
@@ -161,10 +161,10 @@ export function decideClaraOrderReview(contactId,noteId,action,actor,privateAuth
       .run(JSON.stringify({orderReviewBoundary:true,...(orderId?{orderId}:{})}),privateScope?review.summaryId:meta.relatedMessageId,contactId);
     db.prepare('UPDATE messages SET body=?,meta_json=? WHERE id=? AND contact_id=?').run(action==='approve'?'Pedido registrado por operador; sinal pendente.':'Registro recusado pelo operador; atendimento continua humano.',JSON.stringify(meta),note.id,contactId);
     const requested=Boolean(orderId&&privateScope&&privateAuthority?.requestPix===true);
-    const paymentRequestPending=requested&&stagePrivatePixRequest({orderId,contactId,numeroId:review.numeroId,noteId,sessionId:review.privateSessionId,actorId:actor,actorSessionId:privateAuthority.actorSessionId,binding:privateAuthority.binding});
+    const paymentRequestPending=false; // Artwork approval is a later persistent operator decision.
     if(privateScope&&!paymentRequestPending)invalidateReceptionGrant(review.numeroId);
     if (orderId) recordClaraOrderRegisteredNotice(orderId,paymentRequestPending);
-    db.exec('COMMIT');return {orderId,deduplicated:false,...(requested?{paymentRequestPending,paymentRequestStatus:paymentRequestPending?'pending':'blocked'}:{})};
+    db.exec('COMMIT');return {orderId,deduplicated:false,...(requested?{paymentRequestPending,paymentRequestStatus:'awaiting_art'}:{})};
   } catch(error) {
     db.exec('ROLLBACK');
     for(const undo of cleanup) try{undo();}catch(err){console.error('[Clara] Falha na limpeza de anexo apos rollback:',err.message); }
