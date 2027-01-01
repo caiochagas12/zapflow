@@ -55,7 +55,7 @@ export async function sendApprovedClaraSignal(orderId,{actorId,actorSessionId,ve
   const fingerprint=hash(draft), guardFingerprint=hash(readGuardrailConfiguration());
   const pix=await generatePixCharge({key:draft.key,merchantName:draft.merchantName,city:draft.city,amount:draft.amountCents/100});
   if(!pix.ok||!pix.qrDataUrl?.startsWith('data:image/png;base64,'))return {status:'blocked'};
-  const caption='Arte aprovada! Para iniciar a produção, o sinal de 50% é de '+new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(draft.amountCents/100)+'.\nPix copia e cola:\n'+pix.brCode+'\nConfira o favorecido no seu aplicativo bancário antes de pagar.';
+  const caption='Arte aprovada! Para iniciar a produção, o sinal de 50% é de '+new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(draft.amountCents/100)+'.\nConfira o favorecido no seu aplicativo bancário antes de pagar. O código Pix copia e cola segue em mensagem separada.';
   const current=()=>{
     const latest=db.prepare('SELECT * FROM contacts WHERE id=?').get(contact.id);
     return !receptionEmergencyStopped()&&hash(readGuardrailConfiguration())===guardFingerprint&&unidadeAtualId()===unit&&receptionAuthority(actorId,actorSessionId,unit)===authority&&latest?.phone===contact.phone&&latest?.wa_numero_id===numeroId&&verifiedBinding(contact.id,numeroId)===binding&&hash(buildReviewedClaraPixRequest(orderId))===fingerprint;
@@ -70,14 +70,27 @@ export async function sendApprovedClaraSignal(orderId,{actorId,actorSessionId,ve
     db.exec('COMMIT');
   }catch(error){db.exec('ROLLBACK');throw error;}
   const stillAuthorized=()=>read(orderId)?.status==='sending'&&current();
-  let result;
-  try{
-    result=await sendSafely((text,options)=>send({phone:contact.phone,numeroId,text,image:Buffer.from(pix.qrDataUrl.split(',')[1],'base64'),receptionCheck:options?.receptionCheck}),caption,contact,{ai:false,messageId,numeroId,reception:{current:stillAuthorized}});
-  }catch{result={sent:false,ambiguous:true,reason:'Resultado de envio incerto.'};}
-  const confirmed=result?.sent===true&&typeof result.waId==='string'&&Boolean(result.waId)&&!result.ambiguous;
-  if(!confirmed&&result?.sent)result={...result,sent:false,ambiguous:true,reason:'Entrega sem confirmação verificável.'};
-  recordSendResult(messageId,result);
-  const status=confirmed?'sent':result?.blockedBy?'blocked':'uncertain';
-  db.prepare("UPDATE clara_artwork_pix_delivery SET status=? WHERE order_id=? AND status='sending'").run(status,orderId);
-  return {status};
+  const sendPart=async(id,text,image,previousWaId=null)=>{
+    let result;
+    try{
+      result=await sendSafely((body,options)=>send({phone:contact.phone,numeroId,text:body,image,receptionCheck:options?.receptionCheck}),text,contact,{ai:false,messageId:id,numeroId,reception:{current:stillAuthorized}});
+    }catch{result={sent:false,ambiguous:true,reason:'Resultado de envio incerto.'};}
+    const confirmed=result?.sent===true&&typeof result.waId==='string'&&Boolean(result.waId)&&result.waId!==previousWaId&&!result.ambiguous;
+    if(!confirmed&&result?.sent)result={...result,sent:false,ambiguous:true,reason:'Entrega sem confirmação verificável.'};
+    recordSendResult(id,result);
+    return {confirmed,result};
+  };
+  const finish=status=>{
+    db.prepare("UPDATE clara_artwork_pix_delivery SET status=? WHERE order_id=? AND status='sending'").run(status,orderId);
+    return {status};
+  };
+  const qr=await sendPart(messageId,caption,Buffer.from(pix.qrDataUrl.split(',')[1],'base64'));
+  if(!qr.confirmed)return finish(qr.result?.blockedBy?'blocked':'uncertain');
+  // The outbound image already exists. After any interruption we require human review,
+  // never replay either message, create another Pix, or claim both parts were delivered.
+  if(!stillAuthorized())return finish('uncertain');
+  const copyId=uid('msg');
+  db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'human','Cobrança Pix',?,?,?)").run(copyId,contact.id,pix.brCode,JSON.stringify({sent:false,numeroId,orderId,claraPaymentCopy:true,qrMessageId:messageId}),new Date().toISOString());
+  const copy=await sendPart(copyId,pix.brCode,null,qr.result.waId);
+  return finish(copy.confirmed?'sent':'uncertain');
 }
