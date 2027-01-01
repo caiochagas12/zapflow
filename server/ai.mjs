@@ -1432,7 +1432,9 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     ? checklistReply || 'Recebi a arte, obrigado.'
     : '';
   const missingOrderContextReply = missingOrderContextArtReply(text, hasKnownOrderContext);
-  let directReply = pickupReply || orderSupport.reply || deliveryCoverageReply || deadlineReply || explicitCardInquiry || pixInquiry || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || (confirming ? checklistReply : imageConfirmedPrice) || checklistReply || imageReceiptReply;
+  // Two independently verified facts requested in the same turn must both survive selection.
+  const priceDeadlineReply = catalogPrice && deadlineReply ? catalogPrice + ' ' + deadlineReply : '';
+  let directReply = pickupReply || orderSupport.reply || deliveryCoverageReply || priceDeadlineReply || deadlineReply || explicitCardInquiry || pixInquiry || catalogAvailability || artFlowReply || missingOrderContextReply || catalogPrice || (confirming ? checklistReply : imageConfirmedPrice) || checklistReply || imageReceiptReply;
   let claraQuote;
   const orderModule = !approvalId && !approvalContext.pending.length && strictMugDecision && (directReply === closing || /^Confirmando:/i.test(checklistReply)) ? await import('./clara-operational-order.mjs') : null;
   if(!isCurrent())return {stale:true,replyText:null};
@@ -1503,10 +1505,11 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     return pauseForReview(contactId,'Resposta exige conferência humana. Atendimento pausado.');
   }
   let replyText = removeUnrequestedArtFollowup(text, plainReply);
+  const isPriceDeadlineReply = Boolean(priceDeadlineReply && directReply === priceDeadlineReply);
   if (currentImageDataUrl && hasKnownOrderContext && asksImageDescription(text)) {
     replyText = cleanImageReplyWithKnownOrder(replyText);
   }
-  if (imageConfirmationTurn && /R\$\s*\d/i.test(replyText || '')) {
+  if (!isPriceDeadlineReply && imageConfirmationTurn && /R\$\s*\d/i.test(replyText || '')) {
     replyText = totalOnlyAfterReceivedImage(replyText);
   }
   const artWasAlreadyOffered = previousCustomerTurns.some((message) => {
@@ -1516,8 +1519,8 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const previousAiRepeatedArtQuestion = lastAiReplyIndex >= 0 && /\barte\b/i.test(previousAiBody) && previousAiBody.includes('?');
   const currentTurnAsksPrice = /\bquanto\s+(?:fica|ficam|custa|custam|sai|saem)\b|\b(?:fica|ficam|custa|custam|sai|saem)\s+quanto\b|\b(?:pre[cç]o|valor)\b/i.test(text);
   const hasGentleArtReminder = /arte.{0,50}(?:quando|puder|poss[ií]vel)|(?:quando|puder|poss[ií]vel).{0,50}arte/i.test(replyText || '');
-  if (!imageAlreadyReceived && !imageTurnIsSubmission) replyText = priceReplyAfterArtConfirmation([...previousCustomerTurns.map((message) => message.body), text], replyText, artWasAlreadyOffered && previousAiRepeatedArtQuestion);
-  if (!imageAlreadyReceived && !imageTurnIsSubmission && replyText && artWasAlreadyOffered && previousAiRepeatedArtQuestion && currentTurnAsksPrice && /R\$\s*\d/.test(replyText) && !hasGentleArtReminder && !/Pode nos enviar a arte quando desejar\./i.test(replyText)) {
+  if (!isPriceDeadlineReply && !imageAlreadyReceived && !imageTurnIsSubmission) replyText = priceReplyAfterArtConfirmation([...previousCustomerTurns.map((message) => message.body), text], replyText, artWasAlreadyOffered && previousAiRepeatedArtQuestion);
+  if (!isPriceDeadlineReply && !imageAlreadyReceived && !imageTurnIsSubmission && replyText && artWasAlreadyOffered && previousAiRepeatedArtQuestion && currentTurnAsksPrice && /R\$\s*\d/.test(replyText) && !hasGentleArtReminder && !/Pode nos enviar a arte quando desejar\./i.test(replyText)) {
     replyText = `${replyText.replace(/[.!?\s]+$/, '')}. Pode nos enviar a arte quando desejar.`;
   }
   try {

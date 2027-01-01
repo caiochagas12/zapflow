@@ -28,6 +28,9 @@ export async function runNormalQualification({other,unit,principal,setupContact,
     ['Qual o prazo agora?',exactDeadline(48)],
     ['Quanto fica no Pix?',exactPrice(443)],
     ['E no cartão?',exactPrice(448)],
+    ['Quanto ficam duas canecas e qual prazo pra ficar pronto?',text=>{exactPrice(56)(text);exactDeadline(24)(text);}],
+    ['Qual o prazo e quanto custam 16 canecas?',text=>{exactPrice(448)(text);exactDeadline(48)(text);}],
+    ['Quanto ficam 31 canecas no Pix e qual o prazo?',text=>{exactPrice(863)(text);exactDeadline(72)(text);}],
     ['Qual o prazo para 101 canecas?',null],
   ];
   const rows=sender=>naUnidade(other,()=>db.prepare('SELECT body,meta_json FROM messages WHERE contact_id=? AND sender=? ORDER BY rowid').all(contact,sender));
