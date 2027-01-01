@@ -1,6 +1,6 @@
 import { db, getSetting, uid, unidadeAtualId } from './db.mjs';
 import { claraPilotMode, numberAutomationAllowed, privateCommercialReviewAuthority, invalidateReceptionGrant } from './clara-pilot.mjs';
-import { isConfirmationReply, orderConfirmationData, orderPixDiscountCents, mugDeadlineHours, knownCardAcceptanceReply, configuredPixDiscount, paymentChoiceFromText, pickupAddressInquiry } from './ai-order-checklist.mjs';
+import { isConfirmationReply, orderConfirmationData, orderPixDiscountCents, mugDeadlineHours, knownCardAcceptanceReply, configuredPixDiscount, paymentChoiceFromText, pickupAddressInquiry, customerRequestsDesignBrief } from './ai-order-checklist.mjs';
 import { getProductDetailed, computeProductionCapacity } from './catalog-v3.mjs';
 import { listOrderLines, normalizeOrderItems } from './order-lines.mjs';
 import { persistOrder } from './persist-order.mjs';
@@ -63,7 +63,7 @@ export function validateCurrentMugQuote(quote, profile) {
   return product;
 }
 
-export function mugQuote(contactId, products, customers, profile, summary, excluded, homologation = false, receptionSession = null) {
+export function mugQuote(contactId, products, customers, profile, summary, excluded, homologation = false, receptionSession = null, allowDesignBrief = false) {
   const quote = orderConfirmationData(products, customers, profile);
   if (!quote.payment || quote.text !== summary || quote.items?.length !== 1) return { review: true };
   const product = products.find(p => p.id === quote.items[0].product_id);
@@ -77,7 +77,7 @@ export function mugQuote(contactId, products, customers, profile, summary, exclu
   const messages = turns.slice(start);
   const metadata = messages.map(m => JSON.parse(m.meta_json || '{}'));
   const images = metadata.map(m => m.imageUrl).filter(Boolean);
-  if (!images.length || metadata.some(m => m.securityBlocked || (homologation ? m.simulated !== true || m.claraHomologation !== true : m.simulated))) return { review: true };
+  if ((!images.length && !(allowDesignBrief && !homologation && customerRequestsDesignBrief(messages))) || metadata.some(m => m.securityBlocked || (homologation ? m.simulated !== true || m.claraHomologation !== true : m.simulated))) return { review: true };
   const briefing = messages.map(m => m.body).join('\n');
   const logistics = deliveryChoice(messages);
   if (logistics === 'review' || requiresDeadlineReview(messages)) return { review: true };
@@ -91,6 +91,7 @@ export function mugQuote(contactId, products, customers, profile, summary, exclu
 
 export function saveMugOrder(contact, message, quote, now, onRollback, homologation = false) {
   if (homologation ? !claraHomologationAllowed() || quote?.homologation !== true || JSON.parse(message.meta_json || '{}').claraHomologationReply !== true : !claraAutonomousOrderAllowedInLab() || quote?.homologation) throw new Error('Clara autonomous order persistence is disabled');
+  if (!quote?.images?.length) throw new Error('Artwork requires human review');
   return persistConfirmedMugOrder(contact,message,quote,now,onRollback,homologation,'Clara');
 }
 

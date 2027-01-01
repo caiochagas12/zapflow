@@ -1403,6 +1403,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     companyProfile,
     hasCurrentImage: Boolean(currentImageDataUrl),
     allowUnquantifiedProduct: !/\b(?:desconto|mais barato)\b/i.test(text),
+    allowDesignBrief: Boolean(privateCommercial || (operational && !autonomousOrder)),
   });
   const closing = 'Pedido confirmado. Vou passar para a equipe continuar.';
   const manualClosing = 'Recebi sua confirmação. A equipe vai conferir e registrar o pedido.';
@@ -1440,7 +1441,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   if(!isCurrent())return {stale:true,replyText:null};
   if (orderModule && /^Confirmando:/i.test(checklistReply) && (directReply === checklistReply || pickupSelected || orderModule.logisticsChoiceFromText(text))) {
     directReply = checklistReply;
-    claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded, homologation, privateCommercial?receptionSession:null);
+    claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded, homologation, privateCommercial?receptionSession:null, Boolean(privateCommercial || (operational && !autonomousOrder)));
     if (claraQuote?.question) {
       directReply = pickupReply ? pickupReply+'\n'+claraQuote.question : claraQuote.question;
       claraQuote = null;
