@@ -37,7 +37,7 @@ const regressionNames=[
   'test-catalog-reference-parity',
   'test-clara-context-quantity-quote','test-clara-context-quantity-receptor','test-clara-order-runtime','test-clara-qualification-assertions','test-clara-qualification-arithmetic','test-clara-qualification-holdout','test-clara-qualification-invalid-quantity','test-clara-qualification-pix-fact',
   'test-clara-quantity-spelling','test-clara-contextual-deadline','test-clara-deadline-quantity-correction','test-clara-commercial-facts','test-clara-composite-facts','test-clara-reception-quote-context',
-  'test-clara-confirmed-service-facts','test-clara-checklist-followup','test-clara-natural-checkout','test-clara-colloquial-pix-choice','test-clara-reception-guardrails','test-clara-eval-isolation','test-clara-pilot-commercial','test-clara-reception-authority','test-clara-reception-session'
+  'test-clara-confirmed-service-facts','test-clara-checklist-followup','test-clara-natural-checkout','test-clara-colloquial-pix-choice','test-clara-private-address-resume','test-clara-reception-guardrails','test-clara-eval-isolation','test-clara-pilot-commercial','test-clara-reception-authority','test-clara-reception-session'
 ];
 const mediaNames=['test-clara-payment-question','test-ai-order-closing-checklist'];
 const orderNames=['test-clara-autonomous-order','test-clara-reviewed-order','test-clara-reviewed-pix-notice','test-clara-commercial-events','test-clara-private-commercial','test-clara-pix-request','test-clara-private-pix-delivery','test-clara-private-pix-http'];
