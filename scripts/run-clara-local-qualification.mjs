@@ -51,7 +51,8 @@ const realGroups=[
   ['normal',modelArgs('--qualification-normal')],
   ['existing',modelArgs()],
 ];
-const files=['server/clara-pix-request.mjs','server/clara-private-pix-delivery.mjs','src/App.tsx','scripts/test-clara-private-pix-delivery-ui.mjs','server/clara-pilot.mjs','server/inbound.mjs','server/index.mjs','src/components/ClaraReceptionSession.tsx','scripts/test-clara-private-commercial-ui.mjs','server/clara-operational-order.mjs','server/clara-reviewed-payment.mjs','server/clara-production-notice.mjs','server/order-financial-workflow.mjs','server/finance-routes-v3.mjs','server/order-assets.mjs','server/avisos.mjs','server/human-approval.mjs','server/ai.mjs','server/ai-order-checklist.mjs','server/clara-order-runtime.mjs',harness,'scripts/lib/clara-real-reception.mjs','scripts/lib/clara-qualification-assertions.mjs','scripts/lib/clara-local-qualification.mjs','scripts/lib/clara-local-normal-qualification.mjs','scripts/run-clara-local-qualification.mjs','package.json','package-lock.json',...regressionNames.map(n=>'scripts/'+n+'.mjs'),...mediaNames.map(n=>'scripts/'+n+'.mjs'),...orderNames.map(n=>'scripts/'+n+'.mjs')];
+const boundaryFixture='scripts/eval-clara-approval-boundary.mjs';
+const files=[boundaryFixture,'scripts/lib/servidor-de-teste.mjs','server/clara-pix-request.mjs','server/clara-private-pix-delivery.mjs','src/App.tsx','scripts/test-clara-private-pix-delivery-ui.mjs','server/clara-pilot.mjs','server/inbound.mjs','server/index.mjs','src/components/ClaraReceptionSession.tsx','scripts/test-clara-private-commercial-ui.mjs','server/clara-operational-order.mjs','server/clara-reviewed-payment.mjs','server/clara-production-notice.mjs','server/order-financial-workflow.mjs','server/finance-routes-v3.mjs','server/order-assets.mjs','server/avisos.mjs','server/human-approval.mjs','server/ai.mjs','server/ai-order-checklist.mjs','server/clara-order-runtime.mjs',harness,'scripts/lib/clara-real-reception.mjs','scripts/lib/clara-qualification-assertions.mjs','scripts/lib/clara-local-qualification.mjs','scripts/lib/clara-local-normal-qualification.mjs','scripts/run-clara-local-qualification.mjs','package.json','package-lock.json',...regressionNames.map(n=>'scripts/'+n+'.mjs'),...mediaNames.map(n=>'scripts/'+n+'.mjs'),...orderNames.map(n=>'scripts/'+n+'.mjs')];
 const hashes=Object.fromEntries(files.map(f=>[f,createHash('sha256').update(readFileSync(path.join(root,f))).digest('hex')]));
 const git=(...args)=>spawnSync('git',['-C',root,...args],{encoding:'utf8',windowsHide:true,env}).stdout?.trim()||null;
 const started=performance.now();
@@ -69,12 +70,12 @@ async function withCopy(fn){
     if(path.dirname(work)===root&&path.basename(work).startsWith('.zapflow-qualification-'))rmSync(work,{recursive:true,force:true,maxRetries:3});
   }
 }
-async function run(work,id,args,real=false){
+async function run(work,id,args,real=false,command=process.execPath){
   let out='',err='',timedOut=false;
   const begin=performance.now();
   const childEnv=real?env:{...env,NODE_OPTIONS:'--import='+pathToFileURL(path.join(work,'scripts/lib/test-network-isolation.mjs')).href};
   const result=await new Promise(resolve=>{
-    const child=spawn(process.execPath,args,{cwd:work,env:childEnv,windowsHide:true,stdio:['ignore','pipe','pipe']});
+    const child=spawn(command,args,{cwd:work,env:childEnv,windowsHide:true,stdio:['ignore','pipe','pipe']});
     const timer=setTimeout(()=>{timedOut=true;child.kill();},real?420000:180000);
     child.stdout.on('data',b=>out+=b);
     child.stderr.on('data',b=>err+=b);
@@ -92,6 +93,13 @@ async function run(work,id,args,real=false){
 }
 const results=[];
 const tasks=realGroups.map(([id,args])=>async()=>{results.push(await withCopy(work=>run(work,id,args,true)));});
+tasks.push(async()=>{
+  const runner='sha256:008f46b83582ee483a1e10dd0f01c7143ce631888f3350165431e346559eb1f3';
+  const probe=spawnSync('docker',['image','inspect',runner,'--format','{{.Id}}'],{encoding:'utf8',windowsHide:true,env,timeout:10000});
+  if(probe.status!==0||probe.stdout.trim()!==runner){results.push({id:'approval-boundary-restart',status:'BLOCKED',reason:'Reviewed offline Docker runner unavailable'});return;}
+  const command='set -eu; mkdir /eval; cp -a /source/scripts /source/server /source/package.json /eval/; ln -s /app/node_modules /eval/node_modules; cd /eval; node '+boundaryFixture+' --boundary-intent; node '+boundaryFixture+' --boundary-first; node '+boundaryFixture+' --boundary-second; node '+boundaryFixture+' --boundary-http-check; node '+boundaryFixture+' --boundary-http-restart; node '+boundaryFixture+' --boundary-http-final';
+  results.push(await run(root,'approval-boundary-restart',['run','--rm','--pull=never','--network','none','--memory','2g','--cpus','2','--pids-limit','128','--mount','type=bind,source='+root+',target=/source,readonly','-e','NODE_ENV=test','-e','ZAPFLOW_TEST_MEMORY=0','-e','ZAPFLOW_DATA_DIR=/tmp/clara-review-eval-boundary-http','-e','ZAPFLOW_SEED_EXAMPLES=0','--entrypoint','sh',runner,'-c',command],false,'docker'));
+});
 tasks.push(...orderNames.map(name=>async()=>{results.push(await withCopy(work=>run(work,name,['scripts/'+name+'.mjs'])));}));
 tasks.unshift(async()=>withCopy(async work=>{
   for(const name of regressionNames)results.push(await run(work,name,['scripts/'+name+'.mjs']));
