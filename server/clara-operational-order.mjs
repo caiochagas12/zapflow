@@ -9,6 +9,7 @@ import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import './operations-workspace.mjs';
 import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected } from './clara-order-runtime.mjs';
 import { createClaraPixIntent } from './clara-pix-homologation.mjs';
+import { stagePrivatePixRequest } from './clara-private-pix-delivery.mjs';
 import { recordClaraOrderRegisteredNotice } from './clara-production-notice.mjs';
 export { claraPixRequestText } from './clara-pix-homologation.mjs';
 
@@ -153,15 +154,17 @@ export function decideClaraOrderReview(contactId,noteId,action,actor,privateAuth
       if (db.prepare('SELECT 1 FROM orders WHERE contact_id=? AND created_at>=?').get(contactId,summary.created_at)) throw invalidReview('Existe pedido posterior para este contato; confira antes de registrar.');
       orderId=persistConfirmedMugOrder(contact,summary,quote,now,cleanup,false,actor);
     }
-    if(privateScope)invalidateReceptionGrant(review.numeroId);
-    else db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);
+    if(!privateScope)db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);
     meta.claraOrderDecision={action,actor,at:now,orderId};
     if(orderId) meta.orderId=orderId;
     db.prepare("UPDATE messages SET meta_json=json_patch(meta_json,?) WHERE id=? AND contact_id=? AND sender='ai'")
       .run(JSON.stringify({orderReviewBoundary:true,...(orderId?{orderId}:{})}),privateScope?review.summaryId:meta.relatedMessageId,contactId);
     db.prepare('UPDATE messages SET body=?,meta_json=? WHERE id=? AND contact_id=?').run(action==='approve'?'Pedido registrado por operador; sinal pendente.':'Registro recusado pelo operador; atendimento continua humano.',JSON.stringify(meta),note.id,contactId);
-    if (orderId) recordClaraOrderRegisteredNotice(orderId);
-    db.exec('COMMIT');return {orderId,deduplicated:false};
+    const requested=Boolean(orderId&&privateScope&&privateAuthority?.requestPix===true);
+    const paymentRequestPending=requested&&stagePrivatePixRequest({orderId,contactId,numeroId:review.numeroId,noteId,sessionId:review.privateSessionId,actorId:actor,actorSessionId:privateAuthority.actorSessionId,binding:privateAuthority.binding});
+    if(privateScope&&!paymentRequestPending)invalidateReceptionGrant(review.numeroId);
+    if (orderId) recordClaraOrderRegisteredNotice(orderId,paymentRequestPending);
+    db.exec('COMMIT');return {orderId,deduplicated:false,...(requested?{paymentRequestPending,paymentRequestStatus:paymentRequestPending?'pending':'blocked'}:{})};
   } catch(error) {
     db.exec('ROLLBACK');
     for(const undo of cleanup) try{undo();}catch(err){console.error('[Clara] Falha na limpeza de anexo apos rollback:',err.message); }

@@ -108,6 +108,7 @@ import { recheckClaraProductionNotices } from './clara-production-notice.mjs';
 import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { persistOrder } from './persist-order.mjs';
 import { decideClaraOrderReview } from './clara-operational-order.mjs';
+import { deliverPrivatePixRequest } from './clara-private-pix-delivery.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
 import { fetchGitHubSkill } from './agent-skills.mjs';
 import { createAgentUpdateHandler } from './agent-update.mjs';
@@ -1546,11 +1547,19 @@ app.post('/api/contacts/:id/clara-reception-session',async(req,res)=>{
   }catch(error){res.status(error.statusCode||500).json({ok:false,error:error.statusCode?error.message:'Não foi possível gerenciar a sessão.'});}
 });
 
-app.post('/api/contacts/:id/clara-order-review', (req,res)=>{
+app.post('/api/contacts/:id/clara-order-review', async (req,res)=>{
   const contact=db.prepare('SELECT * FROM contacts WHERE id=?').get(req.params.id);
   if(!contact)return res.status(404).json({ok:false,error:'Contato nao encontrado.'});
   if(req.authType!=='session' || !req.authUser?.id || (!ehDono(req.authUser) && (!pode(req.permissoes,'conversas','editar') || !pode(req.permissoes,'funil','criar') || req.permissoes?.verValores===false)) || !clienteNoAlcanceDoModulo(req,'conversas',contact) || !clienteNoAlcanceDoModulo(req,'funil',contact))return res.status(403).json({ok:false,error:'Operador sem permissao para registrar este pedido.'});
-  try {res.json({ok:true,...decideClaraOrderReview(contact.id,String(req.body?.noteId||''),req.body?.action,req.authUser.id,{actorSessionId:req.authUser.sessionId,binding:verifiedReceptionBinding(contact.id,contact.wa_numero_id)})});}
+  try {
+    const outcome=decideClaraOrderReview(contact.id,String(req.body?.noteId||''),req.body?.action,req.authUser.id,{actorSessionId:req.authUser.sessionId,binding:verifiedReceptionBinding(contact.id,contact.wa_numero_id),requestPix:req.body?.requestPix===true});
+    if(outcome.paymentRequestPending){
+      try {const delivery=await deliverPrivatePixRequest(outcome.orderId,{actorId:req.authUser.id,actorSessionId:req.authUser.sessionId,verifiedBinding:verifiedReceptionBinding,send:({phone,numeroId,text,receptionCheck})=>enviarTexto(lerNumero(numeroId),phone,text,{typing:false,receptionCheck})});outcome.paymentRequestStatus=delivery.status;}
+      catch {outcome.paymentRequestStatus='uncertain';}
+      outcome.paymentRequestPending=false;
+    }
+    res.json({ok:true,...outcome});
+  }
   catch(error){res.status(error.statusCode||409).json({ok:false,error:error.statusCode?error.message:'Nao foi possivel registrar; revise as condicoes do pedido.'});}
 });
 

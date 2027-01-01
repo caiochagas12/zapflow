@@ -145,7 +145,7 @@ function recordGuardrailBlock(contactId, blocked, messageId = null) {
     .run(uid('msg'), contactId, blocked.message, JSON.stringify({ operationalGuardrail: blocked.id, internal: true }), new Date().toISOString());
 }
 
-async function sendSafely(send, text, contact = null, { ai = false, simulated = false, messageId = null, numeroId = null, automationOrigin = null, reception = null } = {}) {
+export async function sendSafely(send, text, contact = null, { ai = false, simulated = false, messageId = null, numeroId = null, automationOrigin = null, reception = null } = {}) {
   if (claraHomologationUnitSelected()) return {sent:false,simulated:true};
   if (contact && !ai) {
     const delayedBlock = await waitOperationalSpacing(contact);
@@ -170,7 +170,7 @@ async function sendSafely(send, text, contact = null, { ai = false, simulated = 
 
 // Grava na mensagem se ela saiu pelo WhatsApp: a conversa mostra "não enviada" em vez de ✓.
 // O waId fica junto: quando a mensagem volta como "enviada pelo celular", é reconhecida e ignorada.
-function recordSendResult(messageId, result) {
+export function recordSendResult(messageId, result) {
   if (!messageId) return;
   const sent = Boolean(result.sent ?? result.sentViaWhatsApp);
   db.prepare("UPDATE messages SET meta_json = json_set(meta_json, '$.sent', json(?), '$.ambiguous', json(?), '$.reason', ?, '$.waId', ?) WHERE id = ?").run(
@@ -499,6 +499,7 @@ export async function resumeReceptionSession(contactId,numeroId,sessionId,verify
   const binding=verifyBinding(contactId);
   const session=currentReceptionSession(contactId,numeroId,sessionId,binding,{allowPaused:true});
   if(!session)return {ok:false,reason:'Sessão ausente, expirada ou alterada.'};
+  if(session.commercialClosed)return {ok:false,reason:'Pedido registrado; sessão comercial encerrada.'};
   if(session.purpose==='mug_order_review'&&db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.claraOrderReview.privateSessionId')=? AND json_extract(meta_json,'$.claraOrderDecision') IS NULL").get(contactId,sessionId))return {ok:false,reason:'Decida o pedido pendente ou revogue a sessão antes de retomar.'};
   const pending=receptionPending(contactId,session,numeroId);
   let excluded=session.excludedIds;
