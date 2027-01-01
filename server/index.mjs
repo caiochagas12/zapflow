@@ -1401,6 +1401,9 @@ app.post('/api/contacts/:id/send-audio', async (req, res) => {
 });
 
 app.post('/api/contacts/:id/pix', async (req, res) => {
+  if(db.prepare(`SELECT 1 FROM orders o WHERE o.contact_id=? AND o.customer_origin='WhatsApp'
+    AND substr(o.client_request_id,1,6)='clara_' AND o.op_stage IN ('recebido','preparo','aprovacao','fila_producao')
+    AND o.deposit_required_cents>COALESCE((SELECT f.paid_cents FROM fin_entries f WHERE f.order_id=o.id AND f.origin_type='order' AND f.origin_ref_id=o.id),0)`).get(req.params.id))return res.status(409).json({ok:false,error:'Abra a arte do pedido da Clara para solicitar o sinal correto.'});
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(req.params.id);
   if (!contact) return res.status(404).json({ error: 'Contato não encontrado' });
   const pixCfg = getSetting('pix_config', { key: '', merchantName: 'ZAPFLOW', city: 'SAO PAULO' });

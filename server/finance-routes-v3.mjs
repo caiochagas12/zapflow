@@ -216,7 +216,7 @@ export function registerFinanceV3Routes(app) {
 
   app.post('/api/finance/v3/pix-charges', async (req, res) => {
     const orderId=req.body?.order_id, linkedEntryId=req.body?.entry_id;
-    if(db.prepare("SELECT 1 FROM orders WHERE customer_origin='WhatsApp' AND substr(client_request_id,1,6)='clara_' AND (id=? OR id=(SELECT order_id FROM fin_entries WHERE id=?))").get(orderId||'',linkedEntryId||'')) return res.status(409).json({ok:false,error:'Use a solicitação de sinal da arte aprovada no pedido da Clara.'});
+    if(db.prepare("SELECT 1 FROM orders WHERE customer_origin='WhatsApp' AND substr(client_request_id,1,6)='clara_' AND (id=? OR id=(SELECT order_id FROM fin_entries WHERE id=?)) AND deposit_required_cents>COALESCE((SELECT paid_cents FROM fin_entries WHERE order_id=orders.id AND origin_type='order' AND origin_ref_id=orders.id),0)").get(orderId||'',linkedEntryId||'')) return res.status(409).json({ok:false,error:'Use a solicitação de sinal da arte aprovada no pedido da Clara.'});
     const b = req.body || {};
     const pixCfg = getSetting('pix_config', { key: '', merchantName: 'ZAPFLOW', city: 'SAO PAULO' });
     const key = String(b.pix_key || pixCfg.key || '').trim();

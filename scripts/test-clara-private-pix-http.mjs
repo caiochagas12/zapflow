@@ -70,6 +70,9 @@ if(process.env.WA_NUMERO_ID){
     assert.equal((await api(path+'/clara-pix-signal','POST')).status,'awaiting_art');
     const generic=await t.api('/api/finance/v3/pix-charges',{method:'POST',headers,body:{amount:137.50,order_id:result.orderId}});
     assert.equal(generic.status,409,'generic order-linked Pix cannot bypass artwork approval');
+    const shortcut=await t.api('/api/contacts/'+fixture.contact.id+'/pix',{method:'POST',headers,body:{amount:275}});
+    assert.equal(shortcut.status,409,'conversation shortcut cannot request the full total before approval');
+    assert.equal((await attempts()).length,fixture.n);
     const assets=(await api(path+'/attachments')).attachments;
     const version=(await api(path+'/lines/'+assets[0].order_line_id+'/artwork-versions','POST',{attachmentId:assets[0].id})).artwork;
     assert.equal((await api(path+'/clara-pix-signal')).status,'awaiting_art');
