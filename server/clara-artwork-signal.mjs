@@ -8,6 +8,7 @@ import {generatePixCharge} from './pix.mjs';
 import {receptionAuthority} from './clara-pilot-authority.mjs';
 import {operationalGuardrailBlock} from './operational-guardrails.mjs';
 import {receptionEmergencyStopped} from './clara-pilot.mjs';
+import {readGuardrailConfiguration} from './guardrail-config.mjs';
 import {sendSafely,recordSendResult} from './inbound.mjs';
 
 aoAbrirUnidade(()=>db.exec(`CREATE TABLE IF NOT EXISTS clara_artwork_pix_delivery (
@@ -45,13 +46,13 @@ export async function sendApprovedClaraSignal(orderId,{actorId,actorSessionId,ve
   const contact=db.prepare('SELECT * FROM contacts WHERE id=?').get(order.contact_id);
   const binding=contact&&verifiedBinding(contact.id,numeroId);
   if(!contact||contact.wa_numero_id!==numeroId||!binding||operationalGuardrailBlock(contact))return {status:'blocked'};
-  const fingerprint=hash(draft);
+  const fingerprint=hash(draft), guardFingerprint=hash(readGuardrailConfiguration());
   const pix=await generatePixCharge({key:draft.key,merchantName:draft.merchantName,city:draft.city,amount:draft.amountCents/100});
   if(!pix.ok||!pix.qrDataUrl?.startsWith('data:image/png;base64,'))return {status:'blocked'};
   const caption='Arte aprovada! Para iniciar a produção, o sinal de 50% é de '+new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(draft.amountCents/100)+'.\nPix copia e cola:\n'+pix.brCode+'\nConfira o favorecido no seu aplicativo bancário antes de pagar.';
   const current=()=>{
     const latest=db.prepare('SELECT * FROM contacts WHERE id=?').get(contact.id);
-    return !receptionEmergencyStopped()&&unidadeAtualId()===unit&&receptionAuthority(actorId,actorSessionId,unit)===authority&&latest?.phone===contact.phone&&latest?.wa_numero_id===numeroId&&verifiedBinding(contact.id,numeroId)===binding&&hash(buildReviewedClaraPixRequest(orderId))===fingerprint;
+    return !receptionEmergencyStopped()&&hash(readGuardrailConfiguration())===guardFingerprint&&unidadeAtualId()===unit&&receptionAuthority(actorId,actorSessionId,unit)===authority&&latest?.phone===contact.phone&&latest?.wa_numero_id===numeroId&&verifiedBinding(contact.id,numeroId)===binding&&hash(buildReviewedClaraPixRequest(orderId))===fingerprint;
   };
   if(!current()||claraArtworkSignalStatus(orderId)!=='ready')return {status:'blocked'};
   const messageId=uid('msg'), now=new Date().toISOString();

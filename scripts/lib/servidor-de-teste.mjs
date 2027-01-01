@@ -36,7 +36,9 @@ export async function startTestServer({ guardarTerminal = false, env = {}, perfi
     stdio: ['ignore', 'ignore', guardarTerminal ? 'pipe' : 'inherit'],
   });
   child.once('close', cleanup);
+  const closed=new Promise(resolve=>child.once('close',resolve));
   const stop = () => child.kill();
+  const stopAndWait=async()=>{if(child.exitCode===null&&child.signalCode===null)stop();await closed;};
   // Com guardarTerminal, o que o servidor escreve no stderr fica em `terminal()` (e continua aparecendo).
   let saida = '';
   if (guardarTerminal) {
@@ -93,5 +95,5 @@ export async function startTestServer({ guardarTerminal = false, env = {}, perfi
   // Resposta HTTP crua (para conferir cabeçalhos), com a sessão do admin.
   const raw = (p) => fetch(`${base}${p}`, { headers: { Cookie: api.cookies(), Origin: base } });
 
-  return { api, raw, base, stop, novoCliente, terminal };
+  return { api, raw, base, stop, stopAndWait, novoCliente, terminal };
 }
