@@ -495,6 +495,15 @@ async function replyWithReception(contactId,send,options){
     if(queued){aiPending.delete(key);queueMicrotask(()=>runBackground(()=>replyWithAi(queued.contactId,queued.text,queued.send,queued.options)));}
   }
 }
+function resolvedPickupAddressReview(contactId,session,pending,contact){
+  const address=getSetting('company_profile',{})?.pickupAddress;
+  if(session.purpose!=='mug_order_review'||!session.paused||!session.reviewRow||typeof address!=='string'||!address.trim()||(contact?.ai_paused_until||null)!==session.globalPause)return false;
+  if(!pending.length||pending[0].rowid!==session.reviewRow||pending.some(m=>!pickupAddressInquiry(m.body)||JSON.parse(m.meta_json||'{}').isolatedReceptionReady!==true||isCancellationRequest(m.body))||scopeReviewContinuation(pending).reason)return false;
+  const notes=db.prepare("SELECT rowid,meta_json FROM messages WHERE contact_id=? AND sender='note' AND rowid>? AND json_extract(meta_json,'$.isolatedReceptionSessionId')=? ORDER BY rowid").all(contactId,session.boundary,session.id);
+  if(notes.length!==1||notes[0].rowid<=session.reviewRow)return false;
+  const meta=JSON.parse(notes[0].meta_json||'{}');
+  return meta.internal===true&&meta.pickupAddressReview===true&&!meta.securityReview&&!meta.scopeReview&&!meta.claraCancellationReview&&!meta.claraOrderReview;
+}
 export async function resumeReceptionSession(contactId,numeroId,sessionId,verifyBinding,send){
   const binding=verifyBinding(contactId);
   const session=currentReceptionSession(contactId,numeroId,sessionId,binding,{allowPaused:true});
@@ -504,14 +513,15 @@ export async function resumeReceptionSession(contactId,numeroId,sessionId,verify
   const pending=receptionPending(contactId,session,numeroId);
   let excluded=session.excludedIds;
   let resumable=pending;
-  if(session.reviewRow){
+  const contact=db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(contactId);
+  const resolvedAddress=resolvedPickupAddressReview(contactId,session,pending,contact);
+  if(session.reviewRow&&!resolvedAddress){
     resumable=pending.filter(m=>m.rowid>session.reviewRow);
     const scope=scopeReviewContinuation(resumable);
     if(scope.reason||!scope.hasBusinessIntent||resumable.some(m=>isCancellationRequest(m.body))||resumable.some(m=>JSON.parse(m.meta_json||'{}').isolatedReceptionReady!==true))return {ok:false,reason:'Revisão humana exige nova mensagem comercial segura.'};
     const old=db.prepare("SELECT id FROM messages WHERE contact_id=? AND sender='client' AND rowid>? AND rowid<=? AND json_extract(meta_json,'$.isolatedReceptionSessionId')=?").all(contactId,session.boundary,session.reviewRow,session.id);
     excluded=[...new Set([...excluded,...old.map(m=>m.id)])];
   }else if(pending.some(m=>JSON.parse(m.meta_json||'{}').isolatedReceptionReady!==true)||scopeReviewContinuation(pending).reason||pending.some(m=>isCancellationRequest(m.body)))return {ok:false,reason:'Revisão da mensagem ainda pendente.'};
-  const contact=db.prepare('SELECT ai_paused_until FROM contacts WHERE id=?').get(contactId);
   if(!updateReceptionSession(contactId,numeroId,sessionId,binding,{paused:false,reviewRow:null,excludedIds:excluded,globalPause:contact?.ai_paused_until||null}))return {ok:false,reason:'Sessão alterada.'};
   if(!resumable.length)return {ok:true};
   const reply=await replyWithReception(contactId,send,{numeroId,reception:{id:sessionId,verifyBinding}});

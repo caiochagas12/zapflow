@@ -1,5 +1,6 @@
 // Ficha da empresa: em capítulos, com o crachá ao vivo do que os agentes vão ler.
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { CABECALHO_UNIDADE, unidadeDaAba } from '../lib/unidade-da-aba';
 import { Ban, Check, Plus, RotateCcw, X } from 'lucide-react';
 import type { CompanyProfile } from '../types';
 
@@ -230,4 +231,56 @@ export function FichaEmpresa({
       </div>
     </div>
   );
+}
+
+export function FichaEmpresaNaUnidade({ unitId, onToast, onSaved }: {
+  unitId: string;
+  onToast: (message: string) => void;
+  onSaved: () => Promise<void>;
+}) {
+  const [original, setOriginal] = useState<CompanyProfile>();
+  const [perfil, setPerfil] = useState<CompanyProfile>();
+  const [salvando, setSalvando] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    setOriginal(undefined);
+    setPerfil(undefined);
+    setError('');
+    fetch('/api/company-profile', { headers: { [CABECALHO_UNIDADE]: unitId }, signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error('Não foi possível carregar a ficha.');
+        return response.json() as Promise<CompanyProfile>;
+      }).then(value => {
+        if (!controller.signal.aborted) { setOriginal(value); setPerfil(value); }
+      }).catch(() => {
+        if (!controller.signal.aborted) setError('Não foi possível carregar a ficha.');
+      });
+    return () => controller.abort();
+  }, [unitId]);
+  const save = async () => {
+    const selected = unidadeDaAba();
+    if (!perfil || salvando || (selected && selected !== unitId)) return;
+    setSalvando(true);
+    setError('');
+    try {
+      const response = await fetch('/api/company-profile', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', [CABECALHO_UNIDADE]: unitId },
+        body: JSON.stringify(perfil)
+      });
+      const result = await response.json();
+      if (!response.ok || !result.companyProfile) throw new Error('Não foi possível confirmar a ficha.');
+      setOriginal(result.companyProfile);
+      setPerfil(result.companyProfile);
+      await onSaved();
+      onToast('Ficha da empresa salva.');
+    } catch {
+      setError('Não foi possível confirmar a ficha. Confira os dados antes de tentar novamente.');
+    } finally { setSalvando(false); }
+  };
+  return <section className="sys-section" aria-label="Ficha da empresa">
+    <h2>Ficha da empresa</h2>
+    {error && <p role="alert">{error}</p>}
+    {perfil && original ? <FichaEmpresa perfil={perfil} setPerfil={next => setPerfil(previous => previous ? (typeof next === "function" ? next(previous) : next) : previous)} original={original} salvando={salvando} onSalvar={() => void save()} /> : !error && <p role="status">Carregando ficha...</p>}
+  </section>;
 }

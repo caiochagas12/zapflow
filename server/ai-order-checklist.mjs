@@ -149,7 +149,8 @@ export function paymentSelectionFromText(raw) {
   if (original.includes('?') || isCardAcceptanceQuestion(original) || asksCatalogPrice(text)) return undefined;
   if (methods.length !== 1) return null;
   const explicit = /^(?:(?:eu )?(?:(?:prefiro|quero|vou(?: querer)?) (?:pagar |fazer )?|(?:pago|pagarei|escolho|opto) |pode ser |(?:o )?pagamento (?:vai ser|sera|e) ))?(?:(?:no|na|por|via|com|em|pelo|pela) )?(?:o |a )?(?:pix|cartao(?: de (?:credito|debito))?|credito|debito|dinheiro|transferencia)(?: mesmo)?(?: por favor)?$/.test(text);
-  return explicit ? methods[0][1] : undefined;
+  const directPixRequest = /^(?:(?:ta bom|ok|certo|beleza|perfeito) )?me (?:manda|envia|passa) (?:o )?pix(?: por favor)?$/.test(text);
+  return explicit || directPixRequest ? methods[0][1] : undefined;
 }
 
 export function paymentChoiceFromText(raw) {

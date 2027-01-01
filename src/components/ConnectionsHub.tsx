@@ -40,6 +40,7 @@ import {
 } from 'lucide-react';
 import { RegrasDeTrabalho } from './RegrasDeTrabalho';
 import { AjustesDaUnidade } from './AjustesDaUnidade';
+import { FichaEmpresaNaUnidade } from './FichaEmpresa';
 import { CalendarioECampos } from './CalendarioECampos';
 import type { BootstrapData } from '../types';
 import { AudioWave, EnergyBar, RingGauge } from './BentoWidgets';
@@ -171,6 +172,7 @@ type Props = {
   onPadraoSalvo?: () => void;
   subTab: SystemSubTab;
   showAttendant?: boolean;
+  companyProfileUnitId?: string;
   onSubTabChange: (next: SystemSubTab) => void;
   initialGroup?: string;
   data: BootstrapData;
@@ -246,6 +248,7 @@ export function ConnectionsHub({
   onPadraoSalvo,
   subTab,
   showAttendant,
+  companyProfileUnitId,
   onSubTabChange,
   initialGroup,
   data,
@@ -1590,6 +1593,7 @@ export function ConnectionsHub({
           }}
         />
       )}
+      {subTab === 'unidade' && !nivelEmpresa && companyProfileUnitId && <FichaEmpresaNaUnidade key={companyProfileUnitId} unitId={companyProfileUnitId} onToast={onToast} onSaved={refreshBootstrap} />}
       {subTab === 'regras' && <RegrasDeTrabalho onToast={onToast} />}
       {subTab === 'calendario-campos' && <CalendarioECampos onToast={onToast} />}
 

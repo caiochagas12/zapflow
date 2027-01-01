@@ -3164,6 +3164,7 @@ export default function App() {
             instagram={instagramScope||undefined}
             subTab={systemSubTab}
             showAttendant={canAttendant}
+            companyProfileUnitId={veFicha && !eu.verComo && eu.unidadeId === rede.unidadeAtual?.id ? eu.unidadeId : undefined}
             onSubTabChange={openSettings}
             initialGroup={systemGroup}
             data={data}
