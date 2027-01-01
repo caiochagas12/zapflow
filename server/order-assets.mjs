@@ -7,6 +7,7 @@ import { listOrderLines } from './order-lines.mjs';
 import { pode } from './permissoes.mjs';
 import { orderFinancialSummary } from './order-financial-workflow.mjs';
 import { recordClaraProductionNotice, recordReviewedClaraProductionNotice } from './clara-production-notice.mjs';
+import { recordClaraHomologationPixRequest } from './clara-pix-homologation.mjs';
 
 const ASSET_DIR = path.join(DATA_DIR, 'media', 'orders');
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -441,7 +442,7 @@ export function registerOrderAssetRoutes(app) {
     const now = new Date().toISOString(); db.exec('BEGIN'); try { db.prepare('UPDATE artwork_versions SET status = ? WHERE id = ?').run(status, v.id);
     const eventId=uid('artev');
     db.prepare('INSERT INTO artwork_events (id, artwork_version_id, action, actor, observations, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(eventId, v.id, action, actor(req), String(req.body?.observations || ''), now);
-    if(source!==undefined)db.prepare('INSERT INTO clara_artwork_approvals(version_id,event_id,operator_id,source) VALUES(?,?,?,?) ON CONFLICT(version_id) DO UPDATE SET event_id=excluded.event_id,operator_id=excluded.operator_id,source=excluded.source').run(v.id,eventId,req.authUser.id,source); if (status === 'approved') { recordClaraProductionNotice(req.params.id); recordReviewedClaraProductionNotice(req.params.id); } db.exec('COMMIT'); } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; } res.json({ ok: true, artwork: db.prepare('SELECT * FROM artwork_versions WHERE id = ?').get(v.id) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
+    if(source!==undefined)db.prepare('INSERT INTO clara_artwork_approvals(version_id,event_id,operator_id,source) VALUES(?,?,?,?) ON CONFLICT(version_id) DO UPDATE SET event_id=excluded.event_id,operator_id=excluded.operator_id,source=excluded.source').run(v.id,eventId,req.authUser.id,source); if (status === 'approved') { recordClaraHomologationPixRequest(req.params.id); recordClaraProductionNotice(req.params.id); recordReviewedClaraProductionNotice(req.params.id); } db.exec('COMMIT'); } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; } res.json({ ok: true, artwork: db.prepare('SELECT * FROM artwork_versions WHERE id = ?').get(v.id) }); } catch (err) { res.status(err.statusCode || 400).json({ ok: false, error: err.message }); } });
   app.get('/api/proposals/:id/documents/quotation', (req, res) => {
     try {
       const pdf = proposalPdf(req.params.id, { includeValues: req.authType !== 'session' || req.permissoes?.verValores !== false });

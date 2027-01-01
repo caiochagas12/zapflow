@@ -3,6 +3,7 @@ import { ehDono } from './rede.mjs';
 import { claraHomologationAllowed } from './clara-order-runtime.mjs';
 import { createFinancialEntry, registerEntryPayment } from './finance-v3.mjs';
 import { criarAviso } from './avisos.mjs';
+import { approvedClaraArtwork } from './order-assets.mjs';
 import { recordClaraProductionNotice, claraNoticeSummary } from './clara-production-notice.mjs';
 import { asaasSandboxConfig, verifySandboxCustomer, createSandboxPayment, findSandboxPayment, getSandboxPayment, getSandboxPixQr, confirmSandboxPayment, checkedSandboxPayment } from './asaas-sandbox.mjs';
 
@@ -40,6 +41,7 @@ function intentFor(orderId) {
 function view(intent) {
   if (!intent) return null;
   const result = { billingType: intent.billing_type, capturedAt: intent.captured_at, provider: intent.provider, reference: intent.reference, status: intent.status, amountCents: intent.amount_cents, confirmedAt: intent.confirmed_at, deadlineHours: intent.deadline_hours };
+  if (intent.billing_type === 'PIX') result.artworkPending = intent.status === 'pending' && !approvedClaraArtwork(intent.order_id);
   if (intent.billing_type === 'CREDIT_CARD') Object.assign(result, {
     netReceivedCents: intent.settled_net_cents, feeCents: intent.settled_net_cents === null ? null : intent.amount_cents - intent.settled_net_cents
   });
@@ -64,7 +66,12 @@ function originalOrder(orderId, captured = false) {
   return { order, entry, total, deposit };
 }
 
+function assertPendingArtwork(intent) {
+  if (intent.billing_type === 'PIX' && intent.status === 'pending' && !approvedClaraArtwork(intent.order_id)) fail('Aprovação humana da arte vigente é obrigatória antes de solicitar o Pix.');
+}
+
 function assertIntentOriginal(intent) {
+  assertPendingArtwork(intent);
   const data = originalOrder(intent.order_id, Boolean(intent.captured_at));
   if (data.entry.id !== intent.entry_id || data.total !== intent.total_cents || data.deposit !== intent.amount_cents) fail('Condições do pedido divergentes; revisão humana necessária.');
   if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND created_at>=? AND json_extract(meta_json,'$.claraCancellationReview')=1").get(data.order.contact_id, intent.created_at)) fail('Cancelamento em revisão humana.');
@@ -92,7 +99,25 @@ export function claraPixRequestText(orderId) {
   const intent = readClaraPixIntent(orderId);
   if (!intent) return '';
   if (intent.billingType === 'CREDIT_CARD') return 'Sinal no cartão de crédito de ' + money(intent.amountCents) + ' aguardando link de pagamento. Não envie dados de cartão pela conversa.';
-  return 'Sinal Pix de ' + money(intent.amountCents) + ' aguardando pagamento.';
+  return intent.status==='pending' && !intent.artworkPending ? 'Sinal Pix de ' + money(intent.amountCents) + ' aguardando pagamento.' : '';
+}
+
+// Local homologation only. Explicit artwork approval persists before this note;
+// the intent is bookkeeping and no provider or transport is invoked here.
+export function recordClaraHomologationPixRequest(orderId) {
+  if (!claraPixEnabled()) return false;
+  const intent=intentFor(orderId);
+  if (!intent||intent.billing_type!=='PIX'||intent.status!=='pending'||intent.provider!==providerMode()) return false;
+  let state;
+  try { state=assertIntentOriginal(intent); } catch { return false; }
+  if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraHomologationPixRequest')=1 AND json_extract(meta_json,'$.orderId')=?").get(state.order.contact_id,orderId)) return false;
+  const text=claraPixRequestText(orderId);
+  if (!text) return false;
+  const now=nowISO();
+  db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)")
+    .run(uid('msg'),state.order.contact_id,text,JSON.stringify({simulated:true,claraHomologationReply:true,claraHomologationPixRequest:true,orderId}),now);
+  db.prepare('UPDATE contacts SET last_message_at=? WHERE id=?').run(now,state.order.contact_id);
+  return true;
 }
 
 function reconcileCardFee(intent, netCents, actor) {
@@ -197,6 +222,7 @@ function requireSandbox(orderId) {
   const intent = intentFor(orderId);
   if (!intent) fail('Cobrança não encontrada.', 404);
   if (intent.provider !== 'asaas_sandbox') fail('Cobrança não pertence ao Asaas Sandbox.');
+  assertPendingArtwork(intent);
   if (intent.billing_type === 'CREDIT_CARD' && !cardEnabled()) fail('Cartão Sandbox desativado.', 403);
   if (intent.provider_customer && intent.provider_customer !== config.customerId) fail('Cliente Sandbox divergente.');
   return { intent, config };

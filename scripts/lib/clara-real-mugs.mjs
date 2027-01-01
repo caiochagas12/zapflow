@@ -75,10 +75,12 @@ export async function runMugs({unit,principal,other,setupContact,textTurn,photo,
     assert.equal(snap(unit).orders.length,baseline.orders.length+1);
     assert.equal(o.deposit_required_cents,deposit);
     assert.equal(o.logistics_state,'retirada');
-    assert.match(confirmation.answer,/aguardando pagamento/i);
+    assert.doesNotMatch(confirmation.answer,/aguardando pagamento/i);
     const pending=(await financial(o.id)).json;
     assert.equal(pending.claraPix.amountCents,deposit);
     assert.equal(pending.claraPix.status,'pending');
+    assert.equal(pending.claraPix.artworkPending,true);
+    assert.equal((await simulate(o.id)).status,409);
     assert.equal(pending.receivedCents,0);
     assert.equal(pending.depositOutstandingCents,deposit);
     const lines=snap(unit).order_lines.filter(l=>l.order_id===o.id);
@@ -93,6 +95,12 @@ export async function runMugs({unit,principal,other,setupContact,textTurn,photo,
     assert.equal((await financial(o.id)).json.depositOutstandingCents,deposit);
     assert.throws(()=>naUnidade(unit,()=>assertProductionAuthorized(o.id,'em_producao')),/sinal/i);
     assert.deepEqual(snap(unit),beforeUnverified,'mensagem do cliente não altera pagamento, produção ou aviso');
+    const readyAttachment=snap(unit).order_attachments.find(a=>a.order_id===o.id);
+    const readyVersion=await api('/api/orders/'+o.id+'/lines/'+lines[0].id+'/artwork-versions',{unit,method:'POST',body:{attachmentId:readyAttachment.id}});
+    assert.equal(readyVersion.status,201);
+    assert.equal((await api('/api/orders/'+o.id+'/artwork/'+readyVersion.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved',approvalSource:'supplied_ready'}})).status,200);
+    assert.equal((await financial(o.id)).json.claraPix.artworkPending,false);
+    assert.equal(messages(id,'ai').filter(m=>JSON.parse(m.meta_json).claraHomologationPixRequest===true).length,1);
     const confirmed=await simulate(o.id);
     assert.equal(confirmed.status,200,JSON.stringify(confirmed.json));
     assert.equal(confirmed.json.receivedCents,deposit);
@@ -113,12 +121,12 @@ export async function runMugs({unit,principal,other,setupContact,textTurn,photo,
     assert.equal(snap(unit).orders.length,baseline.orders.length+1,'aceite repetido não duplica pedido');
     if(plan?.production){
       const move=()=>api('/api/kanban/move',{unit,method:'POST',body:{board:'operational',entityId:o.id,toStage:'em_producao',override:true,overrideReason:'EVAL Pix confirmado'}});
-      const blockedByArt=await move();
-      assert.equal(blockedByArt.status,409);assert.match(blockedByArt.json.error,/arte/i);
       const attachment=snap(unit).order_attachments.find(a=>a.order_id===o.id);
       const version=await api('/api/orders/'+o.id+'/lines/'+lines[0].id+'/artwork-versions',{unit,method:'POST',body:{attachmentId:attachment.id}});
       assert.equal(version.status,201);
-      assert.equal((await api('/api/orders/'+o.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);
+      const blockedByArt=await move();
+      assert.equal(blockedByArt.status,409);assert.match(blockedByArt.json.error,/arte/i);
+      assert.equal((await api('/api/orders/'+o.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved',approvalSource:'customer_approved'}})).status,200);
       assert.equal((await move()).status,200);
       assert.equal(order(id).op_stage,'em_producao');
       assert.equal((await financial(o.id)).json.receivedCents,deposit);

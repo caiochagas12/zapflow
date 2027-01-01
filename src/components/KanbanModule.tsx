@@ -1585,7 +1585,7 @@ export function KanbanModule({
                 <div key={blocker.id}><span>{blocker.reason}</span> {view === 'kanban' && <button type="button" className="btn" disabled={assetBusy} onClick={() => void productionMutation(`/api/production/blockers/${blocker.id}`, 'PATCH', {})}>Resolver bloqueio</button>}</div>
               ))}
             </section>
-            <div hidden={activeOrderTab !== 'Financeiro'}><OrderFinancialPanel key={assetOrder.id} orderId={assetOrder.id} /></div>
+            <div hidden={activeOrderTab !== 'Financeiro'}><OrderFinancialPanel key={assetOrder.id} orderId={assetOrder.id} active={activeOrderTab === 'Financeiro'} /></div>
             <section hidden={activeOrderTab !== 'Arquivos e arte'} className="kb-order-assets" aria-label="Arquivos e arte">
               <h3>Arquivos e arte</h3>
               <div className="kb-order-assets-controls">
