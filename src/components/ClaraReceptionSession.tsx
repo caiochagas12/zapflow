@@ -7,8 +7,9 @@ export function canManageClaraPilot(eu: EstadoEu, unitId: string | undefined) {
 }
 
 type Action = 'authorize' | 'start' | 'reset' | 'pause' | 'resume' | 'revoke';
-type Session = { id: string; status: 'active' | 'paused' | 'expired' | 'revoked' | 'inactive'; expiresAt: string; reviewRequired: boolean };
-type SessionState = { eligible: boolean; authorized: boolean; canStart: boolean; authorizedUntil: string | null; session: Session | null };
+type Purpose = 'reception' | 'mug_order_review';
+type Session = { purpose?: Purpose; id: string; status: 'active' | 'paused' | 'expired' | 'revoked' | 'inactive'; expiresAt: string; reviewRequired: boolean };
+type SessionState = { grantedPurpose?: Purpose; eligible: boolean; authorized: boolean; canStart: boolean; authorizedUntil: string | null; session: Session | null };
 
 const ACTIONS: Record<Action, { label: string; description: string }> = {
   authorize: { label: 'Autorizar este contato', description: 'Autoriza somente este contato verificado, por até 15 minutos. Não inicia a Clara nem ativa respostas automáticas gerais.' },
@@ -44,8 +45,8 @@ function availableActions(state: SessionState): Action[] {
 function actionConfirmed(action: Action, before: SessionState, after: SessionState) {
   const old = before.session, next = after.session;
   if (action === 'authorize') return after.authorized && !!after.authorizedUntil && (!next || (next.id === old?.id && next.status === old.status));
-  if (action === 'start') return after.authorized && !!next && next.id !== old?.id && (next.status === 'active' || next.status === 'paused');
-  if (action === 'reset') return after.authorized && !!old && !!next && next.id !== old.id && next.expiresAt === old.expiresAt && (next.status === 'active' || next.status === 'paused');
+  if (action === 'start') return after.authorized && !!next && (next.purpose || 'reception') === (before.grantedPurpose || 'reception') && next.id !== old?.id && (next.status === 'active' || next.status === 'paused');
+  if (action === 'reset') return after.authorized && !!old && !!next && (next.purpose || 'reception') === (old.purpose || 'reception') && next.id !== old.id && next.expiresAt === old.expiresAt && (next.status === 'active' || next.status === 'paused');
   if (action === 'pause' || action === 'resume') return after.authorized && !!old && next?.id === old.id && next.expiresAt === old.expiresAt && next.status === (action === 'pause' ? 'paused' : 'active');
   return !after.authorized && (!next || !['active', 'paused'].includes(next.status));
 }
@@ -62,6 +63,7 @@ export function ClaraReceptionSession({ contactId, contactName, numeroId, unitId
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [purpose, setPurpose] = useState<Purpose>('reception');
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const mounted = useRef(false);
@@ -117,7 +119,7 @@ export function ClaraReceptionSession({ contactId, contactName, numeroId, unitId
     const currentAction = action;
     let accepted = false;
     try {
-      const body = { action: currentAction, numeroId, ...(state.session?.id && currentAction !== 'authorize' && currentAction !== 'start' ? { sessionId: state.session.id } : {}) };
+      const body = { action: currentAction, numeroId, ...(currentAction === 'authorize' && purpose === 'mug_order_review' ? { purpose } : {}), ...(state.session?.id && currentAction !== 'authorize' && currentAction !== 'start' ? { sessionId: state.session.id } : {}) };
       const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', [CABECALHO_UNIDADE]: unitId }, body: JSON.stringify(body) });
       if (!mounted.current) return;
       if (!response.ok) {
@@ -128,7 +130,7 @@ export function ClaraReceptionSession({ contactId, contactName, numeroId, unitId
       accepted = true;
       const next = await read();
       if (!mounted.current) return;
-      if (!actionConfirmed(currentAction,state,next)) {
+      if (!actionConfirmed(currentAction,state,next) || (currentAction === 'authorize' && (next.grantedPurpose || 'reception') !== purpose)) {
         setState(null);
         setError('O servidor não confirmou o estado esperado. Consulte a autorização novamente.');
         return;
@@ -152,18 +154,26 @@ export function ClaraReceptionSession({ contactId, contactName, numeroId, unitId
   const actions = state ? availableActions(state) : [];
   return (
     <section className="atlas-clara-test-session" aria-label="Recepção isolada da Clara">
-      <strong>Recepção isolada</strong>
+      <strong>{state?.grantedPurpose === 'mug_order_review' ? 'Piloto comercial privado' : 'Recepção isolada'}</strong>
       {state && <p role="status">{state.session ? STATUS[state.session.status] : state.authorized ? 'Contato autorizado' : 'Contato não autorizado'}{state.session?.reviewRequired ? ' · Revisão humana necessária' : ''}{deadline(state.session?.expiresAt || state.authorizedUntil) ? ' · Até ' + deadline(state.session?.expiresAt || state.authorizedUntil) : ''}</p>}
       {notice && <p role="status">{notice}</p>}
       {!action && error && <p role="alert">{error}</p>}
       <div className="atlas-clara-test-actions">
-        {actions.map(a => <button key={a} type="button" className="btn btn-quieto" disabled={busy || !!action} onClick={() => { setError(''); setNotice(''); setAction(a); }}>{ACTIONS[a].label}</button>)}
+        {actions.map(a => <button key={a} type="button" className="btn btn-quieto" disabled={busy || !!action} onClick={() => { setError(''); setNotice(''); setPurpose('reception'); setAction(a); }}>{ACTIONS[a].label}</button>)}
         {!state && <button type="button" className="btn btn-quieto" disabled={busy || !!action} onClick={() => void refresh()}>Consultar estado</button>}
       </div>
       {action && (
         <dialog ref={dialog} className="atlas-clara-test-dialog" aria-labelledby="clara-test-dialog-title" aria-describedby="clara-test-dialog-description" aria-busy={busy} onCancel={event => { event.preventDefault(); close(); }}>
           <h3 id="clara-test-dialog-title">{ACTIONS[action].label}?</h3>
           <p id="clara-test-dialog-description"><strong>{contactName}</strong> — {ACTIONS[action].description}</p>
+          {action === 'authorize' && <label>
+            Finalidade
+            <select value={purpose} disabled={busy} onChange={event=>setPurpose(event.target.value as Purpose)}>
+              <option value="reception">Somente recepção</option>
+              <option value="mug_order_review">Canecas e pedido sob revisão humana</option>
+            </select>
+            {purpose === 'mug_order_review' && <p>O piloto poderá preparar um pedido para aprovação humana. Não ativa respostas gerais, não registra pedido sem aprovação e não confirma pagamento.</p>}
+          </label>}
           {error && <p role="alert">{error}</p>}
           <div className="atlas-clara-test-actions">
             <button ref={cancel} type="button" className="btn btn-quieto" disabled={busy} onClick={close}>Cancelar</button>

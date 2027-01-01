@@ -1,5 +1,5 @@
 import { db, getSetting, uid, unidadeAtualId } from './db.mjs';
-import { claraPilotMode, numberAutomationAllowed } from './clara-pilot.mjs';
+import { claraPilotMode, numberAutomationAllowed, privateCommercialReviewAuthority, invalidateReceptionGrant } from './clara-pilot.mjs';
 import { isConfirmationReply, orderConfirmationData, orderPixDiscountCents, mugDeadlineHours, knownCardAcceptanceReply, configuredPixDiscount, paymentChoiceFromText, pickupAddressInquiry } from './ai-order-checklist.mjs';
 import { getProductDetailed, computeProductionCapacity } from './catalog-v3.mjs';
 import { listOrderLines, normalizeOrderItems } from './order-lines.mjs';
@@ -62,15 +62,15 @@ export function validateCurrentMugQuote(quote, profile) {
   return product;
 }
 
-export function mugQuote(contactId, products, customers, profile, summary, excluded, homologation = false) {
+export function mugQuote(contactId, products, customers, profile, summary, excluded, homologation = false, receptionSession = null) {
   const quote = orderConfirmationData(products, customers, profile);
   if (!quote.payment || quote.text !== summary || quote.items?.length !== 1) return { review: true };
   const product = products.find(p => p.id === quote.items[0].product_id);
   if (!/\bcanecas?\b/i.test(product?.name)) return { review: true };
-  const turns = db.prepare(`SELECT id, body, meta_json FROM messages WHERE contact_id=? AND sender='client'
+  const turns = (receptionSession?db.prepare(`SELECT id,body,meta_json FROM messages WHERE contact_id=? AND sender='client' AND rowid>? AND rowid<=? AND json_extract(meta_json,'$.isolatedReceptionSessionId')=? AND json_extract(meta_json,'$.isolatedReceptionReady')=1 ORDER BY rowid`).all(contactId,receptionSession.boundary,receptionSession.sourceRow,receptionSession.id):db.prepare(`SELECT id, body, meta_json FROM messages WHERE contact_id=? AND sender='client' AND json_extract(meta_json,'$.isolatedReceptionSessionId') IS NULL
     AND rowid > COALESCE((SELECT MAX(rowid) FROM messages WHERE contact_id=? AND
     ((sender='human' AND (json_extract(meta_json,'$.sent') IS NOT 0 OR json_extract(meta_json,'$.ambiguous')=1)) OR json_extract(meta_json,'$.orderClosingHandoff')=1 OR json_extract(meta_json,'$.securityBlocked')=1 OR (json_extract(meta_json,'$.claraReview')=1 AND json_extract(meta_json,'$.pickupAddressReviewResolved') IS NOT 1))),0)
-    ORDER BY rowid`).all(contactId, contactId).filter(m => !excluded.includes(m.id));
+    ORDER BY rowid`).all(contactId, contactId)).filter(m => !excluded.includes(m.id));
   if (!turns.some(m => /\bcanecas?\b/i.test(m.body))) return { review: true };
   const start = turns.findIndex(m => /\b(?:canecas?|arte|estampa|ilustração|desenho|ideia|personalização|layout|logo)\b/i.test(m.body) || JSON.parse(m.meta_json || '{}').imageUrl);
   const messages = turns.slice(start);
@@ -119,7 +119,7 @@ function persistConfirmedMugOrder(contact,message,quote,now,onRollback,homologat
 }
 
 const invalidReview = (message,statusCode=409)=>Object.assign(new Error(message),{statusCode});
-export function decideClaraOrderReview(contactId,noteId,action,actor) {
+export function decideClaraOrderReview(contactId,noteId,action,actor,privateAuthority=null) {
   if (!actor || !['approve','reject'].includes(action)) throw invalidReview('Decisao invalida.',400);
   const cleanup = [];
   db.exec('BEGIN IMMEDIATE');
@@ -130,31 +130,35 @@ export function decideClaraOrderReview(contactId,noteId,action,actor) {
     const review=meta.claraOrderReview;
     if (!contact || !review) throw invalidReview('Revisao nao encontrada.',404);
     if (meta.claraOrderDecision) {
+      if(review.privateSessionId&&meta.claraOrderDecision.actor!==actor)throw invalidReview('Revisao pertence a outro operador.',403);
       if (meta.claraOrderDecision.action!==action) throw invalidReview('Revisao ja decidida.');
       const orderId=meta.claraOrderDecision.orderId||null;
       if (orderId && !db.prepare('SELECT 1 FROM orders WHERE id=? AND contact_id=? AND client_request_id=?').get(orderId,contactId,'clara_'+review.summaryId)) throw invalidReview('Pedido anterior nao encontrado.');
       db.exec('COMMIT');return {orderId,deduplicated:true};
     }
+    const privateScope=review.privateSessionId?privateCommercialReviewAuthority(contactId,review.numeroId,review.privateSessionId,privateAuthority?.binding,actor,privateAuthority?.actorSessionId):null;
+    if(review.privateSessionId&&!privateScope)throw invalidReview('Sessao comercial privada indisponivel.');
     let orderId=null;
     const now=new Date().toISOString();
     if (action==='approve') {
-      if (claraHomologationUnitSelected() || claraPilotMode(review.numeroId)!=='order_review' || contact.wa_numero_id!==review.numeroId || !numberAutomationAllowed(contactId,review.numeroId)) throw invalidReview('Modo de pedido sob revisao indisponivel.');
+      if (claraHomologationUnitSelected() || contact.wa_numero_id!==review.numeroId || (!privateScope&&(claraPilotMode(review.numeroId)!=='order_review'||!numberAutomationAllowed(contactId,review.numeroId)))) throw invalidReview('Modo de pedido sob revisao indisponivel.');
       const read=id=>db.prepare('SELECT rowid,* FROM messages WHERE id=? AND contact_id=?').get(id,contactId);
-      const summary=read(review.summaryId),confirmation=read(review.confirmationId),handoff=read(meta.relatedMessageId);
+      const summary=read(review.summaryId),confirmation=read(review.confirmationId),handoff=privateScope?null:read(meta.relatedMessageId);
       const sm=JSON.parse(summary?.meta_json||'{}'), cm=JSON.parse(confirmation?.meta_json||'{}'), hm=JSON.parse(handoff?.meta_json||'{}');
       const quote=sm.claraQuote;
-      if (!summary || !confirmation || !handoff || summary.sender!=='ai' || confirmation.sender!=='client' || handoff.sender!=='ai' || !(summary.rowid<confirmation.rowid && confirmation.rowid<handoff.rowid && handoff.rowid<note.rowid) || !quote || quote.homologation || quote.pilotNumeroId!==review.numeroId || summary.body!==quote.text || sm.sent!==true || sm.ambiguous || sm.simulated || hm.sent!==true || hm.ambiguous || hm.simulated || cm.simulated || !isConfirmationReply(confirmation.body) || cm.numeroId!==review.numeroId) throw invalidReview('Resumo, aceite ou entrega sem confirmacao verificavel.');
-      if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender IN ('ai','human','client') AND id NOT IN (?,?) LIMIT 1").get(contactId,summary.rowid,confirmation.id,handoff.id)) throw invalidReview('A conversa mudou; confira novo aceite.');
-      if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender='note' AND (json_extract(meta_json,'$.claraCancellationReview')=1 OR json_extract(meta_json,'$.claraReview')=1 OR json_extract(meta_json,'$.scopeReview')=1) LIMIT 1").get(contactId,summary.rowid)) throw invalidReview('Revisao posterior impede registro.');
+      if (!summary || !confirmation || summary.sender!=='ai' || confirmation.sender!=='client' || !(summary.rowid<confirmation.rowid && confirmation.rowid<note.rowid) || !quote || quote.homologation || quote.pilotNumeroId!==review.numeroId || summary.body!==quote.text || sm.sent!==true || sm.ambiguous || sm.simulated || cm.simulated || !isConfirmationReply(confirmation.body) || cm.numeroId!==review.numeroId || (privateScope?!(quote.privateSessionId===review.privateSessionId&&sm.isolatedReceptionSessionId===review.privateSessionId&&cm.isolatedReceptionSessionId===review.privateSessionId&&cm.isolatedReceptionReady===true&&meta.isolatedReceptionSessionId===review.privateSessionId&&privateScope.boundary<summary.rowid&&privateScope.reviewRow===confirmation.rowid):(!handoff||handoff.sender!=='ai'||!(confirmation.rowid<handoff.rowid&&handoff.rowid<note.rowid)||hm.sent!==true||hm.ambiguous||hm.simulated))) throw invalidReview('Resumo, aceite ou entrega sem confirmacao verificavel.');
+      if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender IN ('ai','human','client') AND id NOT IN (?,?) LIMIT 1").get(contactId,summary.rowid,confirmation.id,handoff?.id||confirmation.id)) throw invalidReview('A conversa mudou; confira novo aceite.');
+      if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender='note' AND id<>? AND (json_extract(meta_json,'$.claraCancellationReview')=1 OR json_extract(meta_json,'$.claraReview')=1 OR json_extract(meta_json,'$.scopeReview')=1 OR json_extract(meta_json,'$.securityReview')=1 OR json_extract(meta_json,'$.isolatedReceptionSessionId')=?) LIMIT 1").get(contactId,summary.rowid,note.id,review.privateSessionId||'')) throw invalidReview('Revisao posterior impede registro.');
       if (db.prepare('SELECT 1 FROM orders WHERE client_request_id=?').get('clara_'+summary.id)) throw invalidReview('Resumo ja vinculado a pedido.');
       if (db.prepare('SELECT 1 FROM orders WHERE contact_id=? AND created_at>=?').get(contactId,summary.created_at)) throw invalidReview('Existe pedido posterior para este contato; confira antes de registrar.');
       orderId=persistConfirmedMugOrder(contact,summary,quote,now,cleanup,false,actor);
     }
-    db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);
+    if(privateScope)invalidateReceptionGrant(review.numeroId);
+    else db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);
     meta.claraOrderDecision={action,actor,at:now,orderId};
     if(orderId) meta.orderId=orderId;
     db.prepare("UPDATE messages SET meta_json=json_patch(meta_json,?) WHERE id=? AND contact_id=? AND sender='ai'")
-      .run(JSON.stringify({orderReviewBoundary:true,...(orderId?{orderId}:{})}),meta.relatedMessageId,contactId);
+      .run(JSON.stringify({orderReviewBoundary:true,...(orderId?{orderId}:{})}),privateScope?review.summaryId:meta.relatedMessageId,contactId);
     db.prepare('UPDATE messages SET body=?,meta_json=? WHERE id=? AND contact_id=?').run(action==='approve'?'Pedido registrado por operador; sinal pendente.':'Registro recusado pelo operador; atendimento continua humano.',JSON.stringify(meta),note.id,contactId);
     if (orderId) recordClaraOrderRegisteredNotice(orderId);
     db.exec('COMMIT');return {orderId,deduplicated:false};

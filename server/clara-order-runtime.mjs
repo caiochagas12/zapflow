@@ -62,10 +62,9 @@ export function readClaraOrderRuntime(contactId) {
   try { return { productId: row.product_id, ...JSON.parse(row.state_json), updatedAt: row.updated_at }; } catch { return null; }
 }
 
-export function updateClaraOrderRuntime(contactId, { product, products = [product], customerMessages = [], currentText = '', currentMessageId = null, currentImage = false, awaitingConfirmation = false, priorAi = '' } = {}) {
+export function computeClaraOrderRuntime(existing, { product, products = [product], customerMessages = [], currentText = '', currentMessageId = null, currentImage = false, awaitingConfirmation = false, priorAi = '' } = {}) {
   const body = String(currentText || '');
   const normalized = normalize(body);
-  const existing = readClaraOrderRuntime(contactId);
   const isMug = /\bcanecas?\b/.test(normalized) || /caneca/i.test(product?.name || '');
   if (!isMug || !product?.id) return null;
   const currentOtherProduct = (customerMessages || []).some((m) => {
@@ -100,9 +99,15 @@ export function updateClaraOrderRuntime(contactId, { product, products = [produc
   if (correctingSummary && state.quantity && state.payment && state.artwork?.received) state.phase = 'awaiting_confirmation';
   if (/^\s*(?:sim(?:,? confirmo)?|isso (?:mesmo|msm)|confirmo|correto|pode confirmar)[.!\s]*$/i.test(body) && state.phase === 'awaiting_confirmation') state.phase = 'confirmed';
   if (/^\s*n(?:ão|ao)\b/i.test(body) && state.phase === 'awaiting_confirmation') state.phase = 'collecting';
-  const updatedAt = new Date().toISOString();
+  return { productId: product.id, ...state, updatedAt: new Date().toISOString() };
+}
+
+export function updateClaraOrderRuntime(contactId, options) {
+  const result=computeClaraOrderRuntime(readClaraOrderRuntime(contactId),options);
+  if(!result)return null;
+  const {productId,updatedAt,...state}=result;
   db.prepare(`INSERT INTO clara_order_runtime (contact_id, product_id, state_json, updated_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(contact_id) DO UPDATE SET product_id=excluded.product_id, state_json=excluded.state_json, updated_at=excluded.updated_at`)
-    .run(contactId, product.id, JSON.stringify(state), updatedAt);
-  return { productId: product.id, ...state, updatedAt };
+    .run(contactId, productId, JSON.stringify(state), updatedAt);
+  return result;
 }
