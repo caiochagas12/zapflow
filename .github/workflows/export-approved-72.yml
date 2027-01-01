@@ -1,0 +1,128 @@
+# One-off approved #72 image export. Do not merge this workflow into main.
+name: Export approved #72 image
+
+on:
+  pull_request:
+    paths: ['.github/workflows/export-approved-72.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  export-approved-72:
+    if: github.repository == 'caiochagas12/zapflow' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ci/export-approved-72-image-20270101' && github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SOURCE_REVISION: d6da6917ae8354a7a2b4f59f20b491e5871a15eb
+      SOURCE_TREE: 8c8dd7e96bd4c0e99ca030e68fdad412b2547053
+      SOURCE_LOCK: b57683f104e2705b2eca247eae4205a2f5d206ae
+      BASE_DIGEST: sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+      BASE_IMAGE: node:24-bookworm-slim
+      IMAGE_TAG: zapflow:approved-d6da691
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, same pin as Docker CI
+        with:
+          ref: d6da6917ae8354a7a2b4f59f20b491e5871a15eb
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify approved source and archive clean context
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test "$(git rev-parse HEAD:package-lock.json)" = "$SOURCE_LOCK"
+          test -z "$(git status --porcelain)"
+          git ls-tree -r --name-only HEAD > "$RUNNER_TEMP/approved-source-files.txt"
+          if grep -Eiq '(^|/)(\.env($|\.)|data/|node_modules/|.*\.(sqlite|db|pem|key|p12|pfx)$|credentials\.json$|secrets?\.json$)' "$RUNNER_TEMP/approved-source-files.txt"; then
+            echo 'Unexpected private-data filename in source; export denied' >&2
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/approved-source"
+          git archive --format=tar "$SOURCE_REVISION" > "$RUNNER_TEMP/approved-source.tar"
+          tar -xf "$RUNNER_TEMP/approved-source.tar" -C "$RUNNER_TEMP/approved-source"
+          test ! -e "$RUNNER_TEMP/approved-source/.git"
+          test ! -e "$RUNNER_TEMP/approved-source/node_modules"
+          test ! -e "$RUNNER_TEMP/approved-source/data"
+
+      - name: Build official Dockerfile from approved archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Resolve only the already reviewed official base digest; no SSH or secret mounts.
+          docker pull "$BASE_IMAGE@$BASE_DIGEST"
+          docker tag "$BASE_IMAGE@$BASE_DIGEST" "$BASE_IMAGE"
+          docker build --pull=false --progress=plain \
+            --label "org.opencontainers.image.revision=$SOURCE_REVISION" \
+            --label "org.opencontainers.image.source.tree=$SOURCE_TREE" \
+            --label "org.opencontainers.image.source.lock=$SOURCE_LOCK" \
+            --tag "$IMAGE_TAG" "$RUNNER_TEMP/approved-source" 2>&1 | tee "$RUNNER_TEMP/approved-build.log"
+          actual_base=$(grep -Eo 'node:24-bookworm-slim@sha256:[0-9a-f]{64}' "$RUNNER_TEMP/approved-build.log" | sort -u)
+          test "$actual_base" = "$BASE_IMAGE@$BASE_DIGEST"
+          test "$(docker image inspect "$IMAGE_TAG" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$SOURCE_REVISION"
+          test "$(docker image inspect "$IMAGE_TAG" --format '{{index .Config.Labels "org.opencontainers.image.source.tree"}}')" = "$SOURCE_TREE"
+          test "$(docker image inspect "$IMAGE_TAG" --format '{{index .Config.Labels "org.opencontainers.image.source.lock"}}')" = "$SOURCE_LOCK"
+
+      - name: Verify synthetic service and restart without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="approved-export-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          trap 'docker rm -fv "$name" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$name" --network none --no-healthcheck \
+            -e HOST=127.0.0.1 -e PORT=49100 -e ZAPFLOW_SEED_EXAMPLES=0 "$IMAGE_TAG" >/dev/null
+          healthy() {
+            for i in $(seq 1 30); do
+              if docker exec "$name" node -e 'Promise.all([fetch("http://127.0.0.1:49100/api/auth/status").then(async r=>r.ok&&typeof (await r.json()).initialized==="boolean"),fetch("http://127.0.0.1:49100/").then(async r=>r.ok&&(await r.text()).includes("<div id=\"root\">"))]).then(v=>process.exit(v.every(Boolean)?0:1)).catch(()=>process.exit(1))' >/dev/null 2>&1; then return 0; fi
+              sleep 2
+            done
+            return 1
+          }
+          healthy
+          docker exec "$name" test -f /app/data/crm.sqlite
+          docker exec "$name" node -e 'const assert=require("node:assert/strict");assert.equal(require("ws/package.json").version,"8.23.4");assert.equal(require("axios/package.json").version,"1.22.0")'
+          docker stop -t 40 "$name" >/dev/null
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$name")" = 0
+          docker logs "$name" > "$RUNNER_TEMP/approved-smoke.log" 2>&1
+          grep -q '\[shutdown\] concluído' "$RUNNER_TEMP/approved-smoke.log"
+          docker start "$name" >/dev/null
+          healthy
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,size=256m \
+            --mount "type=bind,source=$RUNNER_TEMP/approved-source/scripts/test-shutdown-http.mjs,target=/app/scripts/test-shutdown-http.mjs,readonly" \
+            --entrypoint node "$IMAGE_TAG" /app/scripts/test-shutdown-http.mjs
+          echo 'APPROVED_IMAGE_OFFLINE_SMOKE_PASS'
+
+      - name: Export image only and record provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/approved-image-export"
+          mkdir "$output"
+          image_id=$(docker image inspect "$IMAGE_TAG" --format '{{.Id}}')
+          test "$image_id" != ''
+          docker save --output "$output/zapflow.tar" "$IMAGE_TAG"
+          cd "$output"
+          sha256sum zapflow.tar > image.sha256
+          sha256sum -c image.sha256
+          tar_sha=$(cut -d ' ' -f1 image.sha256)
+          archive_sha=$(sha256sum "$RUNNER_TEMP/approved-source.tar" | cut -d ' ' -f1)
+          jq -n --arg source_revision "$SOURCE_REVISION" --arg source_tree "$SOURCE_TREE" \
+            --arg lock_blob "$SOURCE_LOCK" --arg archive_sha256 "$archive_sha" \
+            --arg base_digest "$BASE_DIGEST" --arg image_tag "$IMAGE_TAG" --arg image_id "$image_id" \
+            --arg tar_sha256 "$tar_sha" --arg workflow_sha "$GITHUB_WORKFLOW_SHA" --arg event_sha "$GITHUB_SHA" \
+            --arg run_id "$GITHUB_RUN_ID" --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            '{source_revision:$source_revision,source_tree:$source_tree,lock_blob:$lock_blob,archive_sha256:$archive_sha256,base_digest:$base_digest,image_tag:$image_tag,image_id:$image_id,tar_sha256:$tar_sha256,workflow_sha:$workflow_sha,event_sha:$event_sha,run_id:$run_id,run_attempt:$run_attempt,offline_smoke:"PASS"}' > provenance.json
+          echo "APPROVED_IMAGE_EXPORT $SOURCE_REVISION $SOURCE_TREE $image_id $tar_sha"
+
+      # Explicitly authorized public code-only artifact; no container, data, logs, or cache.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zapflow-approved-d6da691-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/approved-image-export/zapflow.tar
+            ${{ runner.temp }}/approved-image-export/image.sha256
+            ${{ runner.temp }}/approved-image-export/provenance.json
+          if-no-files-found: error
+          retention-days: 1
