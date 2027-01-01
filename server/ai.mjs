@@ -1452,7 +1452,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     if(privateCommercial&&boundQuote&&confirmationEligible&&isConfirmationReply(fullHistory.at(-1)?.body)&&pendingQuote?.privateSessionId===receptionSession.id&&pendingQuote.pilotNumeroId===receptionSession.numeroId&&confirmationMeta.isolatedReceptionSessionId===receptionSession.id&&confirmationMeta.isolatedReceptionReady===true&&fullHistory.at(-1)?.sender==='client'){
       try { orderModule.validateCurrentMugQuote(pendingQuote,companyProfile); }
       catch { return pauseForReview(contactId,'Condições do pedido mudaram. Atendimento pausado.',{orderClosingHandoff:true}); }
-      return pauseForReview(contactId,'Cliente aceitou o resumo. Confira e registre o pedido.\n\n'+pendingQuote.text,{orderClosingHandoff:true,claraOrderReview:{summaryId:previousMessage.id,confirmationId:fullHistory.at(-1).id,numeroId:receptionSession.numeroId,privateSessionId:receptionSession.id}});
+      return pauseForReview(contactId,'Cliente aceitou o resumo. Confira e registre o pedido.\n\n'+pendingQuote.text,{orderClosingHandoff:true,claraOrderReview:{summaryId:previousMessage.id,confirmationId:fullHistory.at(-1).id,numeroId:receptionSession.numeroId,privateSessionId:receptionSession.id,paymentMethod:pendingQuote.payment}});
     }
     return pauseForReview(contactId,'Confirmação de pedido exige revisão humana. Nenhum pedido foi registrado.');
   }
