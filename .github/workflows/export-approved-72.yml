@@ -1,4 +1,4 @@
-# One-off approved #72 image export. Do not merge this workflow into main.
+# One-off approved #72 image export. Do not merge this workflow.
 name: Export approved #72 image
 
 on:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   export-approved-72:
-    if: github.repository == 'caiochagas12/zapflow' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ci/export-approved-72-image-20270101' && github.event.pull_request.base.ref == 'main'
+    if: github.repository == 'caiochagas12/zapflow' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'ci/export-approved-72-image-20270101' && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.base.ref == 'integration/foundation' && github.event.pull_request.base.sha == 'd6da6917ae8354a7a2b4f59f20b491e5871a15eb'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -71,7 +71,10 @@ jobs:
           set -euo pipefail
           name="approved-export-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           trap 'docker rm -fv "$name" >/dev/null 2>&1 || true' EXIT
-          docker run -d --name "$name" --network none --no-healthcheck \
+          # Same Docker health probe as the image, but on the isolated container's 49100.
+          docker run -d --name "$name" --network none \
+            --health-cmd 'node -e "fetch(\"http://127.0.0.1:49100/api/auth/status\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"' \
+            --health-interval 2s --health-timeout 5s --health-start-period 5s --health-retries 3 \
             -e HOST=127.0.0.1 -e PORT=49100 -e ZAPFLOW_SEED_EXAMPLES=0 "$IMAGE_TAG" >/dev/null
           healthy() {
             for i in $(seq 1 30); do
@@ -89,6 +92,11 @@ jobs:
           grep -q '\[shutdown\] concluído' "$RUNNER_TEMP/approved-smoke.log"
           docker start "$name" >/dev/null
           healthy
+          for i in $(seq 1 25); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' "$name")" = healthy ] && break
+            sleep 3
+          done
+          test "$(docker inspect -f '{{.State.Health.Status}}' "$name")" = healthy
           docker run --rm --network none --read-only --tmpfs /tmp:rw,size=256m \
             --mount "type=bind,source=$RUNNER_TEMP/approved-source/scripts/test-shutdown-http.mjs,target=/app/scripts/test-shutdown-http.mjs,readonly" \
             --entrypoint node "$IMAGE_TAG" /app/scripts/test-shutdown-http.mjs
