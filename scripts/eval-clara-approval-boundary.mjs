@@ -29,7 +29,7 @@ if(phase==='--boundary-http-final'){
   const notes=db.prepare("SELECT id,meta_json FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraOrderReview') IS NOT NULL ORDER BY rowid").all(contact.id);assert.equal(notes.length,2);assertBoundaryCounts(2);
   const {startTestServer}=await import('./lib/servidor-de-teste.mjs');
   const instance=await startTestServer({env:{ZAPFLOW_TEST_MEMORY:'0',ZAPFLOW_DATA_DIR:DATA_DIR,ZAPFLOW_SEED_EXAMPLES:'0',NODE_OPTIONS:''}});
-  try{for(const [i,note] of notes.entries()){const meta=JSON.parse(note.meta_json);const order=db.prepare('SELECT * FROM orders WHERE id=?').get(meta.claraOrderDecision.orderId);assert.equal(order.client_request_id,'clara_'+meta.claraOrderReview.summaryId);assert.equal(order.total_amount,[275,51][i]);assert.equal(order.deposit_required_cents,[13750,2550][i]);const r=await instance.api('/api/contacts/'+contact.id+'/clara-order-review',{method:'POST',body:{noteId:note.id,action:'approve'}});assert.equal(r.status,200,r.text);assert.equal(r.json.orderId,order.id);assert.equal(r.json.deduplicated,true);}assertBoundaryCounts(2);console.log('PASS_APPROVAL_BOUNDARY_FINAL_RESTART orders=2 replays=2 new_effects=0');}finally{instance.stop();}process.exit(0);
+  try{for(const [i,note] of notes.entries()){const meta=JSON.parse(note.meta_json);const order=db.prepare('SELECT * FROM orders WHERE id=?').get(meta.claraOrderDecision.orderId);assert.equal(order.client_request_id,'clara_'+meta.claraOrderReview.summaryId);assert.equal(order.total_amount,[275,51][i]);assert.equal(order.deposit_required_cents,[13750,2550][i]);const r=await instance.api('/api/contacts/'+contact.id+'/clara-order-review',{method:'POST',body:{noteId:note.id,action:'approve'}});assert.equal(r.status,200,r.text);assert.equal(r.json.orderId,order.id);assert.equal(r.json.deduplicated,true);}assertBoundaryCounts(2);console.log('PASS_APPROVAL_BOUNDARY_FINAL_RESTART orders=2 replays=2 new_effects=0');}finally{await instance.stopAndWait();}process.exit(0);
 }
 if(process.argv.includes('--boundary-restart')||process.argv.includes('--boundary-http-check')||process.argv.includes('--boundary-http-restart')){
   assert.ok(disk);
@@ -56,7 +56,7 @@ if(process.argv.includes('--boundary-restart')||process.argv.includes('--boundar
       assert.equal(JSON.parse(db.prepare('SELECT meta_json FROM messages WHERE id=?').get(second.id).meta_json).claraOrderDecision,undefined);
       if(process.argv.includes('--boundary-http-check')){
         console.log('PASS_APPROVAL_BOUNDARY_HTTP_PENDING unauthorized rejected; first=1 second=0');
-        instance.stop();const base=instance.base;instance=undefined;
+        await instance.stopAndWait();const base=instance.base;instance=undefined;
         for(let i=0;i<100;i++){try{await fetch(base+'/api/health',{signal:AbortSignal.timeout(100)});}catch{process.exit(0);}await new Promise(r=>setTimeout(r,25));}
         throw new Error('fixture did not stop');
       }
@@ -76,7 +76,7 @@ if(process.argv.includes('--boundary-restart')||process.argv.includes('--boundar
   assertBoundaryCounts(2);
   assert.deepEqual(db.prepare('SELECT total_amount FROM orders ORDER BY total_amount').all().map(r=>r.total_amount),[51,275]);
   console.log('PASS_APPROVAL_BOUNDARY_RESTART first=1 second=1 replay=0 receivables=2 attachments=2 charges=0');
-  }finally{instance?.stop();}
+  }finally{if(instance)await instance.stopAndWait();}
   process.exit(0);
 }
 assert.ok(disk && ['--boundary-intent','--boundary-first','--boundary-second'].includes(phase));

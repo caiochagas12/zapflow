@@ -54,10 +54,34 @@ try {
   assert.equal(v.status, 404);
   assert.ok(v.json && v.json.error, '404 em JSON');
 
+  // Verify structured financial values, not substrings of unrelated generated IDs.
+  const amount = 4321;
+  const hasAmount = (value) => value === amount || value === String(amount) ||
+    (value !== null && typeof value === 'object' && Object.values(value).some(hasAmount));
+  const assertHidden = (rows) => {
+    assert.ok(!hasAmount(rows), 'protected amount absent from structured response');
+    if (Array.isArray(rows)) {
+      for (const row of rows) assert.equal(row.deal_value, 0, 'deal_value redacted');
+    }
+  };
+  // Deterministic regression controls: an unrelated opaque ID may contain the amount's digits.
+  const collision = [{ id: 'synthetic_abc4321def', deal_value: 0 }];
+  assert.throws(() => assert.ok(!JSON.stringify(collision).includes(String(amount))));
+  assert.doesNotThrow(() => assertHidden(collision));
+  assert.throws(() => assertHidden([{ ...collision[0], deal_value: amount }]));
+  assert.throws(() => assertHidden([{ ...collision[0], observed: String(amount) }]));
+  assert.equal((await ok('/api/contacts')).find((c) => c.id === doDavi.id)?.deal_value, amount);
   // Sem R$: nenhuma variante traz o valor.
   for (const p of ['/api/contacts', '/api/contacts/', '/api/Contacts']) {
     const r = await sol(p);
-    assert.ok(!String(r.text || '').includes('4321'), `${p}: valor escondido (veio ${r.status})`);
+    if (r.status < 300) {
+      assert.ok(Array.isArray(r.json), 'successful list is structured JSON');
+      assertHidden(r.json);
+      assert.ok(r.json.some((c) => c.id === doDavi.id), 'authorized restricted list includes the synthetic contact');
+    } else {
+      assert.ok(r.status >= 400, 'non-successful variant rejected');
+      assertHidden(r.json);
+    }
   }
 
   // Escrita com caminho torto também não chega no handler.

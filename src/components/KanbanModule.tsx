@@ -55,6 +55,28 @@ const artworkStatusLabel: Record<string, string> = {
   revision_requested: 'Revisão solicitada',
 };
 
+type ClaraPixStatus = 'not_applicable' | 'awaiting_art' | 'ready' | 'sent' | 'uncertain' | 'blocked' | 'unavailable' | 'homologation_awaiting_art' | 'homologation_ready' | 'homologation_confirmed';
+type ArtApprovalSource = 'supplied_ready' | 'customer_approved';
+const claraPixLabels: Record<Exclude<ClaraPixStatus, 'not_applicable'>, string> = {
+  homologation_awaiting_art: 'Sinal de homologação: aguardando aprovação humana da arte.',
+  homologation_ready: 'Arte aprovada. Confira o sinal de homologação na aba Financeiro.',
+  homologation_confirmed: 'Sinal confirmado na homologação.',
+  awaiting_art: 'Sinal pendente: aguardando aprovação humana da arte.',
+  ready: 'Arte aprovada. O sinal de 50% pode ser solicitado.',
+  sent: 'Solicitação Pix enviada. Aguarde a confirmação do recebimento.',
+  uncertain: 'Envio incerto. Confira a conversa; não reenvie automaticamente.',
+  blocked: 'Envio bloqueado. Confira a situação no CRM.',
+  unavailable: 'Solicitação Pix indisponível. Confira a situação antes de solicitar.',
+};
+async function readClaraPixStatus(orderId: string): Promise<ClaraPixStatus> {
+  try {
+    const response = await fetch(`/api/orders/${orderId}/clara-pix-signal`);
+    const result = await response.json();
+    if (response.ok && result.ok && (result.status === 'not_applicable' || Object.prototype.hasOwnProperty.call(claraPixLabels, result.status))) return result.status;
+  } catch { /* fail closed */ }
+  return 'unavailable';
+}
+
 const fmtMoney = (v: number) =>
   Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2 });
 
@@ -154,6 +176,12 @@ export function KanbanModule({
   const [assetUnit, setAssetUnit] = useState(1);
   const assetLine = assetOrder?.items?.find((line) => line.id === assetLineId);
   const [assetBusy, setAssetBusy] = useState(false);
+  const [claraPix, setClaraPix] = useState<{ orderId: string; status: ClaraPixStatus } | null>(null);
+  const [approvalSources, setApprovalSources] = useState<Record<string, ArtApprovalSource | ''>>({});
+  const assetMutation = useRef(false);
+  const assetRead = useRef(0);
+  const pixStatus = claraPix?.orderId === assetOrder?.id ? claraPix?.status : undefined;
+
   const [exchangedLineIds, setExchangedLineIds] = useState<string[]>([]);
   const [productionBusyLine, setProductionBusyLine] = useState<string | null>(null);
   const [orderListOpen, setOrderListOpen] = useState(view === 'pedidos');
@@ -188,14 +216,47 @@ export function KanbanModule({
       setAssetPersonalizationId('');
       setAssetUnit(1);
     }
-    setAssetOrder(order); setAssetBusy(true);
+    const generation = ++assetRead.current;
+    setClaraPix(null); setAssetOrder(order); setAssetBusy(true);
     try {
-      const [a, p, art, production, exchangeData] = await Promise.all([fetch(`/api/orders/${order.id}/attachments`).then((r) => r.json()), fetch(`/api/orders/${order.id}/personalizations`).then((r) => r.json()), fetch(`/api/orders/${order.id}/artwork`).then((r) => r.json()), fetch(`/api/production/orders/${order.id}`).then((r) => r.json()), fetch(`/api/orders/${order.id}/exchanges`).then((r) => r.json())]);
+      const [a, p, art, production, exchangeData, status] = await Promise.all([fetch(`/api/orders/${order.id}/attachments`).then((r) => r.json()), fetch(`/api/orders/${order.id}/personalizations`).then((r) => r.json()), fetch(`/api/orders/${order.id}/artwork`).then((r) => r.json()), fetch(`/api/production/orders/${order.id}`).then((r) => r.json()), fetch(`/api/orders/${order.id}/exchanges`).then((r) => r.json()), readClaraPixStatus(order.id)]);
+      if (generation !== assetRead.current) return;
+      setClaraPix({ orderId: order.id, status });
       setAssetState({ attachments: a.attachments || [], personalizations: p.personalizations || [], artwork: art.artwork || [] });
       setExchangedLineIds((exchangeData.exchanges || []).map((exchange: any) => exchange.original_line_id));
       if (production.ok) setAssetOrder({ ...order, production: production });
-    } finally { setAssetBusy(false); }
+    } finally { if (generation === assetRead.current) setAssetBusy(false); }
   };
+  const requestClaraPix = async (order: OrderItem) => {
+    if (await readClaraPixStatus(order.id) !== 'ready') { toast('Solicitação Pix indisponível. Confira a aprovação da arte.'); return; }
+    try {
+      const response = await fetch(`/api/orders/${order.id}/clara-pix-signal`, { method: 'POST' });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error('Não foi possível confirmar o envio Pix.');
+      if (result.status === 'sent') toast(claraPixLabels.sent);
+      else if (result.status === 'blocked') toast(claraPixLabels.blocked);
+      else toast(claraPixLabels.uncertain);
+    } catch {
+      toast(claraPixLabels.uncertain);
+    }
+  };
+  const mutateAsset = async (operation: (order: OrderItem) => Promise<void>) => {
+    if (!assetOrder || assetBusy || assetMutation.current) return;
+    const order = assetOrder;
+    assetMutation.current = true; setAssetBusy(true);
+    try { await operation(order); }
+    catch (error) { toast(error instanceof Error ? error.message : 'Alteração não confirmada. Confira antes de repetir.'); }
+    finally { try { await openOrderAssets(order); } finally { assetMutation.current = false; } }
+  };
+  const reviewArtwork = (versionId: string, action: 'approved' | 'rejected' | 'revision_requested', approvalSource?: ArtApprovalSource, requestPix = false) => mutateAsset(async order => {
+    const response = await fetch(`/api/orders/${order.id}/artwork/${versionId}/review`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...(approvalSource ? { approvalSource } : {}) }),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'Revisão não confirmada.');
+    if (requestPix) await requestClaraPix(order);
+    else toast('Revisão da arte registrada.');
+  });
   const setItemProductionMode = async () => {
     if (!assetOrder) return;
     setAssetBusy(true);
@@ -1527,7 +1588,7 @@ export function KanbanModule({
                 <div key={blocker.id}><span>{blocker.reason}</span> {view === 'kanban' && <button type="button" className="btn" disabled={assetBusy} onClick={() => void productionMutation(`/api/production/blockers/${blocker.id}`, 'PATCH', {})}>Resolver bloqueio</button>}</div>
               ))}
             </section>
-            <div hidden={activeOrderTab !== 'Financeiro'}><OrderFinancialPanel key={assetOrder.id} orderId={assetOrder.id} /></div>
+            <div hidden={activeOrderTab !== 'Financeiro'}><OrderFinancialPanel key={assetOrder.id} orderId={assetOrder.id} active={activeOrderTab === 'Financeiro'} /></div>
             <section hidden={activeOrderTab !== 'Arquivos e arte'} className="kb-order-assets" aria-label="Arquivos e arte">
               <h3>Arquivos e arte</h3>
               <div className="kb-order-assets-controls">
@@ -1541,6 +1602,10 @@ export function KanbanModule({
             <label className="btn btn-acao">Anexar arquivo<input hidden type="file" accept="image/png,image/jpeg,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadOrderAsset(f, 'attachment'); e.currentTarget.value = ''; }} /></label>
             <label className="btn">Enviar nova arte<input hidden type="file" accept="image/png,image/jpeg,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadOrderAsset(f, 'artwork'); e.currentTarget.value = ''; }} /></label>
             <h4>Anexos</h4>{assetState.attachments.map((a) => <p key={a.id}><a href={`/api/orders/${assetOrder.id}/attachments/${a.id}`} target="_blank" rel="noreferrer">{a.filename}</a> · {a.mime}</p>)}
+            {pixStatus && pixStatus !== 'not_applicable' && pixStatus !== 'unavailable' && assetLine && assetState.attachments.filter(a => a.order_line_id === assetLineId && !assetState.artwork.some(v => v.attachment_id === a.id)).map(a => <p key={'art-' + a.id}><button type="button" className="btn" disabled={assetBusy} onClick={() => void mutateAsset(async order => {
+              const response = await fetch(`/api/orders/${order.id}/lines/${assetLine.id}/artwork-versions`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({attachmentId:a.id,personalizationId:assetPersonalizationId || null})});
+              const result=await response.json(); if (!response.ok || !result.ok) throw new Error(result.error || 'Versão não confirmada.');
+            })}>Usar anexo como arte: {a.filename}</button></p>)}
             <h4>Personalizações</h4>
             {assetLine && <form onSubmit={async (event) => {
               event.preventDefault();
@@ -1559,7 +1624,28 @@ export function KanbanModule({
               <button type="submit" className="btn">Adicionar personalização</button>
             </form>}
             {assetState.personalizations.filter((p) => p.order_line_id === assetLineId).map((p) => <p key={p.id}>Unidade {p.unit_index}: {JSON.stringify(p.specs)}</p>)}
-            <h4>Histórico de arte</h4>{assetState.artwork.filter((v) => v.order_line_id === assetLineId).map((v) => <div key={v.id} className="card-row"><span>{v.personalization_id ? `Unidade ${assetState.personalizations.find((p) => p.id === v.personalization_id)?.unit_index ?? '?'}` : 'Item inteiro'} / v{v.version_no} · {artworkStatusLabel[v.status] || v.status}</span>{v.status === 'pending' && !assetState.artwork.some((newer) => newer.order_line_id === v.order_line_id && newer.personalization_id === v.personalization_id && newer.version_no > v.version_no) && <div><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'approved' }) }); openOrderAssets(assetOrder); }}>Aprovar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'rejected' }) }); openOrderAssets(assetOrder); }}>Rejeitar</button><button type="button" className="btn" onClick={async () => { await fetch(`/api/orders/${assetOrder.id}/artwork/${v.id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'revision_requested' }) }); openOrderAssets(assetOrder); }}>Pedir revisão</button></div>}</div>)}
+            {pixStatus && pixStatus !== 'not_applicable' && <section aria-label="Sinal Pix da Clara">
+              <h4>Sinal Pix</h4>
+              <p role="status">{claraPixLabels[pixStatus]}</p>
+              {pixStatus === 'ready' && <button type="button" className="btn btn-acao" disabled={assetBusy || !veValores} onClick={() => void mutateAsset(requestClaraPix)}>Solicitar sinal via Pix</button>}
+            </section>}
+            <h4>Histórico de arte</h4>{assetState.artwork.filter((v) => v.order_line_id === assetLineId).map((v) => {
+              const pending = v.status === 'pending' && !assetState.artwork.some((newer) => newer.order_line_id === v.order_line_id && newer.personalization_id === v.personalization_id && newer.version_no > v.version_no);
+              const source = approvalSources[v.id];
+              return <div key={v.id} className="card-row"><span>{v.personalization_id ? `Unidade ${assetState.personalizations.find((p) => p.id === v.personalization_id)?.unit_index ?? '?'}` : 'Item inteiro'} / v{v.version_no} · {artworkStatusLabel[v.status] || v.status}</span>
+                {pending && <div>
+                  {pixStatus === 'not_applicable' ? <button type="button" className="btn" disabled={assetBusy} onClick={() => void reviewArtwork(v.id, 'approved')}>Aprovar</button>
+                    : pixStatus && pixStatus !== 'unavailable' && <><label>Confirmação humana <select aria-label="Origem da aprovação da arte" value={source || ''} onChange={e => setApprovalSources(prev => ({...prev, [v.id]: e.target.value as ArtApprovalSource | ''}))}>
+                      <option value="">Selecione a confirmação</option><option value="supplied_ready">Arte enviada pelo cliente, pronta para produção</option><option value="customer_approved">Cliente aprovou a arte criada pela equipe</option>
+                    </select></label>
+                    <button type="button" className="btn" disabled={assetBusy || !source || !v.attachment_id} onClick={() => source && void reviewArtwork(v.id, 'approved', source)}>Aprovar arte</button>
+                    {pixStatus === 'awaiting_art' && <button type="button" className="btn btn-acao" disabled={assetBusy || !source || !v.attachment_id || !veValores} onClick={() => source && void reviewArtwork(v.id, 'approved', source, true)}>Aprovar e solicitar sinal via Pix</button>}
+                    </>}
+                  <button type="button" className="btn" disabled={assetBusy} onClick={() => void reviewArtwork(v.id, 'rejected')}>Rejeitar</button>
+                  <button type="button" className="btn" disabled={assetBusy} onClick={() => void reviewArtwork(v.id, 'revision_requested')}>Pedir revisão</button>
+                </div>}
+              </div>;
+            })}
               </div>
             </section>
             </div>

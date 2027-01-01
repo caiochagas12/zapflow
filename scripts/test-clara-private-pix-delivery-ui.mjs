@@ -28,14 +28,13 @@ try{
  const page=await context.newPage();await page.goto('/?tab=inbox');await dismissOnboarding(page);
  const select=async contact=>{await page.getByRole('region',{name:'Lista de conversas'}).locator('.fio-item').filter({hasText:contact.name}).click();await expect(page.locator('.atlas-conversation-identity strong')).toHaveText(contact.name);};
  await select(a);
- const action=page.getByRole('button',{name:'Registrar e solicitar sinal via Pix'});
- assert.equal(await action.count(),1,'RED_PRIVATE_PIX_DELIVERY_UI missing explicit approval with signal request');
- await action.click();await expect(page.getByText('Pedido registrado. Solicitação Pix enviada; sinal pendente.',{exact:true})).toBeVisible();
- assert.deepEqual(writes[0],{id:a.id,body:{noteId:'review-0',action:'approve',requestPix:true}});
- await select(b);await action.click();await expect(page.getByText('Pedido registrado. Envio Pix não confirmado; confira na conversa.',{exact:true})).toBeVisible();
- assert.deepEqual(writes[1],{id:b.id,body:{noteId:'review-1',action:'approve',requestPix:true}});
- await select(c);await page.getByRole('button',{name:'Registrar sem solicitar sinal'}).click();await expect(page.getByText('Pedido registrado. Sinal pendente.',{exact:true})).toBeVisible();
- assert.deepEqual(writes[2],{id:c.id,body:{noteId:'review-2',action:'approve'}});
- console.log('PASS_PRIVATE_PIX_DELIVERY_UI explicit request and manual alternative, confirmed and uncertain feedback differentiated');
+ for(const [index,contact] of [a,b,c].entries()){
+   await select(contact);
+   await expect(page.getByRole('button',{name:'Registrar e solicitar sinal via Pix'})).toHaveCount(0);
+   await page.getByRole('button',{name:'Registrar pedido (sinal pendente)'}).click();
+   await expect(page.getByText('Pedido registrado. Sinal pendente.',{exact:true})).toBeVisible();
+   assert.deepEqual(writes[index],{id:contact.id,body:{noteId:'review-'+index,action:'approve'}});
+ }
+ console.log('PASS_PRIVATE_PIX_DELIVERY_UI registration does not request Pix before art approval');
  await context.close();
 }finally{await browser?.close();t.stop();}

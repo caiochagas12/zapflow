@@ -38,7 +38,7 @@ import {
 } from './ai.mjs';
 import { NICHE_PACKS, queryDataJudProcess, auditLeadWebsite, runNutriAssessment } from './packs.mjs';
 import { connectWhatsApp, disconnectWhatsApp, sendWhatsAppAudio } from './baileys.mjs';
-import { numeroDoTelefone, pastaDeMidia, retomarNumerosDaUnidade, pararNumerosParaShutdown, verifiedReceptionBinding, lerNumero, enviarTexto } from './wa-numeros.mjs';
+import { numeroDoTelefone, pastaDeMidia, retomarNumerosDaUnidade, pararNumerosParaShutdown, verifiedReceptionBinding, verifiedOrderPaymentBinding, lerNumero, enviarTexto } from './wa-numeros.mjs';
 import { registerNumerosRoutes } from './wa-numeros-routes.mjs';
 import { receptionStatus, changeReceptionSession } from './clara-pilot.mjs';
 import { receptionAuthority } from './clara-pilot-authority.mjs';
@@ -109,6 +109,7 @@ import { computeUnifiedMetrics } from './metrics-unified.mjs';
 import { persistOrder } from './persist-order.mjs';
 import { decideClaraOrderReview } from './clara-operational-order.mjs';
 import { deliverPrivatePixRequest } from './clara-private-pix-delivery.mjs';
+import {claraArtworkSignalStatus, sendApprovedClaraSignal} from './clara-artwork-signal.mjs';
 import { listKanbanHistory, moveKanbanCard, recordKanbanHistory, updateBoardStages } from './kanban.mjs';
 import { fetchGitHubSkill } from './agent-skills.mjs';
 import { createAgentUpdateHandler } from './agent-update.mjs';
@@ -315,6 +316,25 @@ app.get('/api/kanban/history', (req, res) => {
 registerProductionRoutes(app);
 registerOrderFinancialRoutes(app);
 registerOrderAssetRoutes(app);
+function canRequestClaraSignal(req,orderId) {
+  const order=db.prepare('SELECT contact_id FROM orders WHERE id=?').get(orderId);
+  const contact=order&&db.prepare('SELECT * FROM contacts WHERE id=?').get(order.contact_id);
+  return Boolean(req.authType==='session'&&req.authUser?.id&&receptionAuthority(req.authUser.id,req.authUser.sessionId,unidadeAtualId())&&contact&&
+    (ehDono(req.authUser)||(pode(req.permissoes,'conversas','editar')&&pode(req.permissoes,'financeiro','criar')&&pode(req.permissoes,'funil','editar')&&req.permissoes?.verValores!==false))&&
+    clienteNoAlcanceDoModulo(req,'conversas',contact)&&clienteNoAlcanceDoModulo(req,'funil',contact));
+}
+app.get('/api/orders/:id/clara-pix-signal',(req,res)=>{
+  if(!canRequestClaraSignal(req,req.params.id))return res.status(403).json({ok:false,error:'Operador autorizado necessário.'});
+  res.json({ok:true,status:claraArtworkSignalStatus(req.params.id)});
+});
+app.post('/api/orders/:id/clara-pix-signal',async(req,res)=>{
+  if(!canRequestClaraSignal(req,req.params.id))return res.status(403).json({ok:false,error:'Operador autorizado necessário.'});
+  try{
+    const outcome=await sendApprovedClaraSignal(req.params.id,{actorId:req.authUser.id,actorSessionId:req.authUser.sessionId,verifiedBinding:verifiedOrderPaymentBinding,
+      send:({phone,numeroId,text,image,receptionCheck})=>enviarTexto(lerNumero(numeroId),phone,text,{typing:false,pixImage:image,receptionCheck})});
+    res.json({ok:true,...outcome});
+  }catch{res.status(409).json({ok:false,error:'Envio não confirmado; confira o estado do sinal antes de prosseguir.'});}
+});
 registerOrderTechnicalRoutes(app);
 registerOrderLifecycleRoutes(app);
 registerOrderExchangeRoutes(app);
@@ -1381,6 +1401,9 @@ app.post('/api/contacts/:id/send-audio', async (req, res) => {
 });
 
 app.post('/api/contacts/:id/pix', async (req, res) => {
+  if(db.prepare(`SELECT 1 FROM orders o WHERE o.contact_id=? AND o.customer_origin='WhatsApp'
+    AND substr(o.client_request_id,1,6)='clara_' AND o.op_stage IN ('recebido','preparo','aprovacao','fila_producao')
+    AND o.deposit_required_cents>COALESCE((SELECT f.paid_cents FROM fin_entries f WHERE f.order_id=o.id AND f.origin_type='order' AND f.origin_ref_id=o.id),0)`).get(req.params.id))return res.status(409).json({ok:false,error:'Abra a arte do pedido da Clara para solicitar o sinal correto.'});
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(req.params.id);
   if (!contact) return res.status(404).json({ error: 'Contato não encontrado' });
   const pixCfg = getSetting('pix_config', { key: '', merchantName: 'ZAPFLOW', city: 'SAO PAULO' });

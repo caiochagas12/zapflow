@@ -202,6 +202,16 @@ export function knownPixAcceptanceReply(currentText,companyProfile={}) {
   return facts[0]?'Sim, aceitamos Pix.':'Não aceitamos Pix.';
 }
 
+// A design request is intake for human review, never an artwork approval.
+export function customerRequestsDesignBrief(texts) {
+  return texts.some(message => {
+    const raw = String(typeof message === 'object' ? message?.body || '' : message || '');
+    const value = normalize(raw);
+    return !raw.includes('?') && !/\b(?:nao|sem)\b.{0,40}\b(?:desenh\w*|cri\w*|faz\w*)\b/.test(value)
+      && /\b(?:quero|preciso|gostaria|queria)\b.{0,40}\b(?:desenh\w*|cri\w*|faz\w*)\b.{0,160}\b(?:arte|desenho|estampa|ilustracao|logo|flor|imagem)\b/.test(value);
+  });
+}
+
 function customerHasArt(texts, hasImage) {
   return Boolean(hasImage || texts.some((message) => typeof message === 'object' && message?.hasImage));
 }
@@ -434,7 +444,7 @@ export function catalogPriceReply({ currentText = '', contextTexts = [], product
 }
 
 /** Advances the order checklist from actual uploaded artwork, quantity, and an explicit payment choice. */
-export function nextOrderChecklistReply({ currentText = '', customerMessages = [], aiMessages = [], products = [], companyProfile = {}, hasCurrentImage = false, allowUnquantifiedProduct = false, checklistOrder = null } = {}) {
+export function nextOrderChecklistReply({ currentText = '', customerMessages = [], aiMessages = [], products = [], companyProfile = {}, hasCurrentImage = false, allowUnquantifiedProduct = false, checklistOrder = null, allowDesignBrief = false } = {}) {
   const customers = [...customerMessages, currentText]
     .map((message) => typeof message === 'object' ? message : { body: message, hasImage: false })
     .filter((message) => message?.body || message?.hasImage);
@@ -475,7 +485,7 @@ export function nextOrderChecklistReply({ currentText = '', customerMessages = [
   const checklist = Array.isArray(checklistOrder) ? checklistOrder : rulesChecklist(selectedProducts[0], companyProfile?.serviceRules);
   const states = {
     quantidade: selectedProducts.every((product) => quantityForProduct(customers, product)),
-    arte: customerHasArt(customers, anyImage),
+    arte: customerHasArt(customers, anyImage) || (allowDesignBrief && selectedProducts.length === 1 && /\bcanecas?\b/i.test(selectedProducts[0].name) && customerRequestsDesignBrief(customers)),
     pagamento: Boolean(paymentMethodFromTexts(customers)),
     especificacoes: customers.some((message) => /\b(?:tamanho|cor|material|modelo|acabamento|medida)\b/i.test(message.body)),
   };

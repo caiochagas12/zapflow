@@ -89,7 +89,7 @@ try {
     assert.equal(feeEntries.length,2);assert.equal(feeEntries.reduce((sum,e)=>sum+e.paid_cents,0),654);
     assert.equal(cards.filter(c=>c.settled_net_cents===13673).length,2);
     assert.equal(cards.filter(c=>c.settled_net_cents===14000).length,1);
-    assert.equal(naUnidade(unit,()=>db.prepare("SELECT COUNT(*) n FROM avisos_whats w JOIN avisos a ON a.id=w.aviso_id WHERE a.tipo='clara_production_ready' AND w.status='simulado'").get().n),2);
+    assert.equal(naUnidade(unit,()=>db.prepare("SELECT COUNT(*) n FROM avisos_whats w JOIN avisos a ON a.id=w.aviso_id WHERE a.tipo='clara_production_ready' AND w.status='simulado'").get().n),4);
     console.log('PASS: cobranças recebidas, saldo e avisos persistiram após reinício; nenhuma chamada ao provedor no restart do EVAL.');
     process.exit(0);
   }
@@ -113,18 +113,34 @@ try {
   const ready = orderId => naUnidade(unit,()=>db.prepare("SELECT a.responsavel_id,w.status,w.user_id FROM avisos a LEFT JOIN avisos_whats w ON w.aviso_id=a.id WHERE a.chave=?").all('clara-production-ready:'+orderId).map(row=>({...row})));
   const expected = [{responsavel_id:operator,status:'simulado',user_id:operator}];
   const mainBefore=snapshot(principal),otherBefore=snapshot(other);
-  const createOrder=async(label,payment='PIX')=>{
+  const approveArt=async order=>{
+    const line=snapshot(unit).order_lines.find(l=>l.order_id===order.id);
+    const attachment=snapshot(unit).order_attachments.find(a=>a.order_id===order.id);
+    const version=await api('/api/orders/'+order.id+'/lines/'+line.id+'/artwork-versions',{unit,method:'POST',body:{attachmentId:attachment.id}});
+    assert.equal(version.status,201);
+    const approved=await api('/api/orders/'+order.id+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved',approvalSource:'supplied_ready'}});
+    assert.equal(approved.status,200);
+    return version.json.artwork.id;
+  };
+  const createOrder=async(label,payment='PIX',approve=true)=>{
     const contact=await setupContact(unit,label);await throughSummary(unit,contact,'Retirada',payment);
     const final=await textTurn(unit,contact,'Sim, confirmo.');
     const order=orders(unit).find(o=>o.contact_id===contact);assert.ok(order,JSON.stringify(final));
-    return {contact,order,reply:final.aiReply?.replyText};
+    if(payment==='PIX'&&approve)await approveArt(order);return {contact,order,reply:final.aiReply?.replyText};
   };
-  const a=await createOrder('Asaas fluxo');
+  const a=await createOrder('Asaas fluxo','PIX',false);
   const initial=(await financial(a.order.id)).json;
   assert.equal(initial.claraPix?.provider,'asaas_sandbox','pedido usa provedor sandbox explicitamente selecionado');
   assert.equal(initial.claraPix.amountCents,13750);
   assert.equal(initial.depositOutstandingCents,13750);
-  assert.match(a.reply,/Sinal Pix de R\$\s*137,50 aguardando pagamento/);
+  assert.doesNotMatch(a.reply,/Sinal Pix de R\$\s*137,50 aguardando pagamento/,'RED_SANDBOX_ART: no payment request before human artwork approval');
+  assert.equal(initial.claraPix.artworkPending,true);
+  assert.equal((await sync(a.order.id)).status,409);
+  assert.equal((await qr(a.order.id)).status,409);
+  assert.equal((await confirm(a.order.id)).status,409);
+  assert.equal(fixture.calls.length,0,'no provider calls before art');
+  await approveArt(a.order);
+  assert.equal((await financial(a.order.id)).json.claraPix.artworkPending,false);
   assert.doesNotMatch(a.reply,/\[TESTE\]|simulad|Sandbox/i);
   assert.equal(fixture.calls.length,0,'nenhuma chamada ao provedor na transação do pedido');
   assert.equal((await api('/api/orders/'+a.order.id+'/clara-pix-simulate',{unit,method:'POST',body:{}})).status,409);
@@ -189,7 +205,7 @@ try {
   const pixAttachment=snapshot(unit).order_attachments.find(l=>l.order_id===a.order.id);
   const pixVersion=await api('/api/orders/'+a.order.id+'/lines/'+pixLine.id+'/artwork-versions',{unit,method:'POST',body:{attachmentId:pixAttachment.id}});
   assert.equal(pixVersion.status,201);
-  assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+pixVersion.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved'}})).status,200);
+  assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+pixVersion.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved',approvalSource:'customer_approved'}})).status,200);
   assert.deepEqual(ready(a.order.id),[],'arte aprovada ainda sem sinal');
   payment.status='CONFIRMED';
   assert.equal((await sync(a.order.id)).json.depositOutstandingCents,13750,'CONFIRMED não é liquidação final');
