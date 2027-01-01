@@ -142,8 +142,14 @@ try {
   assert.doesNotMatch(a.reply,/Sinal Pix de R\$\s*137,50 aguardando pagamento/s,'RED_HOMOLOGATION_ART: no actionable request before human artwork approval');
   assert.equal((await simulate(a.order.id)).status,409);
   assert.equal(before.json.claraPix.artworkPending,true);
+  const signalStatus=method=>api('/api/orders/'+a.order.id+'/clara-pix-signal',{unit,method});
+  assert.equal((await signalStatus('GET')).json.status,'homologation_awaiting_art');
+  assert.equal((await signalStatus('POST')).json.status,'homologation_awaiting_art');
   const approvedVersion=await approveArt(a.order);
   assert.equal((await financial(a.order.id)).json.claraPix.artworkPending,false);
+  assert.equal((await signalStatus('GET')).json.status,'homologation_ready');
+  assert.equal((await signalStatus('POST')).json.status,'homologation_ready');
+  assert.equal(naUnidade(unit,()=>db.prepare('SELECT COUNT(*) n FROM clara_artwork_pix_delivery').get().n),0);
   const requestCount=()=>naUnidade(unit,()=>db.prepare("SELECT COUNT(*) n FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraHomologationPixRequest')=1").get(a.contact).n);
   assert.equal(requestCount(),1);
   assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+approvedVersion+'/review',{unit,method:'POST',body:{action:'approved',approvalSource:'supplied_ready'}})).status,200);
@@ -198,6 +204,7 @@ try {
   assert.equal(receipt.json.outstandingCents,13750);
   assert.equal(receipt.json.depositOutstandingCents,0);
   assert.equal(receipt.json.claraPix.status,'confirmed');
+  assert.equal((await signalStatus('GET')).json.status,'homologation_confirmed');
   assert.equal(ledger().length,initialLedger.length+1);
   assert.doesNotThrow(()=>naUnidade(unit,()=>assertProductionAuthorized(a.order.id,'em_producao')));
   assert.equal(orders(unit).find(o=>o.id===a.order.id).op_stage,'recebido','não pula aprovação de arte ou produção');

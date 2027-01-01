@@ -55,9 +55,12 @@ const artworkStatusLabel: Record<string, string> = {
   revision_requested: 'Revisão solicitada',
 };
 
-type ClaraPixStatus = 'not_applicable' | 'awaiting_art' | 'ready' | 'sent' | 'uncertain' | 'blocked' | 'unavailable';
+type ClaraPixStatus = 'not_applicable' | 'awaiting_art' | 'ready' | 'sent' | 'uncertain' | 'blocked' | 'unavailable' | 'homologation_awaiting_art' | 'homologation_ready' | 'homologation_confirmed';
 type ArtApprovalSource = 'supplied_ready' | 'customer_approved';
 const claraPixLabels: Record<Exclude<ClaraPixStatus, 'not_applicable'>, string> = {
+  homologation_awaiting_art: 'Sinal de homologação: aguardando aprovação humana da arte.',
+  homologation_ready: 'Arte aprovada. Confira o sinal de homologação na aba Financeiro.',
+  homologation_confirmed: 'Sinal confirmado na homologação.',
   awaiting_art: 'Sinal pendente: aguardando aprovação humana da arte.',
   ready: 'Arte aprovada. O sinal de 50% pode ser solicitado.',
   sent: 'Solicitação Pix enviada. Aguarde a confirmação do recebimento.',

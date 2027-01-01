@@ -4,6 +4,7 @@ import {reviewedPixOrder} from './clara-production-notice.mjs';
 import {buildReviewedClaraPixRequest} from './clara-pix-request.mjs';
 import './clara-private-pix-delivery.mjs';
 import {approvedClaraArtwork} from './order-assets.mjs';
+import {readClaraPixIntent} from './clara-pix-homologation.mjs';
 import {generatePixCharge} from './pix.mjs';
 import {receptionAuthority} from './clara-pilot-authority.mjs';
 import {operationalGuardrailBlock} from './operational-guardrails.mjs';
@@ -21,7 +22,12 @@ const hash=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex'
 const read=id=>db.prepare('SELECT * FROM clara_artwork_pix_delivery WHERE order_id=?').get(id);
 export function claraArtworkSignalStatus(orderId) {
   const order=db.prepare("SELECT id FROM orders WHERE id=? AND customer_origin='WhatsApp' AND substr(client_request_id,1,6)='clara_'").get(orderId);
-  if(!order)return 'not_applicable';
+  if(!order){
+    const simulatedOrder=db.prepare("SELECT 1 FROM orders WHERE id=? AND customer_origin='Homologação Clara' AND substr(client_request_id,1,6)='clara_'").get(orderId);
+    const intent=simulatedOrder&&readClaraPixIntent(orderId);
+    if(intent?.billingType!=='PIX')return 'not_applicable';
+    return intent.status==='confirmed'?'homologation_confirmed':intent.artworkPending?'homologation_awaiting_art':'homologation_ready';
+  }
   const row=read(orderId);
   if(row)return row.status==='sending'?'uncertain':row.status;
   const previous=db.prepare("SELECT status FROM clara_private_pix_requests WHERE order_id=?").get(orderId);
