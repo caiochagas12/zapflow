@@ -1531,12 +1531,12 @@ app.get('/api/contacts/:id/clara-reception-session',(req,res)=>{
 });
 app.post('/api/contacts/:id/clara-reception-session',async(req,res)=>{
   const contact=receptionContact(req,res);if(!contact)return;
-  const {action,sessionId}=req.body||{};
+  const {action,sessionId,purpose}=req.body||{};
   const numeroId=String(req.body?.numeroId||'');
   if(!numeroId||numeroId.length>160||!['authorize','start','reset','pause','resume','revoke'].includes(action))return res.status(400).json({ok:false,error:'Ação ou número inválido.'});
   const verify=id=>verifiedReceptionBinding(id,numeroId);
   try{
-    const status=changeReceptionSession(contact.id,numeroId,{action,sessionId,binding:verify(contact.id),actorId:req.authUser.id,actorSessionId:req.authUser.sessionId});
+    const status=changeReceptionSession(contact.id,numeroId,{action,sessionId,binding:verify(contact.id),actorId:req.authUser.id,actorSessionId:req.authUser.sessionId,purpose});
     if(action==='resume'){
       const result=await resumeReceptionSession(contact.id,numeroId,sessionId,verify,(text,options)=>enviarTexto(lerNumero(numeroId),contact.phone,text,{typing:false,receptionCheck:options?.receptionCheck}));
       const next=receptionStatus(contact.id,numeroId,verify(contact.id),{actorId:req.authUser.id,actorSessionId:req.authUser.sessionId});
@@ -1550,7 +1550,7 @@ app.post('/api/contacts/:id/clara-order-review', (req,res)=>{
   const contact=db.prepare('SELECT * FROM contacts WHERE id=?').get(req.params.id);
   if(!contact)return res.status(404).json({ok:false,error:'Contato nao encontrado.'});
   if(req.authType!=='session' || !req.authUser?.id || (!ehDono(req.authUser) && (!pode(req.permissoes,'conversas','editar') || !pode(req.permissoes,'funil','criar') || req.permissoes?.verValores===false)) || !clienteNoAlcanceDoModulo(req,'conversas',contact) || !clienteNoAlcanceDoModulo(req,'funil',contact))return res.status(403).json({ok:false,error:'Operador sem permissao para registrar este pedido.'});
-  try {res.json({ok:true,...decideClaraOrderReview(contact.id,String(req.body?.noteId||''),req.body?.action,req.authUser.id)});}
+  try {res.json({ok:true,...decideClaraOrderReview(contact.id,String(req.body?.noteId||''),req.body?.action,req.authUser.id,{actorSessionId:req.authUser.sessionId,binding:verifiedReceptionBinding(contact.id,contact.wa_numero_id)})});}
   catch(error){res.status(error.statusCode||409).json({ok:false,error:error.statusCode?error.message:'Nao foi possivel registrar; revise as condicoes do pedido.'});}
 });
 

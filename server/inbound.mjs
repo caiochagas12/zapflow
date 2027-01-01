@@ -499,6 +499,7 @@ export async function resumeReceptionSession(contactId,numeroId,sessionId,verify
   const binding=verifyBinding(contactId);
   const session=currentReceptionSession(contactId,numeroId,sessionId,binding,{allowPaused:true});
   if(!session)return {ok:false,reason:'Sessão ausente, expirada ou alterada.'};
+  if(session.purpose==='mug_order_review'&&db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.claraOrderReview.privateSessionId')=? AND json_extract(meta_json,'$.claraOrderDecision') IS NULL").get(contactId,sessionId))return {ok:false,reason:'Decida o pedido pendente ou revogue a sessão antes de retomar.'};
   const pending=receptionPending(contactId,session,numeroId);
   let excluded=session.excludedIds;
   let resumable=pending;

@@ -11,8 +11,8 @@ import { dataUrlDaImagemSalva } from './media-storage.mjs';
 import { inspectSecurity } from './security-guard.mjs';
 import { pauseForSecurityReview } from './scope-review.mjs';
 import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, catalogProductsMentioned, unresolvedCatalogRequest, knownCardAcceptanceReply, knownPixAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours, pickupAddressInquiry, quantityForProduct, isContextualDeadlineQuestion, quantityAfterProductAnchor } from './ai-order-checklist.mjs';
-import { claraPilotMode, currentReceptionSession, pauseReceptionReview } from './clara-pilot.mjs';
-import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraReview, readClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
+import { claraPilotMode, currentReceptionSession, updateReceptionSession, pauseReceptionReview } from './clara-pilot.mjs';
+import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraReview, readClaraOrderRuntime, computeClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
 import {
   approvalPromptContext,
   parseApprovalContract,
@@ -977,8 +977,11 @@ export async function processIncomingMessage(contactId, text, { live = false, op
   if (homologation && !claraHomologationAllowed()) return { paused: true, replyText: null };
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contactId);
   if (!contact) return null;
+  let privateCommercial=null;
   if(receptionSession){
-    if(!currentReceptionSession(contactId,receptionSession.numeroId,receptionSession.id,receptionSession.binding)||!isCurrent())return {paused:true,replyText:null};
+    const scope=currentReceptionSession(contactId,receptionSession.numeroId,receptionSession.id,receptionSession.binding);
+    if(scope?.purpose==='mug_order_review')privateCommercial=scope;
+    if(!scope||!isCurrent())return {paused:true,replyText:null};
     operational=false;homologation=false;approvalId=null;
   }else if(claraPilotMode(contact.wa_numero_id)==='isolated_reception')return {paused:true,replyText:null};
   const pauseForReview=(id,reason,meta={})=>!isCurrent()?{stale:true,replyText:null}:receptionSession
@@ -1365,19 +1368,23 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   const pendingQuote = previousMessage?.sender === 'ai' && previousMeta.claraQuote;
   const summaryDelivered = homologation ? pendingQuote?.homologation === true && previousMeta.claraHomologationReply === true : previousMeta.sent && !pendingQuote?.homologation;
   const boundQuote = Boolean(pendingQuote && summaryDelivered && !previousMeta.ambiguous && previousMessage.body === pendingQuote.text);
-  const savedOrder = receptionSession?null:readClaraOrderRuntime(contactId);
+  const savedOrder = receptionSession?privateCommercial?.commercialState||null:readClaraOrderRuntime(contactId);
   const mugProducts = products.filter((product) => /\bcanecas?\b/i.test(product.name));
   const currentOrderProduct = mugProducts.find((product) => product.id === savedOrder?.productId)
     || (mugProducts.length === 1 && checklistCustomers.some((message) => /\bcanecas?\b/i.test(message.body)) ? mugProducts[0] : null);
   let runtimeOrder = null;
   if(!isCurrent())return {stale:true,replyText:null};
-  if (currentOrderProduct&&!receptionSession) {
+  if (currentOrderProduct&&(!receptionSession||privateCommercial)) {
     const priorAi = orderHistory.filter((message) => message.sender === 'ai').at(-1)?.body || '';
-    runtimeOrder = updateClaraOrderRuntime(contactId, {
+    const orderInput = {
       product: currentOrderProduct, products, customerMessages: checklistCustomers, currentText: text,
       currentMessageId: fullHistory.filter((message) => message.sender === 'client').at(-1)?.id || null,
       currentImage: Boolean(imageDataUrl || checklistCustomers.at(-1)?.hasImage), priorAi, awaitingConfirmation: boundQuote,
-    });
+    };
+    if(privateCommercial){
+      runtimeOrder=computeClaraOrderRuntime(savedOrder,orderInput);
+      if(!isCurrent()||!updateReceptionSession(contactId,receptionSession.numeroId,receptionSession.id,receptionSession.binding,{commercialState:runtimeOrder}))return {stale:true,replyText:null};
+    }else runtimeOrder=updateClaraOrderRuntime(contactId,orderInput);
   }
   const orderScopedChecklistCustomers = runtimeOrder ? [
     ...checklistCustomers.filter((message) => runtimeOrder.messageRefs.includes(message.messageId)),
@@ -1386,7 +1393,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   ] : checklistCustomers;
   if (homologation && !claraHomologationAllowed()) return { paused: true, replyText: null };
   const autonomousOrder = homologation || (operational && claraAutonomousOrderAllowedInLab());
-  const strictMugDecision = autonomousOrder || (operational && Boolean(runtimeOrder || pendingQuote));
+  const strictMugDecision = autonomousOrder || ((operational||privateCommercial) && Boolean(runtimeOrder || pendingQuote));
   const correction = strictMugDecision && pendingQuote && !isConfirmationReply(text);
   let checklistReply = nextOrderChecklistReply({
     currentText: pickupSelected ? 'Retirada' : text,
@@ -1431,7 +1438,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   if(!isCurrent())return {stale:true,replyText:null};
   if (orderModule && /^Confirmando:/i.test(checklistReply) && (directReply === checklistReply || pickupSelected || orderModule.logisticsChoiceFromText(text))) {
     directReply = checklistReply;
-    claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded, homologation);
+    claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded, homologation, privateCommercial?receptionSession:null);
     if (claraQuote?.question) {
       directReply = pickupReply ? pickupReply+'\n'+claraQuote.question : claraQuote.question;
       claraQuote = null;
@@ -1441,7 +1448,14 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
       directReply = (pickupReply ? pickupReply+'\n\n' : '') + checklistReply.replace(/Está correto\?$/, () => `Retirada na loja. Prazo mínimo: ${claraQuote.deadlineHours}h após pagamento do sinal. Está correto?`);
     }
   }
-  if(receptionSession&&(directReply===closing||checklistReply===closing||directReply===manualClosing))return pauseForReview(contactId,'Confirmação de pedido exige revisão humana. Nenhum pedido foi registrado.');
+  if(receptionSession&&(directReply===closing||checklistReply===closing||directReply===manualClosing)){
+    if(privateCommercial&&boundQuote&&confirmationEligible&&isConfirmationReply(fullHistory.at(-1)?.body)&&pendingQuote?.privateSessionId===receptionSession.id&&pendingQuote.pilotNumeroId===receptionSession.numeroId&&confirmationMeta.isolatedReceptionSessionId===receptionSession.id&&confirmationMeta.isolatedReceptionReady===true&&fullHistory.at(-1)?.sender==='client'){
+      try { orderModule.validateCurrentMugQuote(pendingQuote,companyProfile); }
+      catch { return pauseForReview(contactId,'Condições do pedido mudaram. Atendimento pausado.',{orderClosingHandoff:true}); }
+      return pauseForReview(contactId,'Cliente aceitou o resumo. Confira e registre o pedido.\n\n'+pendingQuote.text,{orderClosingHandoff:true,claraOrderReview:{summaryId:previousMessage.id,confirmationId:fullHistory.at(-1).id,numeroId:receptionSession.numeroId,privateSessionId:receptionSession.id}});
+    }
+    return pauseForReview(contactId,'Confirmação de pedido exige revisão humana. Nenhum pedido foi registrado.');
+  }
   if (!autonomousOrder && directReply === closing && checklistReply === closing) {
     if (strictMugDecision && orderModule) {
       try { orderModule.validateCurrentMugQuote(pendingQuote, companyProfile); }
@@ -1617,6 +1631,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   if (claraQuote && replyText !== directReply) claraQuote = null;
   if (claraQuote) {
     claraQuote.text=replyText;
+    if(privateCommercial){claraQuote.privateSessionId=receptionSession.id;claraQuote.pilotNumeroId=receptionSession.numeroId;}
     if (operational && !homologation && confirmationMeta.numeroId && claraPilotMode(confirmationMeta.numeroId)==='order_review') claraQuote.pilotNumeroId=confirmationMeta.numeroId;
   }
   let orderId;

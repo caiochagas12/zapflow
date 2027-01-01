@@ -74,9 +74,9 @@ export function receptionStatus(contactId,numeroId,binding,operator=null){
   const eligible=Boolean(contact&&binding&&(!aliveGrant(state)||own));
   const valid=authorized&&eligible&&state.grant.binding===binding;
   const existing=own&&state.session&&Number.isFinite(state.session.expiresAt)?state.session:null;
-  const session=existing?{id:existing.id,status:existing.revoked?'revoked':!aliveSession(state,existing.id)||!valid?'expired':existing.paused||globalChanged(contact,existing)?'paused':'active',expiresAt:new Date(existing.expiresAt).toISOString(),reviewRequired:Boolean(existing.reviewRow)}:null;
+  const session=existing?{id:existing.id,status:existing.revoked?'revoked':!aliveSession(state,existing.id)||!valid?'expired':existing.paused||globalChanged(contact,existing)?'paused':'active',expiresAt:new Date(existing.expiresAt).toISOString(),reviewRequired:Boolean(existing.reviewRow),...(existing.purpose==='mug_order_review'?{purpose:existing.purpose}:{})}:null;
   const ownOperator=!operator||(state?.grant.actorId===operator.actorId&&state?.grant.actorSessionId===operator.actorSessionId);
-  return {eligible,canStart:Boolean(valid&&!existing&&ownOperator),authorized,authorizedUntil:authorized?new Date(state.grant.expiresAt).toISOString():null,reason:eligible&&(!authorized||valid)?null:'Vínculo do destinatário ou autorização indisponível. Confira no WhatsApp original e na configuração do número.',session};
+  return {eligible,canStart:Boolean(valid&&!existing&&ownOperator),authorized,authorizedUntil:authorized?new Date(state.grant.expiresAt).toISOString():null,...(authorized&&state.grant.purpose==='mug_order_review'?{grantedPurpose:'mug_order_review'}:{}),reason:eligible&&(!authorized||valid)?null:'Vínculo do destinatário ou autorização indisponível. Confira no WhatsApp original e na configuração do número.',session};
 }
 export function authorizedReceptionSession(contactId,numeroId,binding,{allowPaused=false}={}){
   const state=stateOf(numeroId);
@@ -89,7 +89,14 @@ export function currentReceptionSession(contactId,numeroId,sessionId,binding,{al
   if(!allowPaused&&(state.session.paused||globalChanged(contact,state.session)))return null;
   return state.session;
 }
-export function changeReceptionSession(contactId,numeroId,{action,sessionId,binding,actorId,actorSessionId}){
+export function privateCommercialReviewAuthority(contactId,numeroId,sessionId,binding,actorId,actorSessionId){
+  const state=stateOf(numeroId);
+  const session=currentReceptionSession(contactId,numeroId,sessionId,binding,{allowPaused:true});
+  if(!session||session.purpose!=='mug_order_review'||!session.paused||!session.reviewRow||globalChanged(validNumberContact(contactId,numeroId),session)||state?.grant.actorId!==actorId||state.grant.actorSessionId!==actorSessionId)return null;
+  return session;
+}
+
+export function changeReceptionSession(contactId,numeroId,{action,sessionId,binding,actorId,actorSessionId,purpose='reception'}){
   const authority=receptionAuthority(actorId,actorSessionId,unidadeAtualId());
   if(!authority)throw error('Operador autorizado necessário.',403);
   const state=stateOf(numeroId),contact=validNumberContact(contactId,numeroId);
@@ -103,9 +110,11 @@ export function changeReceptionSession(contactId,numeroId,{action,sessionId,bind
   if(!contact||!binding)throw error('Vínculo verificado do destinatário necessário.');
   if(aliveGrant(state)&&(state.grant.actorId!==actorId||state.grant.actorSessionId!==actorSessionId))throw error('Autorização pertence a outra sessão administrativa. Revogue antes de iniciar.',403);
   if(action==='authorize'){
+    if(!['reception','mug_order_review'].includes(purpose))throw error('Finalidade de sessao invalida.',400);
     if(aliveGrant(state)){
+      if((state.grant.purpose||'reception')!==purpose)throw error('Revogue a autorizacao anterior antes de mudar a finalidade.');
       if(!own||state.grant.binding!==binding)throw error('Autorização existente precisa ser revogada antes de continuar.');
-    }else save(numeroId,{grant:{boot,unitId:unidadeAtualId(),numeroId,contactId,binding,actorId,actorSessionId,authority,expiresAt:Date.now()+grantMs},session:null});
+    }else save(numeroId,{grant:{boot,unitId:unidadeAtualId(),numeroId,contactId,binding,actorId,actorSessionId,authority,purpose,expiresAt:Date.now()+grantMs},session:null});
     return receptionStatus(contactId,numeroId,binding);
   }
   if(!own||!aliveGrant(state)||state.grant.binding!==binding)throw error('Autorize o contato novamente.');
@@ -116,7 +125,7 @@ export function changeReceptionSession(contactId,numeroId,{action,sessionId,bind
   if(action==='start'||action==='reset'){
     const boundary=db.prepare('SELECT COALESCE(MAX(rowid),0) n FROM messages WHERE contact_id=?').get(contactId).n;
     const expiry=action==='reset'?existing.expiresAt:Math.min(Date.now()+sessionMs,state.grant.expiresAt);
-    save(numeroId,{...state,session:{id:crypto.randomUUID(),boundary,openedAt:Date.now(),expiresAt:expiry,paused:Boolean(Date.parse(globalPause(contact))>Date.now()),globalPause:globalPause(contact),reviewRow:null,excludedIds:[]}});
+    save(numeroId,{...state,session:{id:crypto.randomUUID(),boundary,openedAt:Date.now(),expiresAt:expiry,paused:Boolean(Date.parse(globalPause(contact))>Date.now()),globalPause:globalPause(contact),reviewRow:null,excludedIds:[],...(state.grant.purpose==='mug_order_review'?{purpose:'mug_order_review',commercialState:null}:{})}});
   }else if(action==='pause')save(numeroId,{...state,session:{...existing,paused:true}});
   else if(action!=='resume')throw error('Ação de sessão inválida.',400);
   return receptionStatus(contactId,numeroId,binding);
