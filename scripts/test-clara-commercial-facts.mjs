@@ -49,6 +49,12 @@ const cases=[
  ['RED_FACT_BARE_PRICE',async()=>review(await turn('Quanto custa um topo de bolo?','Noventa.'))],
  ['RED_FACT_UNAVAILABLE_SIZE',async()=>review(await turn('Vocês fazem adesivo 4x4 A3?','Sim, fazemos adesivo 4x4 A3.'))],
  ['PRESERVE_PRICE',async()=>{const o=await turn('Quanto ficam 10 canecas?','Ficam R$ 999,00.');assert.deepEqual(o.sent,['Ficam R$ 280,00 no total.']);assert.equal(o.calls,0);}],
+ ['COMPOSE_PRICE_DEADLINE',async()=>{const o=await turn('Quanto ficam duas canecas e qual prazo pra ficar pronto?','Resposta indevida.');assert.equal(o.sent.length,1);assert.match(o.sent[0],/R\$ 56,00 no total/);assert.match(o.sent[0],/24h.*50%/);assert.equal(o.calls,0);}],
+ ['COMPOSE_REVERSE_PRICE_DEADLINE',async()=>{const o=await turn('Qual o prazo e quanto custam 16 canecas?','Resposta indevida.');assert.equal(o.sent.length,1);assert.match(o.sent[0],/R\$ 448,00 no total/);assert.match(o.sent[0],/48h.*50%/);assert.equal(o.calls,0);}],
+ ['COMPOSE_PRICE_DEADLINE_PIX',async()=>{const o=await turn('Quanto ficam 3 canecas no Pix e qual o prazo?','Resposta indevida.');assert.equal(o.sent.length,1);assert.match(o.sent[0],/R\$ 79,00 no total/);assert.match(o.sent[0],/24h.*50%/);assert.equal(o.calls,0);}],
+ ['COMPOSE_ART_READY_PRICE_DEADLINE',async()=>{const o=await turn('Tenho a arte pronta. Quanto ficam 2 canecas e qual o prazo?','Resposta indevida.');assert.equal(o.sent.length,1);assert.match(o.sent[0],/R\$ 56,00 no total/);assert.match(o.sent[0],/24h.*50%/);assert.equal(o.calls,0);}],
+ ['COMPOSE_UNIT_PRICE_AND_QUANTITY',async()=>{const o=await turn('Quanto custa caneca e qual o prazo?','Resposta indevida.');assert.equal(o.sent.length,1);assert.match(o.sent[0],/R\$ 28,00/);assert.match(o.sent[0],/quantidade/i);assert.equal(o.calls,0);}],
+ ['COMPOSE_OUT_OF_RANGE_REVIEW',async()=>review(await turn('Quanto ficam 101 canecas e qual o prazo?','Resposta indevida.'))],
  ['PRESERVE_DEADLINE',async()=>{const o=await turn('Qual o prazo para 10 canecas?','Fica pronto em 1 hora.');assert.deepEqual(o.sent,['São 24h após o pagamento do sinal, que é 50% do valor.']);assert.equal(o.calls,0);}],
  ['PRESERVE_GENERAL_CONVERSATION',async()=>{const o=await turn('Vocês atendem empresas?','Sim, atendemos empresas.');assert.deepEqual(o.sent,['Sim, atendemos empresas.']);assert.equal(o.calls,1);}],
  ['PRESERVE_GREETING',async()=>{const o=await turn('Boa noite','Fazemos qualquer coisa.');assert.deepEqual(o.sent,['Olá, como podemos ajudar?']);assert.equal(o.calls,0);}],
@@ -56,5 +62,5 @@ const cases=[
 ];
 let passed=0;
 for(const [name,fn] of cases){try{await fn();passed++;console.log('PASS '+name);}catch(e){console.error(name+': '+e.message);}}
-if(passed===cases.length)console.log('PASS_COMMERCIAL_FACT_BOUNDARY 18/18');
+if(passed===cases.length)console.log('PASS_COMMERCIAL_FACT_BOUNDARY 24/24');
 else process.exitCode=1;
