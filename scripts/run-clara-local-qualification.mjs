@@ -97,7 +97,7 @@ tasks.push(async()=>{
   const runner='sha256:008f46b83582ee483a1e10dd0f01c7143ce631888f3350165431e346559eb1f3';
   const probe=spawnSync('docker',['image','inspect',runner,'--format','{{.Id}}'],{encoding:'utf8',windowsHide:true,env,timeout:10000});
   if(probe.status!==0||probe.stdout.trim()!==runner){results.push({id:'approval-boundary-restart',status:'BLOCKED',reason:'Reviewed offline Docker runner unavailable'});return;}
-  const command='set -eu; mkdir /eval; cp -a /source/scripts /source/server /source/package.json /eval/; ln -s /app/node_modules /eval/node_modules; cd /eval; node '+boundaryFixture+' --boundary-first; node '+boundaryFixture+' --boundary-http-check; node '+boundaryFixture+' --boundary-http-restart';
+  const command='set -eu; mkdir /eval; cp -a /source/scripts /source/server /source/package.json /eval/; ln -s /app/node_modules /eval/node_modules; cd /eval; node '+boundaryFixture+' --boundary-intent; node '+boundaryFixture+' --boundary-first; node '+boundaryFixture+' --boundary-second; node '+boundaryFixture+' --boundary-http-check; node '+boundaryFixture+' --boundary-http-restart; node '+boundaryFixture+' --boundary-http-final';
   results.push(await run(root,'approval-boundary-restart',['run','--rm','--pull=never','--network','none','--memory','2g','--cpus','2','--pids-limit','128','--mount','type=bind,source='+root+',target=/source,readonly','-e','NODE_ENV=test','-e','ZAPFLOW_TEST_MEMORY=0','-e','ZAPFLOW_DATA_DIR=/tmp/clara-review-eval-boundary-http','-e','ZAPFLOW_SEED_EXAMPLES=0','--entrypoint','sh',runner,'-c',command],false,'docker'));
 });
 tasks.push(...orderNames.map(name=>async()=>{results.push(await withCopy(work=>run(work,name,['scripts/'+name+'.mjs'])));}));
