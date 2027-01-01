@@ -68,6 +68,8 @@ if(process.env.WA_NUMERO_ID){
     const path='/api/orders/'+result.orderId;
     assert.equal((await api(path+'/clara-pix-signal')).status,'awaiting_art');
     assert.equal((await api(path+'/clara-pix-signal','POST')).status,'awaiting_art');
+    const generic=await t.api('/api/finance/v3/pix-charges',{method:'POST',headers,body:{amount:137.50,order_id:result.orderId}});
+    assert.equal(generic.status,409,'generic order-linked Pix cannot bypass artwork approval');
     const assets=(await api(path+'/attachments')).attachments;
     const version=(await api(path+'/lines/'+assets[0].order_line_id+'/artwork-versions','POST',{attachmentId:assets[0].id})).artwork;
     assert.equal((await api(path+'/clara-pix-signal')).status,'awaiting_art');
@@ -84,7 +86,13 @@ if(process.env.WA_NUMERO_ID){
   assert.match(sends.at(-1).text,/137,50/);assert.match(sends.at(-1).text,/fixture@example\.invalid/);
   assert.doesNotMatch(sends.at(-1).text,/ord_[a-f0-9]+/i);
   assert.equal(Buffer.from(sends.at(-1).image,'base64').subarray(0,8).toString('hex'),'89504e470d0a1a0a');
-  assert.match(sends.at(-1).text,/541?6?137\.50|5406137\.50/);
+    const payload=sends.at(-1).text.split('Pix copia e cola:\n')[1].split('\n')[0];
+  assert.match(payload,/5406137\.50/);
+  let crc=0xffff;
+  for(const ch of payload.slice(0,-4)){crc^=ch.charCodeAt(0)<<8;for(let i=0;i<8;i++)crc=((crc&0x8000)?((crc<<1)^0x1021):crc<<1)&0xffff;}
+  assert.equal(payload.slice(-4),crc.toString(16).toUpperCase().padStart(4,'0'));
+  const QRCode=(await import('qrcode')).default;
+  assert.deepEqual(Buffer.from(sends.at(-1).image,'base64'),await QRCode.toBuffer(payload,{width:240,margin:1}));
   const retry=await api(first.reviewRoute,'POST',first.body);assert.equal(retry.orderId,order.result.orderId);
   assert.equal((await api(order.path+'/clara-pix-signal','POST')).status,'sent');
   assert.equal((await attempts()).length,first.n+1);
