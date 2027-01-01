@@ -41,7 +41,7 @@ export function recordClaraProductionNotice(orderId) {
   const tasks = db.prepare(`SELECT t.status,a.id attachment FROM (${artworkTasks}) t LEFT JOIN artwork_versions v ON v.id=t.versionId LEFT JOIN order_attachments a ON a.id=v.attachment_id AND a.order_id=t.orderId WHERE t.orderId=?`).all(orderId);
   if (!tasks.length || tasks.some(t=>t.status!=='approved' || !t.attachment)) return false;
   const key = 'clara-production-ready:'+orderId;
-  if (!criarAviso({chave:key,tipo:'clara_production_ready',titulo:'Pedido liberado para produção',texto:'Pedido #'+orderId+': sinal confirmado e arte aprovada. Confira o pedido na produção.',clienteId:order.contact_id,responsavelId:operator,somenteInterno:true})) return false;
+  if (!criarAviso({chave:key,tipo:'clara_production_ready',titulo:'Pedido liberado para produção',texto:claraNoticeSummary(order)+'Sinal confirmado e arte aprovada. Confira o pedido na produção.',clienteId:order.contact_id,responsavelId:operator,somenteInterno:true})) return false;
   const notice = db.prepare('SELECT id FROM avisos WHERE chave=?').get(key);
   db.prepare('INSERT INTO avisos_whats(id,aviso_id,user_id,status,motivo,criado_em) VALUES(?,?,?,?,?,?)').run(uid('avw'),notice.id,operator,'simulado','Homologação isolada; nenhum WhatsApp enviado.',new Date().toISOString());
   return true;
@@ -136,10 +136,19 @@ function commercialNoticeScope(state) {
 
 const brl=cents=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(cents/100);
 
+// Human-readable copy only. Technical identifiers stay in notice keys/metadata.
+export function claraNoticeSummary(order, line=null, total=Math.round(Number(order.total_amount)*100)) {
+  const name=String(order.customer_name||'').trim().replace(/\s+/g,' ');
+  const customer=name && /^[\p{L}][\p{L} .'-]{0,79}$/u.test(name) ? 'Cliente: '+name+'. ' : '';
+  const product=String(line?.item_name||order.item_name||'Pedido').replace(/\s+/g,' ').slice(0,160);
+  return customer+(line?.ordered_qty??order.quantity)+' \u00d7 '+product+'. Total '+brl(total)+'. ';
+}
+
+
 function commercialNoticeText(ready,received,requestOutcome=null) {
   const {order,line,total,deposit}=ready;
   const prefix=received?'Sinal confirmado: ':requestOutcome==='sent'?'Solicitação Pix enviada; sinal pendente: ':requestOutcome==='unconfirmed'?'Envio Pix não confirmado; sinal pendente: ':'Sinal pendente: ';
-  return ('Pedido #'+order.id+': '+line.ordered_qty+' × '+line.item_name+'. Total '+brl(total)+'. '+prefix+brl(deposit)+'. Retirada. Confira os detalhes no CRM.').slice(0,600);
+  return (claraNoticeSummary(order,line,total)+prefix+brl(deposit)+'. Retirada. Confira os detalhes no CRM.').slice(0,600);
 }
 
 function dispatchCommercialNotice({id,titulo,texto,chave,ready,evaluate}) {
@@ -200,7 +209,7 @@ export function recordReviewedClaraProductionNotice(orderId) {
   const ready=reviewedPixReady(orderId);
   if (!ready)return false;
   const {operator,order,numeroId}=ready, unidade=unidadeAtualId();
-  const chave='clara-production-ready:'+orderId, titulo='Pedido liberado para produção', texto='Pedido #'+orderId+': sinal confirmado e arte aprovada. Confira o pedido na produção.';
+  const chave='clara-production-ready:'+orderId, titulo='Pedido liberado para produção', texto=claraNoticeSummary(order)+'Sinal confirmado e arte aprovada. Confira o pedido na produção.';
   if (!criarAviso({chave,tipo:'clara_production_ready',titulo,texto,clienteId:order.contact_id,responsavelId:operator,somenteInterno:true}))return false;
   const id=db.prepare('SELECT id FROM avisos WHERE chave=?').get(chave).id;
   deferBackground(()=>naUnidade(unidade,()=>avisarPorWhatsApp({id,titulo,texto,responsavelId:operator,unidade,somenteResponsavel:true,numeroId,validarEnvio:()=>Boolean(getSettingDaUnidade('clara_production_whatsapp_enabled',false)===true && numeroId && db.prepare('SELECT 1 FROM wa_numeros WHERE id=? AND ativo=1').get(numeroId) && db.prepare('SELECT 1 FROM avisos WHERE id=? AND chave=?').get(id,chave) && reviewedPixReady(orderId)?.operator===operator)})));

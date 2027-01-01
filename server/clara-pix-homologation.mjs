@@ -3,7 +3,7 @@ import { ehDono } from './rede.mjs';
 import { claraHomologationAllowed } from './clara-order-runtime.mjs';
 import { createFinancialEntry, registerEntryPayment } from './finance-v3.mjs';
 import { criarAviso } from './avisos.mjs';
-import { recordClaraProductionNotice } from './clara-production-notice.mjs';
+import { recordClaraProductionNotice, claraNoticeSummary } from './clara-production-notice.mjs';
 import { asaasSandboxConfig, verifySandboxCustomer, createSandboxPayment, findSandboxPayment, getSandboxPayment, getSandboxPixQr, confirmSandboxPayment, checkedSandboxPayment } from './asaas-sandbox.mjs';
 
 aoAbrirUnidade(() => {
@@ -156,7 +156,7 @@ function settleIntent(event, actor) {
       .run(now, event.paymentReference, actor, now, order.id);
     if (card) reconcileCardFee(intentFor(order.id),event.netCents,actor);
     const notice = criarAviso({ chave: 'clara-pix-sinal:' + order.id, tipo: 'sinal_recebido', titulo: '[TESTE] Sinal recebido',
-      texto: 'Pedido #' + order.id + ': sinal de 50% confirmado. Pagamento liberado para produção; respeite a aprovação da arte. Prazo mínimo: ' + intent.deadline_hours + 'h a partir ' + (card ? 'da aprovação no cartão.' : 'do sinal.'),
+      texto: claraNoticeSummary(order)+'Sinal de 50% confirmado. Pagamento liberado para produção; respeite a aprovação da arte. Prazo mínimo: ' + intent.deadline_hours + 'h a partir ' + (card ? 'da aprovação no cartão.' : 'do sinal.'),
       clienteId: order.contact_id, responsavelId: order.responsible_id, somenteInterno: true });
     if (!notice) fail('Aviso de recebimento divergente.');
     db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)")
@@ -207,8 +207,8 @@ function markAsaasReview(orderId) {
   const intent = intentFor(orderId);
   if (!intent || intent.provider !== 'asaas_sandbox' || (intent.status !== 'pending' && intent.billing_type !== 'CREDIT_CARD')) return;
   db.prepare("UPDATE clara_pix_intents SET provider_status='REVIEW',last_checked_at=? WHERE order_id=?").run(nowISO(),orderId);
-  const order = db.prepare('SELECT contact_id,responsible_id FROM orders WHERE id=?').get(orderId);
-  if (order) criarAviso({ chave: 'clara-asaas-review:' + orderId, tipo: 'sinal_revisao', titulo: '[TESTE] ' + (intent.billing_type === 'CREDIT_CARD' ? 'Cartão' : 'Pix') + ' Sandbox requer revisão', texto: 'Pedido #' + orderId + ': cobrança ou pagamento precisa de conferência humana. Nenhuma nova baixa automática foi registrada.', clienteId: order.contact_id, responsavelId: order.responsible_id, somenteInterno: true });
+  const order = db.prepare('SELECT contact_id,responsible_id,customer_name,item_name,quantity,total_amount FROM orders WHERE id=?').get(orderId);
+  if (order) criarAviso({ chave: 'clara-asaas-review:' + orderId, tipo: 'sinal_revisao', titulo: '[TESTE] ' + (intent.billing_type === 'CREDIT_CARD' ? 'Cartão' : 'Pix') + ' Sandbox requer revisão', texto: claraNoticeSummary(order)+'Cobrança ou pagamento precisa de conferência humana. Nenhuma nova baixa automática foi registrada.', clienteId: order.contact_id, responsavelId: order.responsible_id, somenteInterno: true });
 }
 
 function captureCardIntent(intent,paymentId) {
@@ -221,7 +221,7 @@ function captureCardIntent(intent,paymentId) {
     db.prepare("UPDATE clara_pix_intents SET provider_payment_id=?,provider_status='CONFIRMED',captured_at=COALESCE(captured_at,?),last_checked_at=? WHERE order_id=?").run(paymentId,now,now,order.id);
     if (!current.captured_at) {
       const notice = criarAviso({chave:'clara-card-approved:'+order.id,tipo:'sinal_aprovado',titulo:'[TESTE] Cartão aprovado',
-        texto:'Pedido #'+order.id+': sinal aprovado no cartão, aguardando liquidação. Pode iniciar produção após aprovação da arte. Prazo mínimo: '+current.deadline_hours+'h.',
+        texto:claraNoticeSummary(order)+'Sinal aprovado no cartão, aguardando liquidação. Pode iniciar produção após aprovação da arte. Prazo mínimo: '+current.deadline_hours+'h.',
         clienteId:order.contact_id,responsavelId:order.responsible_id,somenteInterno:true});
       if (!notice) fail('Aviso de cartão divergente.');
       db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)")

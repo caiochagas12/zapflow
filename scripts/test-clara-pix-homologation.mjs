@@ -190,6 +190,10 @@ try {
   const receiptText=naUnidade(unit,()=>db.prepare("SELECT body FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraPixConfirmation')=1").get(a.contact).body);
   assert.match(receiptText,/Sinal Pix de R\$\s*137,50 confirmado/);
   assert.doesNotMatch(receiptText,/\[TESTE\]|simulad|Sandbox/i);
+  assert.ok(!receiptText.includes(a.order.id));
+  const receiptNotice=avisos.json.avisos.find(n=>n.titulo.includes('Sinal recebido'));
+  assert.ok(!receiptNotice.texto.includes(a.order.id),'simulated signal notice must not disclose technical ID');
+  assert.match(receiptNotice.texto,/10.*Caneca/i);
   assert.equal((await simulate(a.order.id)).status,200);
   assert.equal(ledger().length,initialLedger.length+1);
   assert.equal((await api('/api/avisos',{unit})).json.avisos.filter(n=>n.titulo.includes('Sinal recebido')).length,1);

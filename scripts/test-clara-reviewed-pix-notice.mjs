@@ -106,6 +106,11 @@ assert.equal(outbound.length,1,'one WhatsApp dispatch');
 assert.equal(outbound[0].phone,'5500000000000','only configured production operator');
 assert.equal(outbound[0].numeroId,numeroId,'send from the order origin number');
 assert.match(outbound[0].text,/sinal confirmado/i);
+for (const message of [notices()[0].texto, outbound[0].text]) {
+  assert.ok(!message.includes(order.id), 'production readiness must not disclose technical order identifiers');
+  assert.match(message,/10.*Caneca/i);
+  assert.match(message,/275,00/);
+}
 assert.equal(db.prepare("SELECT status FROM avisos_whats WHERE aviso_id=? AND user_id=?").get(notices()[0].id,operator)?.status,'enviado');
 console.log('PASS reviewed customer order: operator-confirmed Pix threshold and approved art, exactly one notice');
 async function nextOrder(phone){

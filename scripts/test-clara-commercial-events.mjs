@@ -24,7 +24,7 @@ const actual='iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAAAAABVicqIAAAAPUlEQVR4nO3NAQkAAA
 const folder=pastaDeMidia(unidadeAtualId());fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,imageName),Buffer.from(actual,'base64'));
 let seq=0;
 async function turn(phone,text,isImage=false){return handleInboundMessage({phone,numeroId,text,waId:'review-fixture-'+(++seq),send:async()=>({sent:true}),...(isImage?{meta:{imageUrl:'/api/media/'+imageName},imageDataUrl:'data:image/png;base64,'+actual}:{})});}
-async function confirmed(phone,quantity=10){for(const [text,isImage] of [[`Quero ${quantity} canecas personalizadas.`],['Segue a arte.',true],['PIX'],['Retirada'],['Sim, confirmo.']]) await turn(phone,text,isImage); const contact=db.prepare('SELECT * FROM contacts WHERE phone=?').get(phone);const note=db.prepare("SELECT * FROM messages WHERE contact_id=? AND sender='note' ORDER BY rowid DESC LIMIT 1").get(contact.id);assert.ok(JSON.parse(note?.meta_json||'{}').claraOrderReview,'review note must bind exact accepted summary');return {contact,note};}
+async function confirmed(phone,quantity=10){for(const [text,isImage] of [[`Quero ${quantity} canecas personalizadas.`],['Segue a arte.',true],['PIX'],['Retirada'],['Sim, confirmo.']]) await turn(phone,text,isImage); const contact=db.prepare('SELECT * FROM contacts WHERE phone=?').get(phone);db.prepare('UPDATE contacts SET name=? WHERE id=?').run('Ana Fixture',contact.id); const note=db.prepare("SELECT * FROM messages WHERE contact_id=? AND sender='note' ORDER BY rowid DESC LIMIT 1").get(contact.id);assert.ok(JSON.parse(note?.meta_json||'{}').claraOrderReview,'review note must bind exact accepted summary');return {contact,note};}
 const {redeDb}=await import('../server/rede.mjs');
 const {registerOrderFinancialRoutes,assertProductionAuthorized,authorizeProductionException}=await import('../server/order-financial-workflow.mjs');
 const {registerFinanceV3Routes}=await import('../server/finance-routes-v3.mjs');
@@ -72,6 +72,11 @@ const prematureProduction=readNotice('clara-production-ready');
 assert.equal(db.prepare('SELECT op_stage FROM orders WHERE id=?').get(order.id).op_stage,'recebido');
 await new Promise(resolve=>setTimeout(resolve,50));
 assert.deepEqual({created:Boolean(created),beforePaid:Boolean(beforePaid),shortPaid:Boolean(shortPaid),paid:Boolean(paid),prematureProduction:Boolean(prematureProduction),outbound:outbound.length},{created:true,beforePaid:false,shortPaid:false,paid:true,prematureProduction:false,outbound:2},'order and verified signal must notify independently before art approval');
+for (const message of [created.texto, paid.texto, ...outbound.map(m=>m.text)]) {
+  assert.ok(!message.includes(order.id), 'technical order identifier must not appear in notification text');
+  assert.match(message,/Ana Fixture/);
+  assert.match(message,/10.*Caneca/i);
+}
 assert.match(created.texto,/10.*Caneca/i);
 assert.match(created.texto,/275,00/);
 assert.match(created.texto,/137,50/);
