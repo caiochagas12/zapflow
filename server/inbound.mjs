@@ -6,12 +6,15 @@ import { db, getSetting, setSetting, uid, unidadeAtualId, naUnidade } from './db
 import { processIncomingMessage } from './ai.mjs';
 import { claraPilotMode, numberAutomationAllowed, currentReceptionSession, updateReceptionSession, pauseReceptionReview, invalidateReceptionOrigin, receptionEmergencyStopped } from './clara-pilot.mjs';
 import { classifyScopeReview, reviewInbound, scopeReviewContinuation, isScopeReviewPause, pauseForScopeReview } from './scope-review.mjs';
+import { observeSimulatedArtworkFeedback, recordArtworkFeedback } from './clara-artwork-feedback.mjs';
+import { realArtworkDeliveryForFeedback } from './clara-artwork-delivery.mjs';
 import { contatoPorTelefone, contatoWhatsAppOpaco } from './telefone.mjs';
 import { claimApprovalContinuation, consumeApproval, getApproval, markContinuation, requireApprovalRecovery } from './human-approval.mjs';
 import { finishOperationalSend, operationalGuardrailBlock, reserveOperationalSend, waitOperationalSpacing } from './operational-guardrails.mjs';
 import { listCatalogProducts } from './catalog-v3.mjs';
-import { nextOrderChecklistReply, pickupAddressInquiry } from './ai-order-checklist.mjs';
+import { nextOrderChecklistReply, pickupAddressInquiry, knownCardAcceptanceReply, knownPixAcceptanceReply } from './ai-order-checklist.mjs';
 import { claraHomologationAllowed, claraHomologationUnitSelected, isCancellationRequest, pauseClaraCancellationForReview, pauseClaraReview } from './clara-order-runtime.mjs';
+import './operations-workspace.mjs'; // Artwork-wait reads the operational order schema even before a quote.
 
 const FUSO = 'America/Sao_Paulo';
 
@@ -450,6 +453,61 @@ function receptionPending(contactId,session,numeroId){
   return db.prepare(`SELECT rowid,id,body,meta_json FROM messages WHERE contact_id=? AND rowid>? AND sender='client' AND json_extract(meta_json,'$.isolatedReceptionSessionId')=? ORDER BY rowid`)
     .all(contactId,answered,session.id).filter(m=>!session.excludedIds.includes(m.id));
 }
+function pendingCommercialReview(contactId){
+  return Boolean(db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.claraOrderReview') IS NOT NULL AND json_extract(meta_json,'$.claraOrderDecision') IS NULL LIMIT 1").get(contactId));
+}
+function artworkWaitingOrders(contactId,homologation=false){
+  return db.prepare("SELECT * FROM orders WHERE contact_id=? AND customer_origin=? AND substr(client_request_id,1,6)='clara_' AND op_stage IN ('recebido','preparo','aprovacao')").all(contactId,homologation?'Homologação Clara':'WhatsApp');
+}
+async function awaitingArtworkReply(contactId,numeroId,session,pending,profile,homologation=false){
+  const candidates=artworkWaitingOrders(contactId,homologation);
+  if(!candidates.length&&!session.awaitingArtworkOrderId)return undefined;
+  if(candidates.length!==1||(session.awaitingArtworkOrderId&&session.awaitingArtworkOrderId!==candidates[0].id))return null;
+  let state,signal;
+  if(homologation){
+    if(!claraHomologationAllowed())return null;
+    const order=candidates[0],summaryId=order.client_request_id.slice(6);
+    const review=db.prepare("SELECT rowid FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.claraOrderReview.homologation')=1 AND json_extract(meta_json,'$.claraOrderReview.summaryId')=? AND json_extract(meta_json,'$.claraOrderDecision.orderId')=? AND json_extract(meta_json,'$.claraOrderDecision.action')='approve'").get(contactId,summaryId,order.id);
+    const summary=db.prepare("SELECT body,meta_json FROM messages WHERE id=? AND contact_id=? AND sender='ai'").get(summaryId,contactId);
+    const meta=JSON.parse(summary?.meta_json||'{}'),q=meta.claraQuote;
+    const total=Math.round(Number(order.total_amount)*100);
+    if(!review||meta.claraHomologationReply!==true||meta.simulated!==true||!q?.homologation||q.text!==summary.body||q.totalCents!==total||!Number.isSafeInteger(total)||total<=0||q.logistics!=='retirada'||order.logistics_state!=='retirada'||q.items?.length!==1||order.deposit_required_cents!==Math.ceil(total/2)||JSON.parse(order.payment_terms_json||'{}').kind!=='upfront_50')return null;
+    const lines=db.prepare('SELECT * FROM order_lines WHERE order_id=?').all(order.id),item=q.items[0];
+    if(lines.length!==1)return null;
+    const line=lines[0];
+    if(line.cancelled_qty!==0||line.product_id!==item.product_id||(line.variant_id||null)!==(item.variant_id||null)||line.ordered_qty!==item.quantity||line.unit_price_cents!==item.unit_price_cents)return null;
+    if(db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender='note' AND (json_extract(meta_json,'$.claraCancellationReview')=1 OR json_extract(meta_json,'$.claraReview')=1 OR json_extract(meta_json,'$.pilotCommercialReview')=1 OR json_extract(meta_json,'$.scopeReview')=1 OR json_extract(meta_json,'$.securityBlocked')=1 OR json_extract(meta_json,'$.securityReview')=1) LIMIT 1").get(contactId,review.rowid))return null;
+    const entry=db.prepare("SELECT * FROM fin_entries WHERE origin_type='order' AND order_id=? AND origin_ref_id=?").get(order.id,order.id);
+    if(!entry||entry.amount_cents-entry.discount_cents!==total||entry.paid_cents!==0||entry.refunded_cents!==0)return {done:true};
+    const {approvedClaraArtwork}=await import('./order-assets.mjs');
+    state={order,total};
+    signal=db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraHomologationPixRequest')=1 AND json_extract(meta_json,'$.orderId')=?").get(contactId,order.id)?'sent':approvedClaraArtwork(order.id)?'ready':'awaiting_art';
+  }else{
+    const {reviewedPixOrder}=await import('./clara-production-notice.mjs');
+    const {claraArtworkSignalStatus}=await import('./clara-artwork-signal.mjs');
+    state=reviewedPixOrder(candidates[0].id);
+    if(!state||state.numeroId!==numeroId)return null;
+    signal=claraArtworkSignalStatus(state.order.id);
+  }
+  if(!['awaiting_art','ready','unavailable'].includes(signal))return {done:true};
+  if(pending.length!==1)return null;
+  const text=String(pending[0].body||'').normalize('NFD').replace(/\p{Diacritic}/gu,'').trim().toLowerCase().replace(/[?!.,]+$/,'');
+  const brl=cents=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(cents/100);
+  const quote=db.prepare("SELECT meta_json FROM messages WHERE id=? AND contact_id=? AND sender='ai'").get(state.order.client_request_id.slice(6),contactId);
+  const deadline=JSON.parse(quote?.meta_json||'{}').claraQuote?.deadlineHours;
+  if(/^(?:obrigad[oa]|valeu|ok|ta bom|tudo bem|entendi)$/.test(text))return {text:'Por nada! A equipe continua acompanhando seu pedido.'};
+  if(/^(?:qual (?:e )?o (?:valor|preco) e (?:o )?prazo|quanto fica e qual (?:e )?o prazo)$/.test(text)&&Number.isSafeInteger(deadline)&&deadline>0)return {text:'O valor total combinado é '+brl(state.total)+'. O prazo mínimo é de '+deadline+'h após o sinal, com a arte aprovada.'};
+  if(/^(?:qual (?:e )?o (?:valor|preco)(?: total)?(?: do pedido)?|quanto (?:custa|fica)(?: o pedido)?|qual (?:e )?o total)$/.test(text))return {text:'O valor total combinado do pedido é '+brl(state.total)+'.'};
+  if(/^(?:qual (?:e )?o prazo(?: de (?:producao|entrega))?|quanto tempo demora(?: para ficar pront[oa])?)$/.test(text)&&Number.isSafeInteger(deadline)&&deadline>0)return {text:'O prazo mínimo combinado é de '+deadline+'h após o pagamento do sinal, com a arte aprovada.'};
+  if(/^(?:como (?:esta|ficou) a arte|qual (?:e )?o status (?:da arte|do pedido)|a arte (?:ja )?esta pronta|ja esta pronto|o pedido (?:ja )?esta pronto)$/.test(text))return {text:signal==='ready'?'A arte está aprovada. Nossa equipe vai dar continuidade ao pedido.':'A equipe está cuidando da arte. O sinal só será solicitado após a aprovação da arte.'};
+  if(/^(?:me (?:manda|envia) (?:o )?pix|pode (?:mandar|enviar) o pix|qual (?:e )?o valor do sinal|posso pagar(?: agora)?|como (?:faco para )?pagar)$/.test(text))return {text:signal==='ready'?'Nossa equipe vai confirmar a solicitação do sinal antes do envio.':'O pagamento do sinal será solicitado após a aprovação da arte.'};
+  if(/^(?:qual (?:e )?o endereco(?: da loja)?|onde fica(?: a loja)?)$/.test(text)&&typeof profile?.pickupAddress==='string'&&profile.pickupAddress.trim())return {text:'Nosso endereço para retirada é '+profile.pickupAddress.trim()+'.'};
+  if(/^(?:aceita(?:m|mos)? (?:pix|cartao|credito|debito)|voces aceitam (?:pix|cartao|credito|debito))$/.test(text)){
+    const fact=knownPixAcceptanceReply(String(pending[0].body||''),profile)||knownCardAcceptanceReply(String(pending[0].body||''),profile);
+    return fact?{text:fact}:null;
+  }
+  return null;
+}
 async function replyWithReception(contactId,send,options){
   const {reception,numeroId}=options;
   const key=`${unidadeAtualId()}:${contactId}`;
@@ -479,7 +537,23 @@ async function replyWithReception(contactId,send,options){
   aiGenerationInFlight.add(key);
   try{
     const input=pending.slice(-20).map(m=>String(m.body||'').trim()).filter(Boolean).join('\n');
-    const reply=await processIncomingMessage(contactId,input,{live:true,operational:false,isCurrent:current,receptionSession:{id:session.id,numeroId,binding:verify(),boundary:session.boundary,sourceRow},excludeMessageIds:session.excludedIds,imageDataUrl:sourceRow===reception.sourceRow?options.imageDataUrl:''});
+    if(pendingCommercialReview(contactId))return pause('Decida o pedido pendente antes de retomar.',{pilotCommercialReview:true});
+    const waiting=await awaitingArtworkReply(contactId,numeroId,session,pending,getSetting('company_profile',{}));
+    if(!current())return {stale:true,replyText:null};
+    if(waiting===null)return pause('Alteração ou dúvida sobre pedido em andamento exige revisão humana.',{pilotCommercialReview:true});
+    if(waiting?.done)return {paused:true,replyText:null};
+    const reply=waiting?.text?{replyText:waiting.text,awaitingArtwork:true}:await processIncomingMessage(contactId,input,{live:true,operational:false,isCurrent:current,receptionSession:{id:session.id,numeroId,binding:verify(),boundary:session.boundary,sourceRow},excludeMessageIds:session.excludedIds,imageDataUrl:sourceRow===reception.sourceRow?options.imageDataUrl:''});
+    if(reply?.commercialAcceptanceAck||reply?.awaitingArtwork){
+      if(!current())return {stale:true,replyText:null};
+      const body=reply.commercialAcceptanceAck||reply.replyText, id=uid('msg');
+      db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)").run(id,contactId,body,JSON.stringify({sent:false,numeroId,isolatedReceptionSessionId:session.id,...(reply.commercialAcceptanceAck?{claraCommercialAcceptanceAck:true,confirmationId:reply.commercialReview.meta.claraOrderReview.confirmationId}:{claraArtworkInformation:true})}),new Date().toISOString());
+      const spacing=await waitOperationalSpacing(contact,{ai:true});
+      const result=spacing?(recordGuardrailBlock(contactId,spacing,id),{sent:false,reason:spacing.message,blockedBy:spacing.id}):current()?await sendSafely(send,body,contact,{ai:true,messageId:id,numeroId,reception:{current}}):{sent:false,blockedBy:'session-stale',reason:'Sessão indisponível.'};
+      recordSendResult(id,result);
+      if(reply.commercialAcceptanceAck&&current())return {...pause(reply.commercialReview.reason,{...reply.commercialReview.meta,relatedMessageId:id}),sent:Boolean(result.sent??result.sentViaWhatsApp)};
+      if(!Boolean(result.sent??result.sentViaWhatsApp)&&current())pause('Envio não confirmado. Confira no WhatsApp original antes de continuar.');
+      return {...reply,sent:Boolean(result.sent??result.sentViaWhatsApp)};
+    }
     if(reply?.replyText&&reply.messageId){
       const spacing=await waitOperationalSpacing(contact,{ai:true});
       const result=spacing ? (recordGuardrailBlock(contactId,spacing,reply.messageId),{sent:false,reason:spacing.message,blockedBy:spacing.id})
@@ -553,6 +627,22 @@ async function replyWithAi(contactId, text, send, options = {}) {
   try {
     const approvalId = options.approvalId || null;
     const inputText = options.resumeText || pendingClientText(contactId) || text;
+    if(options.homologation){
+      if(pendingCommercialReview(contactId)){
+        db.prepare("UPDATE contacts SET ai_paused_until='9999-12-31T23:59:59.999Z' WHERE id=?").run(contactId);
+        return {paused:true,reviewRequired:true,replyText:null};
+      }
+      const latest=db.prepare("SELECT body,meta_json FROM messages WHERE contact_id=? AND sender='client' ORDER BY rowid DESC LIMIT 1").get(contactId);
+      const lm=JSON.parse(latest?.meta_json||'{}');
+      const waiting=await awaitingArtworkReply(contactId,null,{},lm.simulated&&lm.claraHomologation&&latest.body===inputText?[latest]:[],getSetting('company_profile',{}),true);
+      if(!current())return {stale:true,replyText:null};
+      if(waiting===null)return pauseClaraReview(contactId,'Alteração ou dúvida sobre pedido em andamento exige revisão humana.',{pilotCommercialReview:true});
+      if(waiting?.done)return {paused:true,replyText:null};
+      if(waiting?.text){
+        const id=uid('msg');db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)").run(id,contactId,waiting.text,JSON.stringify({simulated:true,claraHomologationReply:true,claraArtworkInformation:true}),new Date().toISOString());
+        return {messageId:id,replyText:waiting.text,agentName:'Clara'};
+      }
+    }
     const reply = await processIncomingMessage(contactId, inputText, { live: true, operational: !options.simulated, homologation: options.homologation === true, isCurrent: current, approvalId, contextFromRowid: options.contextFromRowid, excludeMessageIds: options.excludeMessageIds, imageDataUrl: options.imageDataUrl });
     const finalHandoffIsCurrent = () => reply?.handoffToHuman
       && (aiTurn.get(key) || 0) === ticket
@@ -930,6 +1020,18 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
     "INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'client', NULL, ?, ?, ?)"
   ).run(inboundId, contact.id, body, JSON.stringify({ ...(waId ? { waId } : {}), ...(numeroId ? { numeroId } : {}), ...meta }), now);
   if(!homologation&&numeroId)invalidateReceptionOrigin(contact.id,numeroId,waRoute);
+  // A durable operator media receipt permits internal observation, not reception or reply.
+  if(!homologation&&!automationOrigin&&!skipAutomation&&waId&&numeroId){
+    const artwork=realArtworkDeliveryForFeedback(contact.id,numeroId,waRoute,verifyReceptionBinding);
+    if(artwork){
+      const security=await reviewInbound(contact.id,body,inboundId,imageDataUrl);
+      if(security)return {contactId:contact.id,paused:true,scopeReview:Boolean(security.scopeReview)};
+      if(pauseClaraCancellationForReview(contact.id,inboundId,body))return {contactId:contact.id,paused:true,cancellationReview:true};
+      const current=realArtworkDeliveryForFeedback(contact.id,numeroId,waRoute,verifyReceptionBinding);
+      if(current?.deliveryMessageId===artwork.deliveryMessageId)recordArtworkFeedback(contact.id,inboundId,body,current);
+      return {contactId:contact.id,paused:true};
+    }
+  }
   if(!homologation&&(receptionAdmission?.isolated||claraPilotMode(numeroId)==='isolated_reception'||claraPilotMode(contact.wa_numero_id)==='isolated_reception')){
     const binding=waRoute&&numeroId&&!automationOrigin&&typeof verifyReceptionBinding==='function'?verifyReceptionBinding(contact.id):null;
     const session=receptionAdmission?.sessionId?currentReceptionSession(contact.id,numeroId,receptionAdmission.sessionId,binding,{allowPaused:true}):null;
@@ -972,6 +1074,12 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   if (scopeReview?.scopeReview) return { contactId: contact.id, paused: true, scopeReview: true };
   if (scopeReview?.alreadyPaused) return { contactId: contact.id, paused: true };
   if (pauseClaraCancellationForReview(contact.id, inboundId, body, homologation)) return { contactId: contact.id, paused: true, cancellationReview: true };
+  if(homologation&&observeSimulatedArtworkFeedback(contact.id,inboundId,body))return {contactId:contact.id,paused:true};
+  if(homologation&&(pendingCommercialReview(contact.id)||artworkWaitingOrders(contact.id,true).length)){
+    if(skipAutomation||isAutomationPaused(contact)||!getAutoReplyConfig().aiFallback||getSetting('ai_config',{}).autoReply===false)return {contactId:contact.id,paused:true};
+    const reply=await replyWithAi(contact.id,body,send,{simulated:true,homologation:true});
+    return {contactId:contact.id,ai:Boolean(reply?.replyText),aiReply:reply,paused:Boolean(reply?.paused)};
+  }
 
   if (!homologation && automationOrigin && !sourceAllowed(contact.id,automationOrigin)) return pauseClaraReview(contact.id,'Origem de transferencia exige revisao humana.');
   if (!homologation && mixedPilotOrigins(contact.id)) return pauseClaraReview(contact.id,'Mensagens em numeros diferentes exigem revisao da equipe.');

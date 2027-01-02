@@ -17,6 +17,8 @@ import { nivelEmpresaMiddleware, registerPadroesRoutes } from './padroes.mjs';
 import { auditoriaMiddleware, registrarAuditoria } from './auditoria.mjs';
 import { handleInboundMessage, handleClaraHomologationTurn, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, resumePendingAutomation, retryFailedAiTurn, recoverDueAiTurns, continueAfterHumanApproval, scheduleChecklistFollowup, resumeReceptionSession } from './inbound.mjs';
 import { reviewInbound } from './scope-review.mjs';
+import { simulatedArtworkDelivery } from './clara-artwork-feedback.mjs';
+import { artworkDeliveryStatus, deliverArtworkForReview } from './clara-artwork-delivery.mjs';
 import { pollClaraAsaasSandbox } from './clara-pix-homologation.mjs';
 import { claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraCancellationForReview } from './clara-order-runtime.mjs';
 import { inspectSecurity } from './security-guard.mjs';
@@ -316,6 +318,23 @@ app.get('/api/kanban/history', (req, res) => {
 registerProductionRoutes(app);
 registerOrderFinancialRoutes(app);
 registerOrderAssetRoutes(app);
+function canSendArtworkForReview(req,orderId){
+  const order=db.prepare('SELECT contact_id FROM orders WHERE id=?').get(orderId);
+  const contact=order&&db.prepare('SELECT * FROM contacts WHERE id=?').get(order.contact_id);
+  return Boolean(req.authType==='session'&&ehDono(req.authUser)&&req.contextoUnidade?.origem==='explicita'&&receptionAuthority(req.authUser.id,req.authUser.sessionId,unidadeAtualId())&&contact&&clienteNoAlcanceDoModulo(req,'conversas',contact)&&clienteNoAlcanceDoModulo(req,'funil',contact));
+}
+app.get('/api/orders/:id/artwork/:versionId/send-for-review',(req,res)=>{
+  if(!canSendArtworkForReview(req,req.params.id))return res.status(403).json({ok:false,error:'Operador autorizado necessário.'});
+  res.json({ok:true,status:artworkDeliveryStatus(req.params.id,req.params.versionId),simulated:claraHomologationUnitSelected()});
+});
+app.post('/api/orders/:id/artwork/:versionId/send-for-review',async(req,res)=>{
+  if(!canSendArtworkForReview(req,req.params.id))return res.status(403).json({ok:false,error:'Operador autorizado necessário.'});
+  try{
+    const result=await deliverArtworkForReview(req.params.id,req.params.versionId,{actorId:req.authUser.id,actorSessionId:req.authUser.sessionId,verifiedBinding:verifiedOrderPaymentBinding,
+      send:({phone,numeroId,text,image,receptionCheck})=>enviarTexto(lerNumero(numeroId),phone,text,{typing:false,artworkImage:image,receptionCheck})});
+    res.json({ok:true,...result,simulated:claraHomologationUnitSelected()});
+  }catch{res.status(409).json({ok:false,error:'Envio não confirmado. Confira a conversa antes de prosseguir.'});}
+});
 function canRequestClaraSignal(req,orderId) {
   const order=db.prepare('SELECT contact_id FROM orders WHERE id=?').get(orderId);
   const contact=order&&db.prepare('SELECT * FROM contacts WHERE id=?').get(order.contact_id);
@@ -1575,7 +1594,7 @@ app.post('/api/contacts/:id/clara-order-review', async (req,res)=>{
   if(!contact)return res.status(404).json({ok:false,error:'Contato nao encontrado.'});
   if(req.authType!=='session' || !req.authUser?.id || (!ehDono(req.authUser) && (!pode(req.permissoes,'conversas','editar') || !pode(req.permissoes,'funil','criar') || req.permissoes?.verValores===false)) || !clienteNoAlcanceDoModulo(req,'conversas',contact) || !clienteNoAlcanceDoModulo(req,'funil',contact))return res.status(403).json({ok:false,error:'Operador sem permissao para registrar este pedido.'});
   try {
-    const outcome=decideClaraOrderReview(contact.id,String(req.body?.noteId||''),req.body?.action,req.authUser.id,{actorSessionId:req.authUser.sessionId,binding:verifiedReceptionBinding(contact.id,contact.wa_numero_id),requestPix:req.body?.requestPix===true});
+    const outcome=decideClaraOrderReview(contact.id,String(req.body?.noteId||''),req.body?.action,req.authUser.id,{actorSessionId:req.authUser.sessionId,binding:verifiedReceptionBinding(contact.id,contact.wa_numero_id),requestPix:req.body?.requestPix===true,homologation:claraHomologationFor(req)});
     if(outcome.paymentRequestPending){
       try {const delivery=await deliverPrivatePixRequest(outcome.orderId,{actorId:req.authUser.id,actorSessionId:req.authUser.sessionId,verifiedBinding:verifiedReceptionBinding,send:({phone,numeroId,text,receptionCheck})=>enviarTexto(lerNumero(numeroId),phone,text,{typing:false,receptionCheck})});outcome.paymentRequestStatus=delivery.status;}
       catch {outcome.paymentRequestStatus='uncertain';}
@@ -1740,6 +1759,8 @@ app.post('/api/contacts/:id/image-upload', async (req, res) => {
     : await analyzeImageWithVision(dataUrl, caption);
 
   const meta = { imageUrl, caption, visionSummary: vision.summary, visionProvider: vision.provider, simulated: sender === 'client' };
+  const artworkDelivery=sender==='human' && mode==='human' && claraHomologationFor(req) ? simulatedArtworkDelivery(contact.id,buf,req.authUser.id) : null;
+  if(artworkDelivery)meta.claraArtworkReviewDelivery=artworkDelivery;
   if (sender === 'client') db.prepare('UPDATE messages SET meta_json=? WHERE id=?').run(JSON.stringify(meta), mid);
   else db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     mid, contact.id, sender, sender === 'human' ? 'Você' : contact.name, caption || 'Foto enviada', JSON.stringify(meta), now

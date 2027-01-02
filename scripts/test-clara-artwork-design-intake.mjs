@@ -57,11 +57,12 @@ const note=db.prepare("SELECT id,meta_json FROM messages WHERE contact_id=? AND 
 assert.ok(note,'RED_PRIVATE_COMMERCIAL_REVIEW expected exact scoped order review');
 const {resumeReceptionSession}=await import('../server/inbound.mjs');
 assert.equal((await resumeReceptionSession(contact,numeroId,session.id,()=>binding(a),async()=>assert.fail('pending order must not resume'))).ok,false);
-assert.equal(sent.length,beforeConfirm,'human review must be silent');
+assert.equal(sent.length,beforeConfirm+1,'one acknowledgement before human review');
+assert.match(sent.at(-1).reply,/Recebemos seu pedido/i);
 assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,0,'no automatic order before human approval');
 assert.equal(db.prepare('SELECT COUNT(*) n FROM fin_entries').get().n,0);
 assert.equal(numberAutomationAllowed(other,numeroId),false);
-console.log('PASS_PRIVATE_COMMERCIAL_REVIEW scoped summary and acceptance, silent review, unrelated contacts untouched');const {definirEnvioDeAvisos}=await import('../server/avisos.mjs');
+console.log('PASS_PRIVATE_COMMERCIAL_REVIEW scoped summary and acceptance, single acknowledgement then silent review, unrelated contacts untouched');const {definirEnvioDeAvisos}=await import('../server/avisos.mjs');
 const {salvarAjustes}=await import('../server/ajustes.mjs');
 salvarAjustes({'aviso.whatsapp':false});
 setSettingDaUnidade('clara_production_operator_id',operator);
@@ -83,8 +84,9 @@ const {assertProductionAssetsReady}=await import('../server/order-assets.mjs');
 assert.throws(()=>assertProductionAssetsReady(decision.orderId,'em_producao'));
 assert.equal(db.prepare('SELECT COUNT(*) n FROM clara_pix_intents').get().n,0);
 assert.deepEqual(decideClaraOrderReview(contact,note.id,'approve',operator,exactAuthority),{orderId:decision.orderId,deduplicated:true});
-await turn(a,'Olá após registro.',session.id);
-assert.equal(sent.length,beforeConfirm,'private session revoked on approved order');
+await turn(a,'Qual o valor total?',session.id);
+assert.equal(sent.length,beforeConfirm+2,'one safe reply during artwork wait');
+assert.match(sent.at(-1).reply,/275,00/);
 assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,1);
 console.log('PASS_ARTWORK_DESIGN_INTAKE exact bound operator approval, one order, one receivable, pending artwork and no automatic bank charge');
 const {customerRequestsDesignBrief}=await import('../server/ai-order-checklist.mjs');
@@ -135,6 +137,36 @@ review(v2,{action:'revision_requested'});
 assert.equal((await dispatch(mustNotSend)).status,'awaiting_art');
 review(v2,{action:'approved',approvalSource:'customer_approved'});
 assert.equal(claraArtworkSignalStatus(orderId),'ready');
+// A human may replace the current artwork after the provider has acknowledged the QR.
+// The original QR cannot be recalled: the remaining copy must be withheld and the attempt
+// must stay uncertain, even if the replacement is subsequently approved.
+if(process.argv.includes('--replace-after-qr')){
+ const sharp=(await import('sharp')).default;
+ const replacement=await sharp({create:{width:100,height:100,channels:3,background:'#0055aa'}}).png().toBuffer();
+ const replacementAttachment=asset('/api/orders/:id/attachments',{id:orderId},{filename:'arte-revisada.png',dataUrl:'data:image/png;base64,'+replacement.toString('base64'),orderLineId:lineId}).attachment;
+ let calls=0,revised;
+ const partial=await dispatch(async({phone,text,image,receptionCheck})=>{
+  assert.equal(++calls,1,'no copy after artwork replacement');
+  assert.equal(phone,a);assert.equal(receptionCheck(),true);
+  assert.match(text,/137,50/);assert.equal(image.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  revised=asset(versionRoute,{id:orderId,lineId},{attachmentId:replacementAttachment.id}).artwork;
+  assert.notEqual(revised.id,v2.id);assert.equal(approvedClaraArtwork(orderId),null);
+  return {sent:true,waId:'fixture-qr-artwork-replaced'};
+ });
+ assert.equal(partial.status,'uncertain');
+ assert.equal(calls,1);
+ assert.equal(db.prepare("SELECT count(*) n FROM clara_artwork_pix_delivery WHERE order_id=? AND status='uncertain'").get(orderId).n,1);
+ assert.equal(db.prepare("SELECT count(*) n FROM messages WHERE json_extract(meta_json,'$.claraPaymentCopy')=1 AND json_extract(meta_json,'$.orderId')=?").get(orderId).n,0);
+ assert.equal(db.prepare("SELECT count(*) n FROM messages WHERE json_extract(meta_json,'$.claraPaymentRequest')=1 AND json_extract(meta_json,'$.orderId')=? AND json_extract(meta_json,'$.sent')=1").get(orderId).n,1);
+ assert.throws(()=>assertProductionAssetsReady(orderId,'em_producao'));
+ assert.equal((await dispatch(mustNotSend)).status,'uncertain');
+ review(revised,{action:'approved',approvalSource:'customer_approved'});
+ assert.equal((await dispatch(mustNotSend)).status,'uncertain','no replay after new approval');
+ assert.deepEqual(ledger(),beforeLedger);assert.equal(db.prepare('SELECT count(*) n FROM orders').get().n,1);
+ assert.equal(db.prepare('SELECT count(*) n FROM fin_pix_charges').get().n,0);
+ console.log('PASS_ARTWORK_REPLACED_AFTER_QR: one acknowledged QR, no copy, terminal uncertain, no replay, no new order or payment, production remained blocked without approved art');
+ process.exit(0);
+}
 const sends=[];
 const send=async({phone,numeroId:outNumber,text,image,receptionCheck})=>{
  assert.equal(phone,a);assert.equal(outNumber,numeroId);assert.equal(receptionCheck(),true);

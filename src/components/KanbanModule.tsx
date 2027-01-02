@@ -77,6 +77,56 @@ async function readClaraPixStatus(orderId: string): Promise<ClaraPixStatus> {
   return 'unavailable';
 }
 
+type ArtworkSendStatus = 'ready' | 'sending' | 'sent' | 'uncertain' | 'blocked' | 'unavailable';
+type ArtworkSendState = { status: ArtworkSendStatus; simulated: boolean };
+const artworkSendLabels: Record<ArtworkSendStatus, string> = {
+  ready: 'Arte pronta para envio.',
+  sending: 'Envio da arte em andamento. Aguarde.',
+  sent: 'Arte enviada para aprovação. Aguardando retorno do cliente.',
+  uncertain: 'Resultado do envio incerto. Confira a conversa antes de qualquer ação.',
+  blocked: 'Envio da arte bloqueado.',
+  unavailable: 'Envio para aprovação indisponível.',
+};
+
+async function readArtworkSendState(path: string, method: 'GET' | 'POST' = 'GET'): Promise<ArtworkSendState> {
+  try {
+    const response = await fetch(path, method === 'POST' ? {method,headers:{'Content-Type':'application/json'},body:'{}'} : {});
+    const result = await response.json();
+    if (response.ok && result.ok && Object.prototype.hasOwnProperty.call(artworkSendLabels, result.status)) {
+      if (method === 'POST' && result.status === 'ready') return {status:'uncertain',simulated:result.simulated === true};
+      return {status:result.status,simulated:result.simulated === true};
+    }
+  } catch { /* no automatic retry */ }
+  return {status:method === 'POST' ? 'uncertain' : 'unavailable',simulated:false};
+}
+
+function ArtworkReviewDelivery({orderId,versionId,disabled}:{orderId:string;versionId:string;disabled:boolean}) {
+  const path = `/api/orders/${orderId}/artwork/${versionId}/send-for-review`;
+  const [state,setState] = useState<ArtworkSendState | null>(null);
+  const active = useRef(false);
+  useEffect(() => {
+    let mounted = true;
+    void readArtworkSendState(path).then(result => { if (mounted) setState(result); });
+    return () => { mounted = false; };
+  }, [path]);
+  const send = async () => {
+    if (disabled || active.current || state?.status !== 'ready') return;
+    active.current = true;
+    setState({...state,status:'sending'});
+    try {
+      const current = await readArtworkSendState(path);
+      if (current.status !== 'ready') {setState(current);return;}
+      const result = await readArtworkSendState(path,'POST');
+      setState({...result,simulated:current.simulated || result.simulated});
+    } finally {active.current = false;}
+  };
+  if (!state) return null;
+  const label = state.simulated
+    ? '[TESTE] ' + (state.status === 'sent' ? 'Envio de arte registrado para aprovação. Aguardando retorno do cliente.' : artworkSendLabels[state.status])
+    : artworkSendLabels[state.status];
+  return <div><span role="status">{label}</span>{state.status === 'ready' && <button type="button" className="btn" disabled={disabled} onClick={() => void send()}>Enviar arte para aprovação</button>}</div>;
+}
+
 const fmtMoney = (v: number) =>
   Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2 });
 
@@ -1634,6 +1684,7 @@ export function KanbanModule({
               const source = approvalSources[v.id];
               return <div key={v.id} className="card-row"><span>{v.personalization_id ? `Unidade ${assetState.personalizations.find((p) => p.id === v.personalization_id)?.unit_index ?? '?'}` : 'Item inteiro'} / v{v.version_no} · {artworkStatusLabel[v.status] || v.status}</span>
                 {pending && <div>
+                  {v.attachment_id && <ArtworkReviewDelivery key={assetOrder.id + ':' + v.id} orderId={assetOrder.id} versionId={v.id} disabled={assetBusy} />}
                   {pixStatus === 'not_applicable' ? <button type="button" className="btn" disabled={assetBusy} onClick={() => void reviewArtwork(v.id, 'approved')}>Aprovar</button>
                     : pixStatus && pixStatus !== 'unavailable' && <><label>Confirmação humana <select aria-label="Origem da aprovação da arte" value={source || ''} onChange={e => setApprovalSources(prev => ({...prev, [v.id]: e.target.value as ArtApprovalSource | ''}))}>
                       <option value="">Selecione a confirmação</option><option value="supplied_ready">Arte enviada pelo cliente, pronta para produção</option><option value="customer_approved">Cliente aprovou a arte criada pela equipe</option>

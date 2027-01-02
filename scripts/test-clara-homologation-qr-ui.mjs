@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import {chromium,expect} from '@playwright/test';
+import {startLegacyTestServer} from './lib/servidor-legado-teste.mjs';
+import {dismissOnboarding} from './lib/e2e-onboarding.mjs';
+import {generateHomologationPixCharge} from '../server/pix.mjs';
+const t=await startLegacyTestServer({env:{ZAPFLOW_SEED_EXAMPLES:'0'}});
+let browser;
+try{
+ const api=async(path,method='GET',body)=>{const r=await t.api(path,{method,body});assert.equal(r.status,200,r.text);return r.json;};
+ const unit=(await api('/api/rede')).unidadeAtual.id;
+ const contact=await api('/api/contacts','POST',{name:'Arte Pix EVAL',phone:'556100002190'});
+ const pix=generateHomologationPixCharge(25.5),manual=generateHomologationPixCharge(51);
+ const caption='Arte aprovada! Para iniciar a produção, o sinal de 50% é de R$ 25,50. QR de TESTE, não pagar. O código Pix segue em mensagem separada.';
+ t.legado(unit,db=>{
+   const insert=db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)");
+   insert.run('qr-fixture',contact.id,caption,JSON.stringify({simulated:true,claraHomologationReply:true,claraHomologationPixRequest:true,orderId:'ord-fixture',pix}),new Date().toISOString());
+   insert.run('copy-fixture',contact.id,pix.brCode,JSON.stringify({simulated:true,claraHomologationReply:true,claraHomologationPixCopy:true,qrMessageId:'qr-fixture',orderId:'ord-fixture'}),new Date().toISOString());
+   insert.run('manual-fixture',contact.id,'Cobrança manual fictícia',JSON.stringify({simulated:true,pix:manual}),new Date().toISOString());
+ });
+ browser=await chromium.launch(process.platform==='win32'?{channel:'chrome',headless:true}:{headless:true});
+ const context=await browser.newContext({baseURL:t.base,viewport:{width:1440,height:900}});
+ await context.route('**/*',r=>new URL(r.request().url()).origin===t.base?r.continue():r.abort());
+ await context.addCookies(t.api.cookies().split('; ').filter(Boolean).map(p=>{const i=p.indexOf('=');return {name:p.slice(0,i),value:p.slice(i+1),url:t.base};}));
+ const page=await context.newPage();await page.goto('/?tab=inbox');await dismissOnboarding(page);
+ await page.getByRole('region',{name:'Lista de conversas'}).locator('.fio-item').filter({hasText:contact.name}).click();
+ await expect(page.locator('.atlas-conversation-identity strong')).toHaveText(contact.name);
+ const bubbles=page.locator('.balao.ai');
+ const qr=bubbles.nth(0);
+ assert.equal(await qr.locator("img").first().getAttribute("src"),pix.qrDataUrl);
+ await expect(qr).toHaveCount(1);
+ await expect(qr).toContainText(caption);
+ await expect(qr.getByText(pix.brCode,{exact:true})).toHaveCount(0);
+ await expect(qr.getByRole('button',{name:'Copiar código Pix'})).toHaveCount(0);
+ await expect.poll(()=>qr.locator('img').evaluate(img=>img.complete&&img.naturalWidth>0)).toBe(true);
+ const code=bubbles.filter({hasText:pix.brCode});
+ await expect(code).toHaveCount(1);
+ await expect(code).toContainText(pix.brCode);
+ await expect(code.locator('img')).toHaveCount(0);
+ const legacy=bubbles.filter({hasText:manual.brCode});
+ await expect(legacy.getByRole('button',{name:'Copiar código Pix'})).toBeVisible();
+ await expect(legacy.locator('img')).toBeVisible();
+ await expect(bubbles.filter({hasText:'ord-fixture'})).toHaveCount(0);
+ console.log('PASS_HOMOLOGATION_PIX_UI: rendered test QR/legend, separate unique code, manual card preserved, no order ID');
+ await context.close();
+}finally{await browser?.close();t.stop();}

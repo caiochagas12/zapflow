@@ -21,6 +21,11 @@ const now=new Date().toISOString();
 const company=redeDb.prepare('SELECT empresa_id FROM rede_unidades WHERE id=?').get(real).empresa_id;
 redeDb.prepare('INSERT INTO rede_unidades(id,empresa_id,nome,arquivo,criado_em,atualizado_em) VALUES (?,?,?,?,?,?)').run(lab,company,'Fixture',lab+'.sqlite',now,now);
 bancoDaUnidade(lab);
+const {hashPassword}=await import('../server/auth-security.mjs');
+const {decideClaraOrderReview}=await import('../server/clara-operational-order.mjs');
+const operator='parity-fixture-owner',actorSessionId='parity-fixture-session';
+redeDb.prepare("INSERT INTO auth_users(id,name,email,role,password_hash,dono,ativo,created_at,updated_at) VALUES (?,?,?,'admin',?,1,1,?,?)").run(operator,'Fixture owner','parity@fixture.invalid',hashPassword('FixturePassword123'),now,now);
+redeDb.prepare('INSERT INTO auth_sessions(id,user_id,token_hash,expires_at,created_at,last_seen_at) VALUES (?,?,?,?,?,?)').run(actorSessionId,operator,'parity-fixture-hash',new Date(Date.now()+3600000).toISOString(),now,now);
 const profile={companyName:'Gráfica Fixture',pickupAddress:'Rua Exemplo, 123, Recife - PE',serviceRules:'Aceitamos Pix e cartões de crédito e débito. CANECAS: checklist: quantidade, arte, pagamento, envio ou retirada. Prazo MÍNIMO: 1-15 un. 24h; 16-30 un. 48h; 31-100 un. 72h. Desconto via PIX: R$ 5,00 por pedido.'};
 for(const unit of [real,lab])naUnidade(unit,()=>{
   setSettingDaUnidade('clara_autonomous_order_enabled',unit===lab);
@@ -83,9 +88,15 @@ try{
   assert.deepEqual(snapshot(lab),initialLab);
   const a=await turn(real,good[0],'Sim, confirmo.'),b=await turn(lab,good[1],'Sim, confirmo.');
   assert.equal(a.reply,'Recebi sua confirmação. A equipe vai conferir e registrar o pedido.');
-  assert.match(b.reply,/^Pedido confirmado\./);
+  assert.match(b.reply,/^Recebemos seu pedido!/);
+  assert.doesNotMatch(b.reply,/registrado|chave Pix/);
   assert.ok(a.paused&&b.paused);
   assert.deepEqual(snapshot(real),initialReal);
+  assert.deepEqual(snapshot(lab),initialLab,'fictitious acceptance also waits for operator');
+  const note=naUnidade(lab,()=>db.prepare("SELECT id FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraOrderReview.homologation')=1").get(good[1].id));
+  assert.ok(note);
+  const approval=naUnidade(lab,()=>decideClaraOrderReview(good[1].id,note.id,'approve',operator,{actorSessionId,homologation:true}));
+  assert.ok(approval.orderId);
   const saved=snapshot(lab);assert.equal(saved.orders.length,1);assert.equal(saved.orders[0].deposit_required_cents,22150);
   assert.equal(saved.clara_pix_intents.length,1);assert.equal(saved.clara_pix_intents[0].amount_cents,22150);assert.equal(saved.clara_pix_intents[0].provider,'simulated');assert.equal(saved.clara_pix_intents[0].status,'pending');
   await same(good,'Sim, confirmo.');

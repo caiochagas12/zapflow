@@ -13,6 +13,7 @@ import { pauseForSecurityReview } from './scope-review.mjs';
 import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, catalogProductsMentioned, unresolvedCatalogRequest, knownCardAcceptanceReply, knownPixAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours, pickupAddressInquiry, quantityForProduct, isContextualDeadlineQuestion, quantityAfterProductAnchor } from './ai-order-checklist.mjs';
 import { claraPilotMode, currentReceptionSession, updateReceptionSession, pauseReceptionReview } from './clara-pilot.mjs';
 import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraReview, readClaraOrderRuntime, computeClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
+import { recordClaraLabReviewPendingNotice } from './clara-order-review-notice.mjs';
 import {
   approvalPromptContext,
   parseApprovalContract,
@@ -1392,8 +1393,8 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     ...(runtimeOrder.payment ? [{ body: runtimeOrder.payment }] : []),
   ] : checklistCustomers;
   if (homologation && !claraHomologationAllowed()) return { paused: true, replyText: null };
-  const autonomousOrder = homologation || (operational && claraAutonomousOrderAllowedInLab());
-  const strictMugDecision = autonomousOrder || ((operational||privateCommercial) && Boolean(runtimeOrder || pendingQuote));
+  const autonomousOrder = operational && claraAutonomousOrderAllowedInLab();
+  const strictMugDecision = homologation || autonomousOrder || ((operational||privateCommercial) && Boolean(runtimeOrder || pendingQuote));
   const correction = strictMugDecision && pendingQuote && !isConfirmationReply(text);
   let checklistReply = nextOrderChecklistReply({
     currentText: pickupSelected ? 'Retirada' : text,
@@ -1403,10 +1404,10 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     companyProfile,
     hasCurrentImage: Boolean(currentImageDataUrl),
     allowUnquantifiedProduct: !/\b(?:desconto|mais barato)\b/i.test(text),
-    allowDesignBrief: Boolean(privateCommercial || (operational && !autonomousOrder)),
+    allowDesignBrief: Boolean(homologation || privateCommercial || (operational && !autonomousOrder)),
   });
   const closing = 'Pedido confirmado. Vou passar para a equipe continuar.';
-  const manualClosing = 'Recebi sua confirmação. A equipe vai conferir e registrar o pedido.';
+  const manualClosing = homologation&&pendingQuote?(pendingQuote.images?.length?'Recebemos seu pedido! Nossa equipe vai conferir a arte antes de solicitar o sinal.':'Recebemos seu pedido! Nossa equipe vai preparar a arte para sua aprovação.'):'Recebi sua confirmação. A equipe vai conferir e registrar o pedido.';
   if (correction && /^(?:não|errado|está errado|quero corrigir|cancelar|cancela)[.! ]*$/i.test(text.trim())) {
     checklistReply = 'Sem problema. O que precisa ser ajustado?';
   }
@@ -1441,7 +1442,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   if(!isCurrent())return {stale:true,replyText:null};
   if (orderModule && /^Confirmando:/i.test(checklistReply) && (directReply === checklistReply || pickupSelected || orderModule.logisticsChoiceFromText(text))) {
     directReply = checklistReply;
-    claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded, homologation, privateCommercial?receptionSession:null, Boolean(privateCommercial || (operational && !autonomousOrder)));
+    claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded, homologation, privateCommercial?receptionSession:null, Boolean(homologation || privateCommercial || (operational && !autonomousOrder)));
     if (claraQuote?.question) {
       directReply = pickupReply ? pickupReply+'\n'+claraQuote.question : claraQuote.question;
       claraQuote = null;
@@ -1455,7 +1456,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     if(privateCommercial&&boundQuote&&confirmationEligible&&isConfirmationReply(fullHistory.at(-1)?.body)&&pendingQuote?.privateSessionId===receptionSession.id&&pendingQuote.pilotNumeroId===receptionSession.numeroId&&confirmationMeta.isolatedReceptionSessionId===receptionSession.id&&confirmationMeta.isolatedReceptionReady===true&&fullHistory.at(-1)?.sender==='client'){
       try { orderModule.validateCurrentMugQuote(pendingQuote,companyProfile); }
       catch { return pauseForReview(contactId,'Condições do pedido mudaram. Atendimento pausado.',{orderClosingHandoff:true}); }
-      return pauseForReview(contactId,'Cliente aceitou o resumo. Confira e registre o pedido.\n\n'+pendingQuote.text,{orderClosingHandoff:true,claraOrderReview:{summaryId:previousMessage.id,confirmationId:fullHistory.at(-1).id,numeroId:receptionSession.numeroId,privateSessionId:receptionSession.id,paymentMethod:pendingQuote.payment}});
+      return {commercialAcceptanceAck:pendingQuote.images?.length?'Recebemos seu pedido! Nossa equipe vai conferir a arte antes de solicitar o sinal.':'Recebemos seu pedido! Nossa equipe vai preparar a arte para sua aprovação.',commercialReview:{reason:'Cliente aceitou o resumo. Confira e registre o pedido.\n\n'+pendingQuote.text,meta:{orderClosingHandoff:true,claraOrderReview:{summaryId:previousMessage.id,confirmationId:fullHistory.at(-1).id,numeroId:receptionSession.numeroId,privateSessionId:receptionSession.id,paymentMethod:pendingQuote.payment}}}};
     }
     return pauseForReview(contactId,'Confirmação de pedido exige revisão humana. Nenhum pedido foi registrado.');
   }
@@ -1641,7 +1642,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   let orderId;
   const committing = autonomousOrder && handoffToHuman;
   const reviewNumeroId=confirmationMeta.numeroId;
-  const reviewCandidate = !committing && operational && handoffToHuman && boundQuote && confirmationEligible && reviewNumeroId && pendingQuote?.pilotNumeroId===reviewNumeroId && claraPilotMode(reviewNumeroId)==='order_review'
+  const reviewCandidate = homologation&&handoffToHuman&&boundQuote&&confirmationEligible&&pendingQuote?.homologation===true ? {summaryId:previousMessage.id,confirmationId:fullHistory.at(-1).id,homologation:true,paymentMethod:pendingQuote.payment} : !committing && operational && handoffToHuman && boundQuote && confirmationEligible && reviewNumeroId && pendingQuote?.pilotNumeroId===reviewNumeroId && claraPilotMode(reviewNumeroId)==='order_review'
     ? {summaryId:previousMessage.id,confirmationId:fullHistory.at(-1).id,numeroId:reviewNumeroId} : null;
   const msgId = uid('msg');
   const onRollback = [];
@@ -1657,10 +1658,24 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     ).run(msgId, contactId, 'ai', chosenAgent?.name || 'Agente IA', replyText, JSON.stringify({ packInsight, byok: res.ok, orderId, claraQuote, ...(homologation ? { claraHomologationReply: true, simulated: true } : {}), ...(approvalId ? { humanApprovalId: approvalId, approvalContinuation: true } : {}),...(receptionSession?{isolatedReceptionSessionId:receptionSession.id}:{}) }), now);
 
     if (handoffToHuman) {
-      const pausedUntil = '9999-12-31T23:59:59.999Z';
-      db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE id = ?').run(pausedUntil, contactId);
-      db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, \'note\', \'Sistema\', ?, ?, ?)')
-        .run(uid('msg'), contactId, orderId ? 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.' : 'Cliente aceitou o resumo; pedido ainda não registrado. Atendimento pausado para a equipe continuar.' + (reviewCandidate ? '\n\nResumo para revisão:\n'+pendingQuote.text : ''), JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId, ...(reviewCandidate ? {claraOrderReview:reviewCandidate} : {}) }), now);
+      const labNotice = reviewCandidate?.homologation === true;
+      if (labNotice) db.exec('SAVEPOINT clara_lab_review_notice');
+      try {
+        const pausedUntil = '9999-12-31T23:59:59.999Z';
+        db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE id = ?').run(pausedUntil, contactId);
+        db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, \'note\', \'Sistema\', ?, ?, ?)')
+          .run(uid('msg'), contactId, orderId ? 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.' : 'Cliente aceitou o resumo; pedido ainda não registrado. Atendimento pausado para a equipe continuar.' + (reviewCandidate ? '\n\nResumo para revisão:\n'+pendingQuote.text : ''), JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId, ...(reviewCandidate ? {claraOrderReview:reviewCandidate} : {}) }), now);
+        if (labNotice) {
+          recordClaraLabReviewPendingNotice(contactId, reviewCandidate, pendingQuote);
+          db.exec('RELEASE clara_lab_review_notice');
+        }
+      } catch (error) {
+        if (labNotice) {
+          db.exec('ROLLBACK TO clara_lab_review_notice');
+          db.exec('RELEASE clara_lab_review_notice');
+        }
+        throw error;
+      }
     }
     if (committing) {
       db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);

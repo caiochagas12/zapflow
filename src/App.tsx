@@ -2706,6 +2706,13 @@ export default function App() {
                                     transcription={m.meta.transcription || m.body}
                                     voiceLabel={(m.agent_name || '').replace(/^Áudio\s*\(/i, '').replace(/\)$/, '')}
                                   />
+                                ) : m.meta?.pix && (m.meta as any).simulated === true && (m.meta as any).claraHomologationPixRequest === true ? (
+                                  <div>
+                                    <TextoWhatsapp texto={m.body} />
+                                    <div className="pix-card">
+                                      <img src={m.meta.pix.qrDataUrl} alt="QR Code Pix de teste" width={160} height={160} style={{ display: 'block', maxWidth: '100%', height: 'auto', borderRadius: 8 }} />
+                                    </div>
+                                  </div>
                                 ) : m.meta?.pix ? (
                                   <div>
                                     <strong>Cobrança Pix · R$ {Number(m.meta.pix.amount || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</strong>

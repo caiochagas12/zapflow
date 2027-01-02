@@ -88,7 +88,7 @@ export function registerFinanceV3Routes(app) {
 
   app.post('/api/finance/v3/entries/:id/payment', (req, res) => {
     try {
-      res.json(registerOperatorPayment(req.params.id, { ...(req.body || {}), actor: String(req.authUser?.id || 'owner') }, req.authType==='session' ? req.authUser?.id : null));
+      res.json(registerOperatorPayment(req.params.id, { ...(req.body || {}), actor: String(req.authUser?.id || 'owner') }, req.authType==='session' ? req.authUser?.id : null, req.authType==='session' ? req.authUser?.sessionId : null));
     } catch (err) {
       res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'Erro ao registrar pagamento.' });
     }

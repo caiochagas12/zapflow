@@ -54,7 +54,7 @@ export function normalizePixKey(raw) {
 }
 
 // txid (campo 62-05) identifica a cobrança no extrato: tem que ser único para dar para conciliar.
-export async function generatePixCharge({ key, merchantName, city, amount, txid = `ZF${crypto.randomBytes(10).toString('hex').toUpperCase()}`, description = '' }) {
+function buildPixCharge({ key, merchantName, city, amount, txid = `ZF${crypto.randomBytes(10).toString('hex').toUpperCase()}`, description = '' }) {
   const cleanKey = normalizePixKey(key);
   if (!cleanKey) {
     return { ok: false, error: 'Configure sua chave Pix em Conexões antes de gerar cobranças.' };
@@ -87,12 +87,10 @@ export async function generatePixCharge({ key, merchantName, city, amount, txid 
     '6304';
 
   const brCode = payload + crc16ccitt(payload);
-  const qrDataUrl = await QRCode.toDataURL(brCode, { width: 240, margin: 1 });
 
   return {
     ok: true,
     brCode,
-    qrDataUrl,
     amount: numAmount > 0 ? numAmount : 0,
     key: cleanKey,
     merchantName: name,
@@ -100,4 +98,24 @@ export async function generatePixCharge({ key, merchantName, city, amount, txid 
     txid: cleanTxid,
     description: description || 'Cobrança Pix',
   };
+}
+
+// Real production uses this existing PNG rendering path.
+export async function generatePixCharge(options) {
+  const charge = buildPixCharge(options);
+  if (!charge.ok) return charge;
+  return { ...charge, qrDataUrl: await QRCode.toDataURL(charge.brCode, { width: 240, margin: 1 }) };
+}
+
+// The reserved .invalid recipient is deliberately non-payable. This never reads
+// unit keys or provider configuration and uses only the existing QR encoder.
+export function generateHomologationPixCharge(amount) {
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('Valor inválido para homologação.');
+  const charge = buildPixCharge({key:'pagamento@zapflow.invalid',merchantName:'ZAPFLOW TESTE',city:'TESTE',amount,description:'TESTE - NAO PAGAR'});
+  const matrix = QRCode.create(charge.brCode).modules;
+  const margin=4, size=matrix.size+margin*2;
+  let path='';
+  for(let y=0;y<matrix.size;y++)for(let x=0;x<matrix.size;x++)if(matrix.get(y,x))path+=`M${x+margin} ${y+margin}h1v1h-1z`;
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${size}v${size}H0z"/><path fill="#000" d="${path}"/></svg>`;
+  return {...charge,qrDataUrl:'data:image/svg+xml;base64,'+Buffer.from(svg).toString('base64')};
 }
