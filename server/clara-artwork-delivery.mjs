@@ -17,6 +17,7 @@ aoAbrirUnidade(()=>db.exec(`CREATE TABLE IF NOT EXISTS clara_artwork_deliveries 
   actor_id TEXT NOT NULL, message_id TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('sending','sent','blocked','uncertain')),
   wa_id TEXT UNIQUE, created_at TEXT NOT NULL)`));
 const read=versionId=>db.prepare('SELECT * FROM clara_artwork_deliveries WHERE version_id=?').get(versionId);
+const artworkImageUrl=(orderId,attachmentId,unit)=>'/api/orders/'+encodeURIComponent(orderId)+'/attachments/'+encodeURIComponent(attachmentId)+'?u='+encodeURIComponent(unit);
 const publicStatus=row=>row.status==='sending'?'uncertain':row.status;
 
 // Only an exact current pending attachment of a reviewed pilot order is eligible.
@@ -60,7 +61,7 @@ export async function deliverArtworkForReview(orderId,versionId,{actorId,actorSe
     try{
       if(read(versionId)){db.exec('ROLLBACK');return {status:'blocked',simulated:true};}
       db.prepare("INSERT INTO clara_artwork_deliveries VALUES (?,?,?,?,?,?,?,?,?,?,'sent',NULL,?)").run(versionId,orderId,attachment.id,attachment.sha256,contact.id,unit,numeroId,'simulated',actorId,mid,now);
-      db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'human','Arte',?,?,?)").run(mid,contact.id,'Segue a arte para aprovação.',JSON.stringify({simulated:true,imageUrl:'/api/orders/'+orderId+'/attachments/'+attachment.id,claraArtworkReviewDelivery:delivery}),now);
+      db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'human','Arte',?,?,?)").run(mid,contact.id,'Segue a arte para aprovação.',JSON.stringify({simulated:true,imageUrl:artworkImageUrl(orderId,attachment.id,unit),claraArtworkReviewDelivery:delivery}),now);
       db.exec('COMMIT');
     }catch(error){db.exec('ROLLBACK');throw error;}
     return {status:'sent',simulated:true};
@@ -76,7 +77,7 @@ export async function deliverArtworkForReview(orderId,versionId,{actorId,actorSe
   try{
     if(!current()||read(versionId)){db.exec('ROLLBACK');return {status:'blocked'};}
     db.prepare("INSERT INTO clara_artwork_deliveries VALUES (?,?,?,?,?,?,?,?,?,?,'sending',NULL,?)").run(versionId,orderId,attachment.id,attachment.sha256,contact.id,unit,numeroId,binding,actorId,messageId,now);
-    db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'human','Arte',?,?,?)").run(messageId,contact.id,text,JSON.stringify({claraArtworkDelivery:true,versionId,numeroId,orderId,sent:false}),now);
+    db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'human','Arte',?,?,?)").run(messageId,contact.id,text,JSON.stringify({claraArtworkDelivery:true,versionId,numeroId,orderId,sent:false,imageUrl:artworkImageUrl(orderId,attachment.id,unit)}),now);
     if(!(Date.parse(contact.ai_paused_until)>Date.now()))pauseAutomation(contact.id);
     db.exec('COMMIT');
   }catch(error){db.exec('ROLLBACK');throw error;}

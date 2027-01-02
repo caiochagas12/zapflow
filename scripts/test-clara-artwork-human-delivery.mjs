@@ -4,6 +4,43 @@ import path from 'node:path';
 const disk=process.env.ZAPFLOW_TEST_MEMORY==='0';
 if(process.env.NODE_ENV!=='test'||(!disk&&process.env.ZAPFLOW_TEST_MEMORY!=='1')||(disk&&(!fs.existsSync('/.dockerenv')||!/^\/tmp\/clara-review-eval-[\w-]+$/.test(process.env.ZAPFLOW_DATA_DIR||''))))throw new Error('isolated test only');
 process.env.ZAPFLOW_SEED_EXAMPLES='0';
+if(process.argv.includes('--verify-restart')||process.argv.includes('--crash-after-reserve')||process.argv.includes('--verify-interrupted')){
+  assert.ok(disk,'restart needs isolated disk');
+  const {db,unidadeAtualId}=await import('../server/db.mjs');
+  await import('../server/kanban.mjs');await import('../server/operations-workspace.mjs');
+  const {deliverArtworkForReview}=await import('../server/clara-artwork-delivery.mjs');
+  const {handleInboundMessage}=await import('../server/inbound.mjs');
+  const {receptionBinding}=await import('../server/clara-pilot.mjs');
+  const rows=db.prepare('SELECT * FROM clara_artwork_deliveries ORDER BY rowid').all();
+  if(process.argv.includes('--crash-after-reserve')){
+    const {id:versionId,order_id:orderId}=db.prepare('SELECT v.id,l.order_id FROM artwork_versions v JOIN order_lines l ON l.id=v.order_line_id ORDER BY v.rowid DESC LIMIT 1').get();
+    const previous=rows.at(-1),c=db.prepare('SELECT * FROM contacts WHERE id=?').get(previous.contact_id);
+    const route={kind:'phone',identity:c.phone,peer:c.phone+'@s.whatsapp.net',unitId:unidadeAtualId(),numeroId:previous.numero_id,account:'5566900000000@s.whatsapp.net',generation:'fixture-generation'};
+    const binding=receptionBinding(route);
+    await deliverArtworkForReview(orderId,versionId,{actorId:'fixture-admin',actorSessionId:'fixture-admin-session',verifiedBinding:()=>binding,send:async({receptionCheck})=>{assert.ok(receptionCheck());process.exit(0);}});
+    assert.fail('process must stop during send attempt');
+  }
+  if(process.argv.includes('--verify-interrupted')){
+    const last=rows.at(-1);assert.equal(last.status,'sending');
+    assert.equal((await deliverArtworkForReview(last.order_id,last.version_id,{actorId:'fixture-admin',actorSessionId:'fixture-admin-session',verifiedBinding:()=>assert.fail('No route needed to replay prior attempt'),send:async()=>assert.fail('No retry after interrupted send')})).status,'uncertain');
+    assert.equal(db.prepare('SELECT status FROM clara_artwork_deliveries WHERE version_id=?').get(last.version_id).status,'sending');
+    console.log('PASS_ARTWORK_DELIVERY_INTERRUPTED no blind resend after process exits during send');process.exit(0);
+  }
+  assert.deepEqual(rows.map(r=>r.status),['sent','uncertain','sent']);
+  const last=rows.at(-1),c=db.prepare('SELECT * FROM contacts WHERE id=?').get(last.contact_id);
+  const route={kind:'phone',identity:c.phone,peer:c.phone+'@s.whatsapp.net',unitId:unidadeAtualId(),numeroId:last.numero_id,account:'5566900000000@s.whatsapp.net',generation:'fixture-generation'};
+  const binding=receptionBinding(route);
+  const forbidden=async()=>assert.fail('Previous delivery must not be repeated');
+  for(const row of rows){
+    const result=await deliverArtworkForReview(row.order_id,row.version_id,{actorId:'fixture-admin',actorSessionId:'fixture-admin-session',verifiedBinding:()=>binding,send:forbidden});assert.equal(result.status,row.status);
+  }
+  const before=db.prepare("SELECT count(*) n FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.claraArtworkFeedback') IS NOT NULL").get(c.id).n;
+  await handleInboundMessage({phone:c.phone,numeroId:last.numero_id,text:'Aprovado.',waId:'fixture-restart-feedback',waRoute:route,verifyReceptionBinding:()=>binding,receptionAdmission:{isolated:true},send:forbidden});
+  const notes=db.prepare("SELECT meta_json FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.claraArtworkFeedback') IS NOT NULL ORDER BY rowid").all(c.id);
+  assert.equal(notes.length,before+1);const latest=JSON.parse(notes.at(-1).meta_json).claraArtworkFeedback;assert.equal(latest.classification,'positive');assert.equal(latest.versionId,last.version_id);assert.equal(latest.deliveryMessageId,last.message_id);
+  assert.equal(db.prepare('SELECT count(*) n FROM clara_artwork_approvals').get().n,0);
+  console.log('PASS_ARTWORK_DELIVERY_RESTART durable sent/uncertain no repeats and feedback bound to latest delivered version');process.exit(0);
+}
 const {DATA_DIR,db,setSettingDaUnidade,unidadeAtualId}=await import('../server/db.mjs');
 const {createCatalogProduct}=await import('../server/catalog-v3.mjs');
 const {criarNumero,editarNumero}=await import('../server/wa-numeros.mjs');
@@ -150,3 +187,12 @@ assert.equal((await dispatchArt(v2,mustNotSend)).status,'uncertain');
 assert.equal(db.prepare('SELECT count(*) n FROM clara_artwork_approvals').get().n,0);
 assert.deepEqual(ledger(),beforeLedger);
 console.log('PASS_REAL_ARTWORK_DELIVERY fake adapter only, scoped confirmed version, duplicate/uncertain terminal, internal feedback, no payment');
+if(disk){
+  const v3=newVersion();assert.equal((await dispatchArt(v3)).status,'sent');
+  const {spawnSync}=await import('node:child_process');const {fileURLToPath}=await import('node:url');
+  const result=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'--verify-restart'],{env:process.env,stdio:'inherit'});
+  assert.equal(result.status,0,'restart failed');
+  const v4=newVersion();assert.ok(v4.id);
+  const interrupted=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'--crash-after-reserve'],{env:process.env,stdio:'inherit'});assert.equal(interrupted.status,0);
+  const verified=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'--verify-interrupted'],{env:process.env,stdio:'inherit'});assert.equal(verified.status,0);
+}

@@ -111,6 +111,12 @@ try{
     const result=await api(endpoint,{unit,method:'POST',body:{}});assert.equal(result.status,200,JSON.stringify(result));assert.equal(result.json.status,'sent');assert.equal(result.json.simulated,true);
     const duplicate=await api(endpoint,{unit,method:'POST',body:{}});assert.equal(duplicate.json.status,'sent');
     result.json.messageId=naUnidade(unit,()=>db.prepare('SELECT message_id FROM clara_artwork_deliveries WHERE version_id=?').get(v.json.artwork.id).message_id);
+    const media=naUnidade(unit,()=>JSON.parse(db.prepare('SELECT meta_json FROM messages WHERE id=?').get(result.json.messageId).meta_json).imageUrl);
+    assert.match(media,/^\/api\/orders\/[^/]+\/attachments\/[^?]+\?u=uni_clara_fixture$/);
+    const cookie=[...jar].map(([k,v])=>k+'='+v).join('; ');
+    const response=await fetch(base+media,{headers:{Cookie:cookie}});assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/^image\/png/);
+    assert.equal(Buffer.from(await response.arrayBuffer()).toString('base64'),art.split(',')[1]);
+    const wrong=await fetch(base+media.replace('uni_clara_fixture','uni_other_fixture'),{headers:{Cookie:cookie}});assert.ok(wrong.status>=400);
     return result;
   }
   const humanArt=await sendArt(version);
