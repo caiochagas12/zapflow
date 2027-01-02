@@ -13,6 +13,7 @@ import { pauseForSecurityReview } from './scope-review.mjs';
 import { isConfirmationReply, catalogAvailabilityReply, catalogPriceReply, catalogProductsMentioned, unresolvedCatalogRequest, knownCardAcceptanceReply, knownPixAcceptanceReply, nextOrderChecklistReply, mugDeadlineHours, pickupAddressInquiry, quantityForProduct, isContextualDeadlineQuestion, quantityAfterProductAnchor } from './ai-order-checklist.mjs';
 import { claraPilotMode, currentReceptionSession, updateReceptionSession, pauseReceptionReview } from './clara-pilot.mjs';
 import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraReview, readClaraOrderRuntime, computeClaraOrderRuntime, updateClaraOrderRuntime } from './clara-order-runtime.mjs';
+import { recordClaraLabReviewPendingNotice } from './clara-order-review-notice.mjs';
 import {
   approvalPromptContext,
   parseApprovalContract,
@@ -1657,10 +1658,24 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     ).run(msgId, contactId, 'ai', chosenAgent?.name || 'Agente IA', replyText, JSON.stringify({ packInsight, byok: res.ok, orderId, claraQuote, ...(homologation ? { claraHomologationReply: true, simulated: true } : {}), ...(approvalId ? { humanApprovalId: approvalId, approvalContinuation: true } : {}),...(receptionSession?{isolatedReceptionSessionId:receptionSession.id}:{}) }), now);
 
     if (handoffToHuman) {
-      const pausedUntil = '9999-12-31T23:59:59.999Z';
-      db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE id = ?').run(pausedUntil, contactId);
-      db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, \'note\', \'Sistema\', ?, ?, ?)')
-        .run(uid('msg'), contactId, orderId ? 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.' : 'Cliente aceitou o resumo; pedido ainda não registrado. Atendimento pausado para a equipe continuar.' + (reviewCandidate ? '\n\nResumo para revisão:\n'+pendingQuote.text : ''), JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId, ...(reviewCandidate ? {claraOrderReview:reviewCandidate} : {}) }), now);
+      const labNotice = reviewCandidate?.homologation === true;
+      if (labNotice) db.exec('SAVEPOINT clara_lab_review_notice');
+      try {
+        const pausedUntil = '9999-12-31T23:59:59.999Z';
+        db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE id = ?').run(pausedUntil, contactId);
+        db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, \'note\', \'Sistema\', ?, ?, ?)')
+          .run(uid('msg'), contactId, orderId ? 'Pedido confirmado pelo cliente. Atendimento pausado para a equipe continuar.' : 'Cliente aceitou o resumo; pedido ainda não registrado. Atendimento pausado para a equipe continuar.' + (reviewCandidate ? '\n\nResumo para revisão:\n'+pendingQuote.text : ''), JSON.stringify({ orderClosingHandoff: true, orderId, relatedMessageId: msgId, ...(reviewCandidate ? {claraOrderReview:reviewCandidate} : {}) }), now);
+        if (labNotice) {
+          recordClaraLabReviewPendingNotice(contactId, reviewCandidate, pendingQuote);
+          db.exec('RELEASE clara_lab_review_notice');
+        }
+      } catch (error) {
+        if (labNotice) {
+          db.exec('ROLLBACK TO clara_lab_review_notice');
+          db.exec('RELEASE clara_lab_review_notice');
+        }
+        throw error;
+      }
     }
     if (committing) {
       db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);

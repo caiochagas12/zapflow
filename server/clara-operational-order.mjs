@@ -12,6 +12,7 @@ import { claraAutonomousOrderAllowedInLab, claraHomologationAllowed, claraHomolo
 import { createClaraPixIntent } from './clara-pix-homologation.mjs';
 
 import { recordClaraOrderRegisteredNotice } from './clara-production-notice.mjs';
+import { recordClaraLabOrderRegisteredNotice } from './clara-order-review-notice.mjs';
 export { claraPixRequestText } from './clara-pix-homologation.mjs';
 
 const normalize = value => String(value || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
@@ -174,7 +175,10 @@ export function decideClaraOrderReview(contactId,noteId,action,actor,privateAuth
     const paymentRequestPending=false; // Artwork approval is a later persistent operator decision.
     if(privateScope&&orderId){ if(!updateReceptionSession(contactId,review.numeroId,review.privateSessionId,privateAuthority.binding,{paused:false,reviewRow:null,commercialState:null,awaitingArtworkOrderId:orderId}))throw invalidReview('Sessão comercial alterada.'); } else if(privateScope)invalidateReceptionGrant(review.numeroId);
     if(labReview&&orderId)db.prepare('UPDATE contacts SET ai_paused_until=NULL WHERE id=?').run(contactId);
-    if (orderId) recordClaraOrderRegisteredNotice(orderId,paymentRequestPending);
+    if (orderId) {
+      if (labReview) recordClaraLabOrderRegisteredNotice(orderId);
+      else recordClaraOrderRegisteredNotice(orderId,paymentRequestPending);
+    }
     db.exec('COMMIT');return {orderId,deduplicated:false,...(requested?{paymentRequestPending,paymentRequestStatus:'awaiting_art'}:{})};
   } catch(error) {
     db.exec('ROLLBACK');
