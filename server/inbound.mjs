@@ -6,6 +6,7 @@ import { db, getSetting, setSetting, uid, unidadeAtualId, naUnidade } from './db
 import { processIncomingMessage } from './ai.mjs';
 import { claraPilotMode, numberAutomationAllowed, currentReceptionSession, updateReceptionSession, pauseReceptionReview, invalidateReceptionOrigin, receptionEmergencyStopped } from './clara-pilot.mjs';
 import { classifyScopeReview, reviewInbound, scopeReviewContinuation, isScopeReviewPause, pauseForScopeReview } from './scope-review.mjs';
+import { observeSimulatedArtworkFeedback } from './clara-artwork-feedback.mjs';
 import { contatoPorTelefone, contatoWhatsAppOpaco } from './telefone.mjs';
 import { claimApprovalContinuation, consumeApproval, getApproval, markContinuation, requireApprovalRecovery } from './human-approval.mjs';
 import { finishOperationalSend, operationalGuardrailBlock, reserveOperationalSend, waitOperationalSpacing } from './operational-guardrails.mjs';
@@ -1060,6 +1061,7 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   if (scopeReview?.scopeReview) return { contactId: contact.id, paused: true, scopeReview: true };
   if (scopeReview?.alreadyPaused) return { contactId: contact.id, paused: true };
   if (pauseClaraCancellationForReview(contact.id, inboundId, body, homologation)) return { contactId: contact.id, paused: true, cancellationReview: true };
+  if(homologation&&observeSimulatedArtworkFeedback(contact.id,inboundId,body))return {contactId:contact.id,paused:true};
   if(homologation&&(pendingCommercialReview(contact.id)||artworkWaitingOrders(contact.id,true).length)){
     if(skipAutomation||isAutomationPaused(contact)||!getAutoReplyConfig().aiFallback||getSetting('ai_config',{}).autoReply===false)return {contactId:contact.id,paused:true};
     const reply=await replyWithAi(contact.id,body,send,{simulated:true,homologation:true});

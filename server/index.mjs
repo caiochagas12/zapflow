@@ -17,6 +17,7 @@ import { nivelEmpresaMiddleware, registerPadroesRoutes } from './padroes.mjs';
 import { auditoriaMiddleware, registrarAuditoria } from './auditoria.mjs';
 import { handleInboundMessage, handleClaraHomologationTurn, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, resumePendingAutomation, retryFailedAiTurn, recoverDueAiTurns, continueAfterHumanApproval, scheduleChecklistFollowup, resumeReceptionSession } from './inbound.mjs';
 import { reviewInbound } from './scope-review.mjs';
+import { simulatedArtworkDelivery } from './clara-artwork-feedback.mjs';
 import { pollClaraAsaasSandbox } from './clara-pix-homologation.mjs';
 import { claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraCancellationForReview } from './clara-order-runtime.mjs';
 import { inspectSecurity } from './security-guard.mjs';
@@ -1740,6 +1741,8 @@ app.post('/api/contacts/:id/image-upload', async (req, res) => {
     : await analyzeImageWithVision(dataUrl, caption);
 
   const meta = { imageUrl, caption, visionSummary: vision.summary, visionProvider: vision.provider, simulated: sender === 'client' };
+  const artworkDelivery=sender==='human' && mode==='human' && claraHomologationFor(req) ? simulatedArtworkDelivery(contact.id,buf,req.authUser.id) : null;
+  if(artworkDelivery)meta.claraArtworkReviewDelivery=artworkDelivery;
   if (sender === 'client') db.prepare('UPDATE messages SET meta_json=? WHERE id=?').run(JSON.stringify(meta), mid);
   else db.prepare('INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     mid, contact.id, sender, sender === 'human' ? 'Você' : contact.name, caption || 'Foto enviada', JSON.stringify(meta), now
