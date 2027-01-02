@@ -145,7 +145,61 @@ try {
   const signalStatus=method=>api('/api/orders/'+a.order.id+'/clara-pix-signal',{unit,method});
   assert.equal((await signalStatus('GET')).json.status,'homologation_awaiting_art');
   assert.equal((await signalStatus('POST')).json.status,'homologation_awaiting_art');
-  const approvedVersion=await approveArt(a.order);
+  const artLine=snapshot(unit).order_lines.find(l=>l.order_id===a.order.id);
+  const artAttachment=snapshot(unit).order_attachments.find(f=>f.order_id===a.order.id);
+  const newVersion=async(attachmentId)=>{const r=await api('/api/orders/'+a.order.id+'/lines/'+artLine.id+'/artwork-versions',{unit,method:'POST',body:{attachmentId}});assert.equal(r.status,201);return r.json.artwork.id;};
+  const review=(id,action,approvalSource)=>api('/api/orders/'+a.order.id+'/artwork/'+id+'/review',{unit,method:'POST',body:{action,...(approvalSource?{approvalSource}:{})}});
+  const firstVersion=await newVersion(artAttachment.id);
+  assert.equal((await review(firstVersion,'rejected')).status,200);
+  assert.equal((await simulate(a.order.id)).status,409,'client refuses: no receipt');
+  assert.equal((await signalStatus('GET')).json.status,'homologation_awaiting_art');
+  const {default:sharp}=await import('sharp');
+  const replacementPng=await sharp({create:{width:100,height:100,channels:3,background:'#2176ae'}}).png().toBuffer();
+  const replacement=await api('/api/orders/'+a.order.id+'/attachments',{unit,method:'POST',body:{orderLineId:artLine.id,dataUrl:'data:image/png;base64,'+replacementPng.toString('base64'),filename:'arte-revisada.png'}});
+  assert.equal(replacement.status,200);
+  assert.notEqual(replacement.json.attachment.sha256,artAttachment.sha256,'new version must represent a different human-created arte');
+  const secondVersion=await newVersion(replacement.json.attachment.id);
+  assert.equal((await review(firstVersion,'approved','customer_approved')).status,409,'a rejected/stale version cannot authorize a later version');
+  assert.equal((await review(secondVersion,'approved')).status,200,'generic approval is not a human provenance record');
+  assert.equal((await simulate(a.order.id)).status,409);
+  assert.equal((await signalStatus('GET')).json.status,'homologation_awaiting_art');
+  const pendingMessages=()=>naUnidade(unit,()=>db.prepare("SELECT body,meta_json FROM messages WHERE contact_id=? AND (json_extract(meta_json,'$.claraHomologationPixRequest')=1 OR json_extract(meta_json,'$.claraHomologationPixCopy')=1) ORDER BY rowid").all(a.contact));
+  assert.equal(pendingMessages().length,0,'no request until explicit human approval of latest art');
+  assert.equal((await review(secondVersion,'approved','customer_approved')).status,200);
+  const approvedVersion=secondVersion;
+  const parts=pendingMessages();
+  assert.equal(parts.length,2,'RED_HOMOLOGATION_QR: QR plus separate Pix copy message only after current human approval');
+  const qrMeta=JSON.parse(parts[0].meta_json),copyMeta=JSON.parse(parts[1].meta_json);
+  assert.equal(qrMeta.simulated,true);assert.equal(copyMeta.simulated,true);
+  assert.notEqual(qrMeta.sent,true);assert.notEqual(copyMeta.sent,true);
+  assert.equal(qrMeta.pix.amount,137.50);
+  assert.match(qrMeta.pix.qrDataUrl,/^data:image\/(?:png|svg\+xml);base64,/);
+  assert.equal(parts[1].body,qrMeta.pix.brCode);
+  assert.match(parts[1].body,/pagamento@zapflow\.invalid/);
+  assert.match(parts[1].body,/5406137\.50/);
+  assert.ok(!parts[1].body.includes(a.order.id));
+  assert.ok(!parts[0].body.includes(a.order.id));
+  assert.match(parts[0].body,/TESTE, não pagar/);
+  assert.equal(qrMeta.pix.description,'TESTE - NAO PAGAR');
+  assert.equal(qrMeta.pix.merchantName,'ZAPFLOW TESTE');
+  // Re-render the persisted SVG through the installed image decoder and compare
+  // every rendered module (including quiet zone) to the exact raw-code encoder.
+  const {default:QRCode}=await import('qrcode');
+  const matrix=QRCode.create(parts[1].body).modules;
+  const side=(matrix.size+8)*8;
+  const svg=Buffer.from(qrMeta.pix.qrDataUrl.split(',')[1],'base64');
+  const {data,info}=await sharp(svg).resize(side,side,{fit:'fill'}).removeAlpha().raw().toBuffer({resolveWithObject:true});
+  assert.equal(info.width,side);assert.equal(info.height,side);
+  for(let y=0;y<matrix.size+8;y++)for(let x=0;x<matrix.size+8;x++){
+    const ink=x>=4&&y>=4&&x<matrix.size+4&&y<matrix.size+4&&Boolean(matrix.get(y-4,x-4));
+    assert.equal(data[((y*8+4)*side+x*8+4)*info.channels]<128,ink,`QR module ${x},${y}`);
+  }
+  const payload=parts[1].body.slice(0,-4);
+  let crc=0xffff;
+  for(const c of payload){crc^=c.charCodeAt(0)<<8;for(let i=0;i<8;i++)crc=(crc&0x8000?crc<<1^0x1021:crc<<1)&0xffff;}
+  assert.equal(parts[1].body.slice(-4),crc.toString(16).toUpperCase().padStart(4,'0'));
+
+
   assert.equal((await financial(a.order.id)).json.claraPix.artworkPending,false);
   assert.equal((await signalStatus('GET')).json.status,'homologation_ready');
   assert.equal((await signalStatus('POST')).json.status,'homologation_ready');
@@ -153,7 +207,7 @@ try {
   const requestCount=()=>naUnidade(unit,()=>db.prepare("SELECT COUNT(*) n FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraHomologationPixRequest')=1").get(a.contact).n);
   assert.equal(requestCount(),1);
   assert.equal((await api('/api/orders/'+a.order.id+'/artwork/'+approvedVersion+'/review',{unit,method:'POST',body:{action:'approved',approvalSource:'supplied_ready'}})).status,200);
-  assert.equal(requestCount(),1);
+  assert.equal(requestCount(),1);assert.equal(pendingMessages().length,2);
   redeDb.prepare('UPDATE rede_avisos_whats SET ativo=0 WHERE user_id=?').run(operator);
   assert.doesNotMatch(a.reply,/\[TESTE\]|simulad|Sandbox/i);
   const { assertProductionAuthorized }=await import('../server/order-financial-workflow.mjs');

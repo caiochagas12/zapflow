@@ -4,6 +4,7 @@ import { claraHomologationAllowed } from './clara-order-runtime.mjs';
 import { createFinancialEntry, registerEntryPayment } from './finance-v3.mjs';
 import { criarAviso } from './avisos.mjs';
 import { approvedClaraArtwork } from './order-assets.mjs';
+import { generateHomologationPixCharge } from './pix.mjs';
 import { recordClaraProductionNotice, claraNoticeSummary } from './clara-production-notice.mjs';
 import { asaasSandboxConfig, verifySandboxCustomer, createSandboxPayment, findSandboxPayment, getSandboxPayment, getSandboxPixQr, confirmSandboxPayment, checkedSandboxPayment } from './asaas-sandbox.mjs';
 
@@ -114,8 +115,12 @@ export function recordClaraHomologationPixRequest(orderId) {
   const text=claraPixRequestText(orderId);
   if (!text) return false;
   const now=nowISO();
-  db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)")
-    .run(uid('msg'),state.order.contact_id,text,JSON.stringify({simulated:true,claraHomologationReply:true,claraHomologationPixRequest:true,orderId}),now);
+  const insert=db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)");
+  const local=intent.provider==='simulated';
+  const pix=local?generateHomologationPixCharge(intent.amount_cents/100):null;
+  const qrId=uid('msg');
+  insert.run(qrId,state.order.contact_id,local?'Arte aprovada! Para iniciar a produção, o sinal de 50% é de '+money(intent.amount_cents)+'. QR de TESTE, não pagar. O código Pix segue em mensagem separada.':text,JSON.stringify({simulated:true,claraHomologationReply:true,claraHomologationPixRequest:true,orderId,...(pix?{pix}:{})}),now);
+  if(pix)insert.run(uid('msg'),state.order.contact_id,pix.brCode,JSON.stringify({simulated:true,claraHomologationReply:true,claraHomologationPixCopy:true,qrMessageId:qrId,orderId}),now);
   db.prepare('UPDATE contacts SET last_message_at=? WHERE id=?').run(now,state.order.contact_id);
   return true;
 }
