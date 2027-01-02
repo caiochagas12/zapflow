@@ -63,7 +63,7 @@ assert.doesNotMatch(sent.at(-1).reply,/registrado|pix|ord_/i);
 assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,0,'no automatic order before human approval');
 assert.equal(db.prepare('SELECT COUNT(*) n FROM fin_entries').get().n,0);
 assert.equal(numberAutomationAllowed(other,numeroId),false);
-console.log('PASS_PRIVATE_COMMERCIAL_REVIEW scoped summary and acceptance, silent review, unrelated contacts untouched');const {definirEnvioDeAvisos}=await import('../server/avisos.mjs');
+console.log('PASS_PRIVATE_COMMERCIAL_REVIEW scoped summary and acceptance, single acknowledgement then silent review, unrelated contacts untouched');const {definirEnvioDeAvisos}=await import('../server/avisos.mjs');
 const {salvarAjustes}=await import('../server/ajustes.mjs');
 salvarAjustes({'aviso.whatsapp':false});
 setSettingDaUnidade('clara_production_operator_id',operator);
