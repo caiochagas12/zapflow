@@ -1,4 +1,4 @@
-import {db,uid,unidadeAtualId,naUnidade} from './db.mjs';
+import {db,uid,unidadeAtualId,naUnidade,getSettingDaUnidade} from './db.mjs';
 import {redeDb,podeAbrirUnidade} from './rede.mjs';
 import {permissoesNaUnidade,pode} from './permissoes.mjs';
 import {claraHomologationAllowed,claraHomologationUnitSelected} from './clara-order-runtime.mjs';
@@ -9,7 +9,7 @@ import {assertProductionAuthorized} from './order-financial-workflow.mjs';
 import {moveKanbanCard} from './kanban.mjs';
 import {productionSummary} from './production-workflow.mjs';
 import {receptionAuthority} from './clara-pilot-authority.mjs';
-import {receptionEmergencyStopped} from './clara-pilot.mjs';
+import {receptionEmergencyStopped,claraPilotMode,numberAutomationAllowed,privatePaidNoticeAuthority} from './clara-pilot.mjs';
 import {operationalGuardrailBlock} from './operational-guardrails.mjs';
 import {readGuardrailConfiguration} from './guardrail-config.mjs';
 import {sendSafely,recordSendResult} from './inbound.mjs';
@@ -74,13 +74,23 @@ export async function deliverReviewedClaraPaidNotice(orderId,{actorId,actorSessi
   const contact=db.prepare('SELECT * FROM contacts WHERE id=?').get(row.contact_id);
   const binding=contact&&verifiedBinding(contact.id,meta.numeroId), guardSnapshot=JSON.stringify(readGuardrailConfiguration());
   if(!binding||!contact||contact.wa_numero_id!==meta.numeroId)return {status:'pending'};
+  const summaryId=orderFor(orderId)?.client_request_id?.slice('clara_'.length);
+  const summary=db.prepare("SELECT meta_json FROM messages WHERE id=? AND contact_id=? AND sender='ai'").get(summaryId||'',contact.id);
+  const privateOrder=Boolean(JSON.parse(summary?.meta_json||'{}').claraQuote?.privateSessionId);
+  const permittedLane=()=>{
+    if(privateOrder)return privatePaidNoticeAuthority(contact.id,meta.numeroId,binding,actorId,actorSessionId);
+    const rule=getSettingDaUnidade('auto_reply_rules',{});
+    return claraPilotMode(meta.numeroId)==='order_review'&&numberAutomationAllowed(contact.id,meta.numeroId)&&rule?.enabled===true&&rule.aiFallback===true?'order_review':null;
+  };
+  const lane=permittedLane();
+  if(!lane)return {status:'pending'};
   const current=(status)=>{
     const latest=findMessage(orderId),scope=reviewedPixOrder(orderId),c=db.prepare('SELECT * FROM contacts WHERE id=?').get(contact.id);
     if(!latest||latest.id!==row.id||latest.body!==row.body||JSON.parse(latest.meta_json).status!==status||!scope||scope.order.contact_id!==contact.id||scope.numeroId!==meta.numeroId||reviewedClaraPixSignalState(orderId)!==true||!early.includes(scope.order.op_stage))return false;
     const production=productionSummary(orderId);
     if(meta.queued&&(!approvedClaraArtwork(orderId)||scope.order.op_stage!=='fila_producao'||production.order_stage!=='fila_producao'||production.blockers.length))return false;
     if(!meta.queued&&scope.order.op_stage==='fila_producao')return false;
-    return JSON.stringify(readGuardrailConfiguration())===guardSnapshot&&unidadeAtualId()===unit&&receptionAuthority(actorId,actorSessionId,unit)===authority&&!receptionEmergencyStopped()&&c?.phone===contact.phone&&c?.wa_numero_id===meta.numeroId&&!(Date.parse(c.ai_paused_until)>Date.now())&&verifiedBinding(contact.id,meta.numeroId)===binding;
+    return permittedLane()===lane&&JSON.stringify(readGuardrailConfiguration())===guardSnapshot&&unidadeAtualId()===unit&&receptionAuthority(actorId,actorSessionId,unit)===authority&&!receptionEmergencyStopped()&&c?.phone===contact.phone&&c?.wa_numero_id===meta.numeroId&&!(Date.parse(c.ai_paused_until)>Date.now())&&verifiedBinding(contact.id,meta.numeroId)===binding;
   };
   if(!current('pending')||operationalGuardrailBlock(contact))return {status:'pending'};
   if(db.prepare("UPDATE messages SET meta_json=json_set(meta_json,'$.status','sending') WHERE id=? AND json_extract(meta_json,'$.status')='pending'").run(row.id).changes!==1)return {status:'uncertain'};

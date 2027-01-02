@@ -16,6 +16,7 @@ export function recordClaraProductionNotice(orderId) {
   if (!recipient || !pode(permissions,'funil','ver') || alcanceNoModulo(permissions,'funil') !== 'unidade') return false;
   const order = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
   if (!order || order.customer_origin !== 'Homologação Clara' || !order.client_request_id?.startsWith('clara_') || !['recebido','preparo','aprovacao','fila_producao'].includes(order.op_stage)) return false;
+  if(db.prepare("SELECT 1 FROM production_blockers WHERE order_id=? AND status='open' LIMIT 1").get(orderId))return false;
   const intent = db.prepare('SELECT * FROM clara_pix_intents WHERE order_id=?').get(orderId);
   if (!intent || !['PIX','CREDIT_CARD'].includes(intent.billing_type) || intent.provider_status === 'REVIEW') return false;
   const provider = getSettingDaUnidade('clara_pix_homologation_provider','simulated');
@@ -199,6 +200,7 @@ function reviewedPixReady(orderId) {
   const operator=getSettingDaUnidade('clara_production_operator_id');
   if (typeof operator!=='string' || !operator || !authorizedUser(operator,'funil','ver') || alcanceNoModulo(permissoesNaUnidade(operator,unidadeAtualId()),'funil')!=='unidade') return null;
   const {order,deposit,numeroId}=state;
+  if(db.prepare("SELECT 1 FROM production_blockers WHERE order_id=? AND status='open' LIMIT 1").get(orderId))return null;
   try { assertProductionAssetsReady(orderId,'em_producao'); } catch(error){ if(error.statusCode===409)return null;throw error; }
   const tasks=db.prepare(`SELECT t.status,a.id attachment FROM (${artworkTasks}) t LEFT JOIN artwork_versions v ON v.id=t.versionId LEFT JOIN order_attachments a ON a.id=v.attachment_id AND a.order_id=t.orderId WHERE t.orderId=?`).all(orderId);
   if (!tasks.length || tasks.some(t=>t.status!=='approved'||!t.attachment)) return null;

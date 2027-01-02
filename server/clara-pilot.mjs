@@ -90,6 +90,12 @@ export function currentReceptionSession(contactId,numeroId,sessionId,binding,{al
   if(!allowPaused&&(state.session.paused||globalChanged(contact,state.session)))return null;
   return state.session;
 }
+export function privatePaidNoticeAuthority(contactId,numeroId,binding,actorId,actorSessionId){
+  const state=stateOf(numeroId);
+  if(state?.grant?.actorId!==actorId||state.grant.actorSessionId!==actorSessionId)return null;
+  const session=currentReceptionSession(contactId,numeroId,state.session?.id,binding);
+  return session?.purpose==='mug_order_review'?session.id:null;
+}
 export function privateCommercialReviewAuthority(contactId,numeroId,sessionId,binding,actorId,actorSessionId){
   const state=stateOf(numeroId);
   const session=currentReceptionSession(contactId,numeroId,sessionId,binding,{allowPaused:true});

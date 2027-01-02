@@ -338,6 +338,7 @@ async function approveLabReview(unit,contact){
     assert.equal((await simulate(blocked.order.id)).status,200,'recebimento confirmado não pode ser descartado por bloqueio de produção');
     assert.equal(orders(unit).find(o=>o.id===blocked.order.id).op_stage,'recebido');
     assert.equal((await financial(blocked.order.id)).json.receivedCents,13750);
+    assert.deepEqual(ready(blocked.order.id),[],'no production-ready notice while an open blocker exists');
     const body=naUnidade(unit,()=>db.prepare("SELECT body FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraPixConfirmation')=1").get(blocked.contact).body);
     assert.match(body,/137,50 confirmado/);assert.doesNotMatch(body,/fila de produção/i);
     console.log('PASS paid receipt persists with production blocker; no queue claim');
