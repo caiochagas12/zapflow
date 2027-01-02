@@ -453,15 +453,35 @@ function receptionPending(contactId,session,numeroId){
 function pendingCommercialReview(contactId){
   return Boolean(db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.claraOrderReview') IS NOT NULL AND json_extract(meta_json,'$.claraOrderDecision') IS NULL LIMIT 1").get(contactId));
 }
-async function awaitingArtworkReply(contactId,numeroId,session,pending,profile){
-  const candidates=db.prepare("SELECT id FROM orders WHERE contact_id=? AND customer_origin='WhatsApp' AND substr(client_request_id,1,6)='clara_' AND op_stage IN ('recebido','preparo','aprovacao')").all(contactId);
+function artworkWaitingOrders(contactId,homologation=false){
+  return db.prepare("SELECT * FROM orders WHERE contact_id=? AND customer_origin=? AND substr(client_request_id,1,6)='clara_' AND op_stage IN ('recebido','preparo','aprovacao')").all(contactId,homologation?'Homologação Clara':'WhatsApp');
+}
+async function awaitingArtworkReply(contactId,numeroId,session,pending,profile,homologation=false){
+  const candidates=artworkWaitingOrders(contactId,homologation);
   if(!candidates.length&&!session.awaitingArtworkOrderId)return undefined;
   if(candidates.length!==1||(session.awaitingArtworkOrderId&&session.awaitingArtworkOrderId!==candidates[0].id))return null;
-  const {reviewedPixOrder}=await import('./clara-production-notice.mjs');
-  const {claraArtworkSignalStatus}=await import('./clara-artwork-signal.mjs');
-  const state=reviewedPixOrder(candidates[0].id);
-  if(!state||state.numeroId!==numeroId)return null;
-  const signal=claraArtworkSignalStatus(state.order.id);
+  let state,signal;
+  if(homologation){
+    if(!claraHomologationAllowed())return null;
+    const order=candidates[0],summaryId=order.client_request_id.slice(6);
+    const review=db.prepare("SELECT rowid FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.claraOrderReview.homologation')=1 AND json_extract(meta_json,'$.claraOrderReview.summaryId')=? AND json_extract(meta_json,'$.claraOrderDecision.orderId')=? AND json_extract(meta_json,'$.claraOrderDecision.action')='approve'").get(contactId,summaryId,order.id);
+    const summary=db.prepare("SELECT body,meta_json FROM messages WHERE id=? AND contact_id=? AND sender='ai'").get(summaryId,contactId);
+    const meta=JSON.parse(summary?.meta_json||'{}'),q=meta.claraQuote;
+    const total=Math.round(Number(order.total_amount)*100);
+    if(!review||meta.claraHomologationReply!==true||meta.simulated!==true||!q?.homologation||q.text!==summary.body||q.totalCents!==total)return null;
+    if(db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender='note' AND (json_extract(meta_json,'$.claraCancellationReview')=1 OR json_extract(meta_json,'$.claraReview')=1 OR json_extract(meta_json,'$.scopeReview')=1 OR json_extract(meta_json,'$.securityReview')=1) LIMIT 1").get(contactId,review.rowid))return null;
+    const entry=db.prepare("SELECT * FROM fin_entries WHERE origin_type='order' AND order_id=? AND origin_ref_id=?").get(order.id,order.id);
+    if(!entry||entry.amount_cents-entry.discount_cents!==total||entry.paid_cents!==0||entry.refunded_cents!==0)return {done:true};
+    const {approvedClaraArtwork}=await import('./order-assets.mjs');
+    state={order,total};
+    signal=db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraHomologationPixRequest')=1 AND json_extract(meta_json,'$.orderId')=?").get(contactId,order.id)?'sent':approvedClaraArtwork(order.id)?'ready':'awaiting_art';
+  }else{
+    const {reviewedPixOrder}=await import('./clara-production-notice.mjs');
+    const {claraArtworkSignalStatus}=await import('./clara-artwork-signal.mjs');
+    state=reviewedPixOrder(candidates[0].id);
+    if(!state||state.numeroId!==numeroId)return null;
+    signal=claraArtworkSignalStatus(state.order.id);
+  }
   if(!['awaiting_art','ready','unavailable'].includes(signal))return {done:true};
   if(pending.length!==1)return null;
   const text=String(pending[0].body||'').normalize('NFD').replace(/\p{Diacritic}/gu,'').trim().toLowerCase().replace(/[?!.,]+$/,'');
@@ -600,6 +620,22 @@ async function replyWithAi(contactId, text, send, options = {}) {
   try {
     const approvalId = options.approvalId || null;
     const inputText = options.resumeText || pendingClientText(contactId) || text;
+    if(options.homologation){
+      if(pendingCommercialReview(contactId)){
+        db.prepare("UPDATE contacts SET ai_paused_until='9999-12-31T23:59:59.999Z' WHERE id=?").run(contactId);
+        return {paused:true,reviewRequired:true,replyText:null};
+      }
+      const latest=db.prepare("SELECT body,meta_json FROM messages WHERE contact_id=? AND sender='client' ORDER BY rowid DESC LIMIT 1").get(contactId);
+      const lm=JSON.parse(latest?.meta_json||'{}');
+      const waiting=await awaitingArtworkReply(contactId,null,{},lm.simulated&&lm.claraHomologation&&latest.body===inputText?[latest]:[],getSetting('company_profile',{}),true);
+      if(!current())return {stale:true,replyText:null};
+      if(waiting===null)return pauseClaraReview(contactId,'Alteração ou dúvida sobre pedido em andamento exige revisão humana.',{pilotCommercialReview:true});
+      if(waiting?.done)return {paused:true,replyText:null};
+      if(waiting?.text){
+        const id=uid('msg');db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)").run(id,contactId,waiting.text,JSON.stringify({simulated:true,claraHomologationReply:true,claraArtworkInformation:true}),new Date().toISOString());
+        return {messageId:id,replyText:waiting.text,agentName:'Clara'};
+      }
+    }
     const reply = await processIncomingMessage(contactId, inputText, { live: true, operational: !options.simulated, homologation: options.homologation === true, isCurrent: current, approvalId, contextFromRowid: options.contextFromRowid, excludeMessageIds: options.excludeMessageIds, imageDataUrl: options.imageDataUrl });
     const finalHandoffIsCurrent = () => reply?.handoffToHuman
       && (aiTurn.get(key) || 0) === ticket
@@ -1019,6 +1055,11 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
   if (scopeReview?.scopeReview) return { contactId: contact.id, paused: true, scopeReview: true };
   if (scopeReview?.alreadyPaused) return { contactId: contact.id, paused: true };
   if (pauseClaraCancellationForReview(contact.id, inboundId, body, homologation)) return { contactId: contact.id, paused: true, cancellationReview: true };
+  if(homologation&&(pendingCommercialReview(contact.id)||artworkWaitingOrders(contact.id,true).length)){
+    if(skipAutomation||isAutomationPaused(contact)||!getAutoReplyConfig().aiFallback||getSetting('ai_config',{}).autoReply===false)return {contactId:contact.id,paused:true};
+    const reply=await replyWithAi(contact.id,body,send,{simulated:true,homologation:true});
+    return {contactId:contact.id,ai:Boolean(reply?.replyText),aiReply:reply,paused:Boolean(reply?.paused)};
+  }
 
   if (!homologation && automationOrigin && !sourceAllowed(contact.id,automationOrigin)) return pauseClaraReview(contact.id,'Origem de transferencia exige revisao humana.');
   if (!homologation && mixedPilotOrigins(contact.id)) return pauseClaraReview(contact.id,'Mensagens em numeros diferentes exigem revisao da equipe.');

@@ -1392,8 +1392,8 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     ...(runtimeOrder.payment ? [{ body: runtimeOrder.payment }] : []),
   ] : checklistCustomers;
   if (homologation && !claraHomologationAllowed()) return { paused: true, replyText: null };
-  const autonomousOrder = homologation || (operational && claraAutonomousOrderAllowedInLab());
-  const strictMugDecision = autonomousOrder || ((operational||privateCommercial) && Boolean(runtimeOrder || pendingQuote));
+  const autonomousOrder = operational && claraAutonomousOrderAllowedInLab();
+  const strictMugDecision = homologation || autonomousOrder || ((operational||privateCommercial) && Boolean(runtimeOrder || pendingQuote));
   const correction = strictMugDecision && pendingQuote && !isConfirmationReply(text);
   let checklistReply = nextOrderChecklistReply({
     currentText: pickupSelected ? 'Retirada' : text,
@@ -1403,10 +1403,10 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
     companyProfile,
     hasCurrentImage: Boolean(currentImageDataUrl),
     allowUnquantifiedProduct: !/\b(?:desconto|mais barato)\b/i.test(text),
-    allowDesignBrief: Boolean(privateCommercial || (operational && !autonomousOrder)),
+    allowDesignBrief: Boolean(homologation || privateCommercial || (operational && !autonomousOrder)),
   });
   const closing = 'Pedido confirmado. Vou passar para a equipe continuar.';
-  const manualClosing = 'Recebi sua confirmação. A equipe vai conferir e registrar o pedido.';
+  const manualClosing = homologation&&pendingQuote?(pendingQuote.images?.length?'Recebemos seu pedido! Nossa equipe vai conferir a arte antes de solicitar o sinal.':'Recebemos seu pedido! Nossa equipe vai preparar a arte para sua aprovação.'):'Recebi sua confirmação. A equipe vai conferir e registrar o pedido.';
   if (correction && /^(?:não|errado|está errado|quero corrigir|cancelar|cancela)[.! ]*$/i.test(text.trim())) {
     checklistReply = 'Sem problema. O que precisa ser ajustado?';
   }
@@ -1441,7 +1441,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   if(!isCurrent())return {stale:true,replyText:null};
   if (orderModule && /^Confirmando:/i.test(checklistReply) && (directReply === checklistReply || pickupSelected || orderModule.logisticsChoiceFromText(text))) {
     directReply = checklistReply;
-    claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded, homologation, privateCommercial?receptionSession:null, Boolean(privateCommercial || (operational && !autonomousOrder)));
+    claraQuote = orderModule.mugQuote(contactId, products, [...orderScopedChecklistCustomers, text], companyProfile, checklistReply, excluded, homologation, privateCommercial?receptionSession:null, Boolean(homologation || privateCommercial || (operational && !autonomousOrder)));
     if (claraQuote?.question) {
       directReply = pickupReply ? pickupReply+'\n'+claraQuote.question : claraQuote.question;
       claraQuote = null;
@@ -1641,7 +1641,7 @@ ${approvalContext.text}${orderContext ? `\n\n${orderContext}` : ''}`;
   let orderId;
   const committing = autonomousOrder && handoffToHuman;
   const reviewNumeroId=confirmationMeta.numeroId;
-  const reviewCandidate = !committing && operational && handoffToHuman && boundQuote && confirmationEligible && reviewNumeroId && pendingQuote?.pilotNumeroId===reviewNumeroId && claraPilotMode(reviewNumeroId)==='order_review'
+  const reviewCandidate = homologation&&handoffToHuman&&boundQuote&&confirmationEligible&&pendingQuote?.homologation===true ? {summaryId:previousMessage.id,confirmationId:fullHistory.at(-1).id,homologation:true,paymentMethod:pendingQuote.payment} : !committing && operational && handoffToHuman && boundQuote && confirmationEligible && reviewNumeroId && pendingQuote?.pilotNumeroId===reviewNumeroId && claraPilotMode(reviewNumeroId)==='order_review'
     ? {summaryId:previousMessage.id,confirmationId:fullHistory.at(-1).id,numeroId:reviewNumeroId} : null;
   const msgId = uid('msg');
   const onRollback = [];

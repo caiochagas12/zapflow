@@ -122,9 +122,16 @@ try {
     assert.equal(approved.status,200);
     return version.json.artwork.id;
   };
+async function approveLabReview(unit,contact){
+  const note=naUnidade(unit,()=>db.prepare("SELECT id FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraOrderReview.homologation')=1 AND json_extract(meta_json,'$.claraOrderDecision') IS NULL").get(contact));
+  assert.ok(note,'operator review must precede persistence');
+  const result=await api('/api/contacts/'+contact+'/clara-order-review',{unit,method:'POST',body:{noteId:note.id,action:'approve'}});
+  assert.equal(result.status,200,JSON.stringify(result));assert.ok(result.json.orderId);
+}
   const createOrder=async(label,payment='PIX',approve=true)=>{
     const contact=await setupContact(unit,label);await throughSummary(unit,contact,'Retirada',payment);
     const final=await textTurn(unit,contact,'Sim, confirmo.');
+    assert.equal(orders(unit).filter(o=>o.contact_id===contact).length,0);await approveLabReview(unit,contact);
     const order=orders(unit).find(o=>o.contact_id===contact);assert.ok(order,JSON.stringify(final));
     if(payment==='PIX'&&approve)await approveArt(order);return {contact,order,reply:final.aiReply?.replyText};
   };

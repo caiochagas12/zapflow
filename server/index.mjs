@@ -1575,7 +1575,7 @@ app.post('/api/contacts/:id/clara-order-review', async (req,res)=>{
   if(!contact)return res.status(404).json({ok:false,error:'Contato nao encontrado.'});
   if(req.authType!=='session' || !req.authUser?.id || (!ehDono(req.authUser) && (!pode(req.permissoes,'conversas','editar') || !pode(req.permissoes,'funil','criar') || req.permissoes?.verValores===false)) || !clienteNoAlcanceDoModulo(req,'conversas',contact) || !clienteNoAlcanceDoModulo(req,'funil',contact))return res.status(403).json({ok:false,error:'Operador sem permissao para registrar este pedido.'});
   try {
-    const outcome=decideClaraOrderReview(contact.id,String(req.body?.noteId||''),req.body?.action,req.authUser.id,{actorSessionId:req.authUser.sessionId,binding:verifiedReceptionBinding(contact.id,contact.wa_numero_id),requestPix:req.body?.requestPix===true});
+    const outcome=decideClaraOrderReview(contact.id,String(req.body?.noteId||''),req.body?.action,req.authUser.id,{actorSessionId:req.authUser.sessionId,binding:verifiedReceptionBinding(contact.id,contact.wa_numero_id),requestPix:req.body?.requestPix===true,homologation:claraHomologationFor(req)});
     if(outcome.paymentRequestPending){
       try {const delivery=await deliverPrivatePixRequest(outcome.orderId,{actorId:req.authUser.id,actorSessionId:req.authUser.sessionId,verifiedBinding:verifiedReceptionBinding,send:({phone,numeroId,text,receptionCheck})=>enviarTexto(lerNumero(numeroId),phone,text,{typing:false,receptionCheck})});outcome.paymentRequestStatus=delivery.status;}
       catch {outcome.paymentRequestStatus='uncertain';}

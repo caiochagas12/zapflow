@@ -142,6 +142,12 @@ async function normalTurn(id,text) {
   return {replyText:sent.at(-1)||null,paused:Boolean(result.paused),sentCount:sent.length};
 }
 const comparable = body => JSON.stringify(body).replace(/\[productId: [^\]]+\]/g,'[productId: fixture]').replace(/Data e hora agora: [^\(]+\(fuso/g,'Data e hora agora: fixture (fuso');
+async function approveLabReview(unit,contact){
+  const note=naUnidade(unit,()=>db.prepare("SELECT id FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraOrderReview.homologation')=1 AND json_extract(meta_json,'$.claraOrderDecision') IS NULL").get(contact));
+  assert.ok(note,'operator review must precede persistence');
+  const result=await api('/api/contacts/'+contact+'/clara-order-review',{unit,method:'POST',body:{noteId:note.id,action:'approve'}});
+  assert.equal(result.status,200,JSON.stringify(result));assert.ok(result.json.orderId);
+}
 async function photo(unit,id) {
   const result = await api('/api/contacts/'+id+'/image-upload',{method:'POST',unit,body:{mode:'simulate_client',dataUrl:art,caption:'Segue a arte.'}});
   assert.equal(result.status,200,JSON.stringify(result)); return result.json;
@@ -333,7 +339,8 @@ try {
       assert.equal(revisedQuote.payment,'PIX');
       assert.equal(orders(unit).length,0,'correção não é aceite');
       await textTurn(unit,addressContact,'Sim, confirmo.');
-      assert.equal(orders(unit).length,1,'aceite após resposta concisa cria um pedido');
+      assert.equal(orders(unit).length,0);await approveLabReview(unit,addressContact);
+      assert.equal(orders(unit).length,1,'revisão humana após aceite cria um pedido');
       const order=orders(unit)[0];
       assert.equal(order.deposit_required_cents,22150);
       assert.match(order.notes,/nomes e logo da empresa/);
@@ -479,7 +486,8 @@ try {
   assert.match(summary.aiReply?.replyText || '',/Retirada na loja.*24h/s);
   assert.equal(orders(unit).length,0);
   await textTurn(unit,id,'Sim, confirmo.');
-  assert.equal(orders(unit).length,1,'simulação autorizada precisa persistir exatamente um pedido');
+  assert.equal(orders(unit).length,0);await approveLabReview(unit,id);
+  assert.equal(orders(unit).length,1,'revisão humana autorizada persiste exatamente um pedido');
   const order = orders(unit)[0];
   assert.equal(order.customer_origin,'Homologação Clara');
   assert.match(order.notes,/PEDIDO DE TESTE/);

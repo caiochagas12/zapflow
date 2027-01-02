@@ -1,5 +1,6 @@
 import { db, getSetting, uid, unidadeAtualId } from './db.mjs';
 import { claraPilotMode, numberAutomationAllowed, privateCommercialReviewAuthority, invalidateReceptionGrant, updateReceptionSession } from './clara-pilot.mjs';
+import { receptionAuthority } from './clara-pilot-authority.mjs';
 import { isConfirmationReply, orderConfirmationData, orderPixDiscountCents, mugDeadlineHours, knownCardAcceptanceReply, configuredPixDiscount, paymentChoiceFromText, pickupAddressInquiry, customerRequestsDesignBrief } from './ai-order-checklist.mjs';
 import { getProductDetailed, computeProductionCapacity } from './catalog-v3.mjs';
 import { listOrderLines, normalizeOrderItems } from './order-lines.mjs';
@@ -77,7 +78,7 @@ export function mugQuote(contactId, products, customers, profile, summary, exclu
   const messages = turns.slice(start);
   const metadata = messages.map(m => JSON.parse(m.meta_json || '{}'));
   const images = metadata.map(m => m.imageUrl).filter(Boolean);
-  if ((!images.length && !(allowDesignBrief && !homologation && customerRequestsDesignBrief(messages))) || metadata.some(m => m.securityBlocked || (homologation ? m.simulated !== true || m.claraHomologation !== true : m.simulated))) return { review: true };
+  if ((!images.length && !(allowDesignBrief && customerRequestsDesignBrief(messages))) || metadata.some(m => m.securityBlocked || (homologation ? m.simulated !== true || m.claraHomologation !== true : m.simulated))) return { review: true };
   const briefing = messages.map(m => m.body).join('\n');
   const logistics = deliveryChoice(messages);
   if (logistics === 'review' || requiresDeadlineReview(messages)) return { review: true };
@@ -131,6 +132,10 @@ export function decideClaraOrderReview(contactId,noteId,action,actor,privateAuth
     const meta=JSON.parse(note?.meta_json||'{}');
     const review=meta.claraOrderReview;
     if (!contact || !review) throw invalidReview('Revisao nao encontrada.',404);
+    const labReview=review.homologation===true;
+    const currentAuthority=()=>Boolean(receptionAuthority(actor,privateAuthority?.actorSessionId,unidadeAtualId()));
+    if(labReview&&(!claraHomologationAllowed()||privateAuthority?.homologation!==true||!currentAuthority()))throw invalidReview('Revisão fictícia exige operador autorizado na unidade de homologação.',403);
+    if(!labReview&&claraHomologationUnitSelected())throw invalidReview('Origem da revisão indisponível.',403);
     if (meta.claraOrderDecision) {
       if(review.privateSessionId&&meta.claraOrderDecision.actor!==actor)throw invalidReview('Revisao pertence a outro operador.',403);
       if (meta.claraOrderDecision.action!==action) throw invalidReview('Revisao ja decidida.');
@@ -139,22 +144,25 @@ export function decideClaraOrderReview(contactId,noteId,action,actor,privateAuth
       db.exec('COMMIT');return {orderId,deduplicated:true};
     }
     const privateScope=review.privateSessionId?privateCommercialReviewAuthority(contactId,review.numeroId,review.privateSessionId,privateAuthority?.binding,actor,privateAuthority?.actorSessionId):null;
-    if(review.privateSessionId&&!privateScope)throw invalidReview('Sessao comercial privada indisponivel.');
+    if(review.privateSessionId&&!privateScope&&!(action==='reject'&&currentAuthority()))throw invalidReview('Sessao comercial privada indisponivel.');
     let orderId=null;
     const now=new Date().toISOString();
     if (action==='approve') {
-      if (claraHomologationUnitSelected() || contact.wa_numero_id!==review.numeroId || (!privateScope&&(claraPilotMode(review.numeroId)!=='order_review'||!numberAutomationAllowed(contactId,review.numeroId)))) throw invalidReview('Modo de pedido sob revisao indisponivel.');
+      if (!labReview&&(contact.wa_numero_id!==review.numeroId || (!privateScope&&(claraPilotMode(review.numeroId)!=='order_review'||!numberAutomationAllowed(contactId,review.numeroId))))) throw invalidReview('Modo de pedido sob revisao indisponivel.');
       const read=id=>db.prepare('SELECT rowid,* FROM messages WHERE id=? AND contact_id=?').get(id,contactId);
       const summary=read(review.summaryId),confirmation=read(review.confirmationId),handoff=meta.relatedMessageId?read(meta.relatedMessageId):null;
       const sm=JSON.parse(summary?.meta_json||'{}'), cm=JSON.parse(confirmation?.meta_json||'{}'), hm=JSON.parse(handoff?.meta_json||'{}');
       const quote=sm.claraQuote;
+      if(labReview){
+        if(!summary||!confirmation||!handoff||summary.sender!=='ai'||confirmation.sender!=='client'||handoff.sender!=='ai'||!(summary.rowid<confirmation.rowid&&confirmation.rowid<handoff.rowid&&handoff.rowid<note.rowid)||!quote?.homologation||quote.text!==summary.body||sm.claraHomologationReply!==true||sm.simulated!==true||cm.simulated!==true||cm.claraHomologation!==true||hm.claraHomologationReply!==true||hm.simulated!==true||!isConfirmationReply(confirmation.body)||contact.ai_paused_until!=='9999-12-31T23:59:59.999Z')throw invalidReview('Resumo, aceite ou revisão fictícia sem confirmação verificável.');
+      }else
       if (!summary || !confirmation || summary.sender!=='ai' || confirmation.sender!=='client' || !(summary.rowid<confirmation.rowid && confirmation.rowid<note.rowid) || !quote || quote.homologation || quote.pilotNumeroId!==review.numeroId || summary.body!==quote.text || sm.sent!==true || sm.ambiguous || sm.simulated || cm.simulated || !isConfirmationReply(confirmation.body) || cm.numeroId!==review.numeroId || (privateScope?!(quote.privateSessionId===review.privateSessionId&&sm.isolatedReceptionSessionId===review.privateSessionId&&cm.isolatedReceptionSessionId===review.privateSessionId&&cm.isolatedReceptionReady===true&&meta.isolatedReceptionSessionId===review.privateSessionId&&privateScope.boundary<summary.rowid&&privateScope.reviewRow===confirmation.rowid):(!handoff||handoff.sender!=='ai'||!(confirmation.rowid<handoff.rowid&&handoff.rowid<note.rowid)||hm.sent!==true||hm.ambiguous||hm.simulated))) throw invalidReview('Resumo, aceite ou entrega sem confirmacao verificavel.');
       if(privateScope&&handoff&&!(handoff.sender==='ai'&&confirmation.rowid<handoff.rowid&&handoff.rowid<note.rowid&&hm.claraCommercialAcceptanceAck===true&&hm.confirmationId===confirmation.id&&hm.isolatedReceptionSessionId===review.privateSessionId&&hm.numeroId===review.numeroId&&hm.sent===true&&!hm.ambiguous))throw invalidReview('Reconhecimento do aceite sem entrega verificável.');
       if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender IN ('ai','human','client') AND id NOT IN (?,?) LIMIT 1").get(contactId,summary.rowid,confirmation.id,handoff?.id||confirmation.id)) throw invalidReview('A conversa mudou; confira novo aceite.');
       if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender='note' AND id<>? AND (json_extract(meta_json,'$.claraCancellationReview')=1 OR json_extract(meta_json,'$.claraReview')=1 OR json_extract(meta_json,'$.scopeReview')=1 OR json_extract(meta_json,'$.securityReview')=1 OR json_extract(meta_json,'$.isolatedReceptionSessionId')=?) LIMIT 1").get(contactId,summary.rowid,note.id,review.privateSessionId||'')) throw invalidReview('Revisao posterior impede registro.');
       if (db.prepare('SELECT 1 FROM orders WHERE client_request_id=?').get('clara_'+summary.id)) throw invalidReview('Resumo ja vinculado a pedido.');
       if (db.prepare('SELECT 1 FROM orders WHERE contact_id=? AND created_at>=?').get(contactId,summary.created_at)) throw invalidReview('Existe pedido posterior para este contato; confira antes de registrar.');
-      orderId=persistConfirmedMugOrder(contact,summary,quote,now,cleanup,false,actor);
+      orderId=persistConfirmedMugOrder(contact,summary,quote,now,cleanup,labReview,actor);
     }
     if(!privateScope)db.prepare('DELETE FROM clara_order_runtime WHERE contact_id=?').run(contactId);
     meta.claraOrderDecision={action,actor,at:now,orderId};
@@ -165,6 +173,7 @@ export function decideClaraOrderReview(contactId,noteId,action,actor,privateAuth
     const requested=Boolean(orderId&&privateScope&&privateAuthority?.requestPix===true);
     const paymentRequestPending=false; // Artwork approval is a later persistent operator decision.
     if(privateScope&&orderId){ if(!updateReceptionSession(contactId,review.numeroId,review.privateSessionId,privateAuthority.binding,{paused:false,reviewRow:null,commercialState:null,awaitingArtworkOrderId:orderId}))throw invalidReview('Sessão comercial alterada.'); } else if(privateScope)invalidateReceptionGrant(review.numeroId);
+    if(labReview&&orderId)db.prepare('UPDATE contacts SET ai_paused_until=NULL WHERE id=?').run(contactId);
     if (orderId) recordClaraOrderRegisteredNotice(orderId,paymentRequestPending);
     db.exec('COMMIT');return {orderId,deduplicated:false,...(requested?{paymentRequestPending,paymentRequestStatus:'awaiting_art'}:{})};
   } catch(error) {
