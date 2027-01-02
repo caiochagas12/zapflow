@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { readGuardrailConfiguration } from './guardrail-config.mjs';
 import { db, getSettingDaUnidade, setSettingDaUnidade, unidadeAtualId } from './db.mjs';
 import { receptionAuthority } from './clara-pilot-authority.mjs';
+import { recordClaraPrivateReviewPendingNotice } from './clara-order-review-notice.mjs';
 
 const key = id => `clara_pilot_number:${id}`;
 const sessionKey = id => `clara_private_reception_session:${id}`;
@@ -144,5 +145,6 @@ export function pauseReceptionReview(contactId,numeroId,sessionId,binding,reason
   updateReceptionSession(contactId,numeroId,sessionId,binding,{paused:true,reviewRow:Math.max(sourceRow||0,session.reviewRow||0,session.boundary)});
   db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'note','Clara',?,?,?)")
     .run(crypto.randomUUID(),contactId,reason,JSON.stringify({internal:true,isolatedReceptionSessionId:sessionId,...meta}),new Date().toISOString());
+  if (meta.claraOrderReview?.privateSessionId===sessionId && meta.claraOrderReview.numeroId===numeroId) recordClaraPrivateReviewPendingNotice(contactId,meta.claraOrderReview);
   return {paused:true,reviewRequired:true,replyText:null};
 }
