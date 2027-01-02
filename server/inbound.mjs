@@ -468,8 +468,12 @@ async function awaitingArtworkReply(contactId,numeroId,session,pending,profile,h
     const summary=db.prepare("SELECT body,meta_json FROM messages WHERE id=? AND contact_id=? AND sender='ai'").get(summaryId,contactId);
     const meta=JSON.parse(summary?.meta_json||'{}'),q=meta.claraQuote;
     const total=Math.round(Number(order.total_amount)*100);
-    if(!review||meta.claraHomologationReply!==true||meta.simulated!==true||!q?.homologation||q.text!==summary.body||q.totalCents!==total)return null;
-    if(db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender='note' AND (json_extract(meta_json,'$.claraCancellationReview')=1 OR json_extract(meta_json,'$.claraReview')=1 OR json_extract(meta_json,'$.scopeReview')=1 OR json_extract(meta_json,'$.securityReview')=1) LIMIT 1").get(contactId,review.rowid))return null;
+    if(!review||meta.claraHomologationReply!==true||meta.simulated!==true||!q?.homologation||q.text!==summary.body||q.totalCents!==total||!Number.isSafeInteger(total)||total<=0||q.logistics!=='retirada'||order.logistics_state!=='retirada'||q.items?.length!==1||order.deposit_required_cents!==Math.ceil(total/2)||JSON.parse(order.payment_terms_json||'{}').kind!=='upfront_50')return null;
+    const lines=db.prepare('SELECT * FROM order_lines WHERE order_id=?').all(order.id),item=q.items[0];
+    if(lines.length!==1)return null;
+    const line=lines[0];
+    if(line.cancelled_qty!==0||line.product_id!==item.product_id||(line.variant_id||null)!==(item.variant_id||null)||line.ordered_qty!==item.quantity||line.unit_price_cents!==item.unit_price_cents)return null;
+    if(db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender='note' AND (json_extract(meta_json,'$.claraCancellationReview')=1 OR json_extract(meta_json,'$.claraReview')=1 OR json_extract(meta_json,'$.pilotCommercialReview')=1 OR json_extract(meta_json,'$.scopeReview')=1 OR json_extract(meta_json,'$.securityBlocked')=1 OR json_extract(meta_json,'$.securityReview')=1) LIMIT 1").get(contactId,review.rowid))return null;
     const entry=db.prepare("SELECT * FROM fin_entries WHERE origin_type='order' AND order_id=? AND origin_ref_id=?").get(order.id,order.id);
     if(!entry||entry.amount_cents-entry.discount_cents!==total||entry.paid_cents!==0||entry.refunded_cents!==0)return {done:true};
     const {approvedClaraArtwork}=await import('./order-assets.mjs');

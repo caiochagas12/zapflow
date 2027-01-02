@@ -78,6 +78,15 @@ try{
   assert.equal(orders(unit).length,1);assert.equal(snapshot(unit).fin_entries.length,1);
   assert.equal(orders(unit)[0].total_amount,275);assert.equal(orders(unit)[0].deposit_required_cents,13750);
   assert.equal(snapshot(unit).order_attachments.length,0);
+  if(process.argv.includes('--edited-order')){
+    // A synthetic legacy edit changes the line, while the original total remains unchanged.
+    naUnidade(unit,()=>db.prepare('UPDATE order_lines SET ordered_qty=ordered_qty+1 WHERE order_id=?').run(approval.json.orderId));
+    const stopped=await textTurn(unit,id,'Qual o prazo?');
+    assert.ok(!stopped.aiReply?.replyText,'RED_EDITED_ORDER_WAIT changed frozen item must not receive stale commercial information');
+    assert.equal(orders(unit).length,1);assert.equal(snapshot(unit).fin_entries.length,1);
+    assert.equal(naUnidade(unit,()=>db.prepare("SELECT count(*) n FROM messages WHERE json_extract(meta_json,'$.claraHomologationPixRequest')=1").get().n),0);
+    console.log('PASS_EDITED_ORDER_WAIT frozen item change requires review with no commercial side effect');process.exit(0);
+  }
   const info=await textTurn(unit,id,'Qual o valor total?');
   assert.match(info.aiReply?.replyText||'',/275,00/);
   assert.match((await textTurn(unit,id,'Como está a arte?')).aiReply?.replyText||'',/equipe.*arte/i);
@@ -98,10 +107,16 @@ try{
   const artReview=()=>api('/api/orders/'+approval.json.orderId+'/artwork/'+version.json.artwork.id+'/review',{unit,method:'POST',body:{action:'approved',approvalSource:'customer_approved'}});
   assert.equal((await artReview()).status,200);
   assert.equal((await signal()).json.status,'homologation_ready');
-  const notices=()=>naUnidade(unit,()=>db.prepare("SELECT body,meta_json FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraHomologationPixRequest')=1").all(id));
-  assert.equal(notices().length,1);assert.match(notices()[0].body,/137,50/);assert.doesNotMatch(notices()[0].body,/ord_[a-f0-9]+/i);
-  assert.equal(JSON.parse(notices()[0].meta_json).simulated,true);
-  assert.equal((await artReview()).status,200);assert.equal(notices().length,1);
+  const notices=()=>naUnidade(unit,()=>db.prepare("SELECT id,body,meta_json FROM messages WHERE contact_id=? AND (json_extract(meta_json,'$.claraHomologationPixRequest')=1 OR json_extract(meta_json,'$.claraHomologationPixCopy')=1) ORDER BY rowid").all(id));
+  const delivered=notices();assert.equal(delivered.length,2,'one simulated QR and one separate copy');
+  const [qr,copy]=delivered, qrMeta=JSON.parse(qr.meta_json),copyMeta=JSON.parse(copy.meta_json);
+  assert.match(qr.body,/137,50/);assert.doesNotMatch(qr.body,/ord_[a-f0-9]+|000201|pagamento@zapflow\.invalid/i);
+  assert.equal(qrMeta.simulated,true);assert.equal(copyMeta.simulated,true);
+  assert.equal(qrMeta.pix.amount,137.50);assert.match(qrMeta.pix.qrDataUrl,/^data:image\/svg\+xml;base64,/);
+  assert.equal(copyMeta.qrMessageId,qr.id);assert.equal(copy.body,qrMeta.pix.brCode);assert.match(copy.body,/pagamento@zapflow\.invalid/);
+  assert.doesNotMatch(copy.body,/[\r\n]|ord_[a-f0-9]+/i);
+  assert.notEqual(qrMeta.sent,true);assert.notEqual(copyMeta.sent,true);
+  assert.equal((await artReview()).status,200);assert.deepEqual(notices(),delivered);
   assert.equal(naUnidade(unit,()=>db.prepare('SELECT count(*) n FROM clara_artwork_pix_delivery').get().n),0);
   assert.equal(snapshot(unit).fin_entries[0].paid_cents,0);
   await textTurn(unit,id,'Quero mais 2 canecas.');
