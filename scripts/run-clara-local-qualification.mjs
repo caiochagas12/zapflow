@@ -112,6 +112,13 @@ tasks.push(async()=>{
   const command='set -eu; mkdir /eval; cp -a /source/scripts /source/server /source/package.json /eval/; ln -s /app/node_modules /eval/node_modules; cd /eval; node '+artworkRestartFixture;
   results.push(await run(root,'artwork-signal-restart',['run','--rm','--pull=never','--network','none','--memory','2g','--cpus','2','--pids-limit','128','--mount','type=bind,source='+root+',target=/source,readonly','-e','NODE_ENV=test','-e','ZAPFLOW_TEST_MEMORY=0','-e','ZAPFLOW_DATA_DIR=/tmp/clara-review-eval-artwork-restart','-e','ZAPFLOW_SEED_EXAMPLES=0','--entrypoint','sh',runner,'-c',command],false,'docker'));
 });
+tasks.push(async()=>{
+  const runner='sha256:008f46b83582ee483a1e10dd0f01c7143ce631888f3350165431e346559eb1f3';
+  const probe=spawnSync('docker',['image','inspect',runner,'--format','{{.Id}}'],{encoding:'utf8',windowsHide:true,env,timeout:10000});
+  if(probe.status!==0||probe.stdout.trim()!==runner){results.push({id:'artwork-delivery-restart',status:'BLOCKED',reason:'Reviewed offline Docker runner unavailable'});return;}
+  const command='set -eu; mkdir /eval; cp -a /source/scripts /source/server /source/package.json /eval/; ln -s /app/node_modules /eval/node_modules; cd /eval; node scripts/test-clara-artwork-human-delivery.mjs';
+  results.push(await run(root,'artwork-delivery-restart',['run','--rm','--pull=never','--network','none','--memory','2g','--cpus','2','--pids-limit','128','--mount','type=bind,source='+root+',target=/source,readonly','-e','NODE_ENV=test','-e','ZAPFLOW_TEST_MEMORY=0','-e','ZAPFLOW_DATA_DIR=/tmp/clara-review-eval-artwork-delivery','-e','ZAPFLOW_SEED_EXAMPLES=0','--entrypoint','sh',runner,'-c',command],false,'docker'));
+});
 tasks.push(...orderNames.map(name=>async()=>{results.push(await withCopy(work=>run(work,name,['scripts/'+name+'.mjs'])));}));
 tasks.push(async()=>{results.push(await withCopy(work=>run(work,'artwork-replaced-after-qr',['scripts/test-clara-artwork-design-intake.mjs','--replace-after-qr'])));});
 tasks.push(async()=>{results.push(await withCopy(work=>run(work,'artwork-edited-order-wait',['scripts/test-clara-homologation-artwork-wait.mjs','--edited-order'])));});
