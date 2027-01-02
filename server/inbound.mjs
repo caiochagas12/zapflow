@@ -12,6 +12,7 @@ import { finishOperationalSend, operationalGuardrailBlock, reserveOperationalSen
 import { listCatalogProducts } from './catalog-v3.mjs';
 import { nextOrderChecklistReply, pickupAddressInquiry, knownCardAcceptanceReply, knownPixAcceptanceReply } from './ai-order-checklist.mjs';
 import { claraHomologationAllowed, claraHomologationUnitSelected, isCancellationRequest, pauseClaraCancellationForReview, pauseClaraReview } from './clara-order-runtime.mjs';
+import './operations-workspace.mjs'; // Artwork-wait reads the operational order schema even before a quote.
 
 const FUSO = 'America/Sao_Paulo';
 

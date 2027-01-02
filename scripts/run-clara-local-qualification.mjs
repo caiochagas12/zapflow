@@ -69,7 +69,10 @@ async function withCopy(fn){
   const work=isolatedCopy();
   try{return await fn(work);}
   finally{
-    if(path.dirname(work)===root&&path.basename(work).startsWith('.zapflow-qualification-'))rmSync(work,{recursive:true,force:true,maxRetries:3});
+    if(path.dirname(work)===root&&path.basename(work).startsWith('.zapflow-qualification-')){
+      try{rmSync(work,{recursive:true,force:true,maxRetries:3});}
+      catch(err){results.push({id:'cleanup-'+path.basename(work),status:'BLOCKED',reason:'Isolated fixture retained after cleanup error: '+String(err.code||err.name)});}
+    }
   }
 }
 async function run(work,id,args,real=false,command=process.execPath){
