@@ -81,11 +81,12 @@ const note=db.prepare("SELECT id,meta_json FROM messages WHERE contact_id=? AND 
 assert.ok(note,'RED_PRIVATE_COMMERCIAL_REVIEW expected exact scoped order review');
 const {resumeReceptionSession}=await import('../server/inbound.mjs');
 assert.equal((await resumeReceptionSession(contact,numeroId,session.id,()=>binding(a),async()=>assert.fail('pending order must not resume'))).ok,false);
-assert.equal(sent.length,beforeConfirm,'human review must be silent');
+assert.equal(sent.length,beforeConfirm+1,'one acknowledgement before human review');
+assert.match(sent.at(-1).reply,/Recebemos seu pedido/i);
 assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,0,'no automatic order before human approval');
 assert.equal(db.prepare('SELECT COUNT(*) n FROM fin_entries').get().n,0);
 assert.equal(numberAutomationAllowed(other,numeroId),false);
-console.log('PASS_PRIVATE_COMMERCIAL_REVIEW scoped summary and acceptance, silent review, unrelated contacts untouched');const {definirEnvioDeAvisos}=await import('../server/avisos.mjs');
+console.log('PASS_PRIVATE_COMMERCIAL_REVIEW scoped summary and acceptance, single acknowledgement then silent review, unrelated contacts untouched');const {definirEnvioDeAvisos}=await import('../server/avisos.mjs');
 const {salvarAjustes}=await import('../server/ajustes.mjs');
 salvarAjustes({'aviso.whatsapp':false,'aviso.whatsapp_por_hora':100});
 setSettingDaUnidade('clara_production_operator_id',operator);
@@ -143,7 +144,7 @@ assert.ok(db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND json_extract
 assert.equal((await deliver()).status,'sent');assert.equal(deliveries.length,2);
 assert.equal(db.prepare("SELECT paid_cents FROM fin_entries WHERE order_id=?").get(decision.orderId).paid_cents,0);
 await turn(a,'Olá após pagamento solicitado.',session.id);
-assert.equal(sent.length,beforeConfirm,'pilot closed before payment approval');
+assert.equal(sent.length,beforeConfirm+1,'no response after Pix delivery');
 assert.equal(numberAutomationAllowed(other,numeroId),false);
 console.log('PASS_PRIVATE_PIX_DELIVERY artwork approval, exact QR and isolated copy code, one scoped request, no paid ledger');
 const {registerOrderFinancialRoutes,assertProductionAuthorized}=await import('../server/order-financial-workflow.mjs');
@@ -173,6 +174,7 @@ if(real){
  console.log(JSON.stringify({mode:'private-commercial-payment-fake-transport',status,model:'qwen3.5:9b',calls:modelCalls,replies:modelReplies,cleanContext:clean,apiSpendBRL:0}));
  process.exit(status==='PASS'?0:status==='BLOCKED'?2:1);
 }
+act(contact,a,'revoke',session.id);
 let n=0;
 async function nextRequest({key='fixture@example.invalid',request=true}={}){
  const phone='55669000002'+String(++n).padStart(2,'0');
@@ -183,6 +185,7 @@ async function nextRequest({key='fixture@example.invalid',request=true}={}){
  assert.ok(note);
  setSettingDaUnidade('pix_config',{key,merchantName:'Grafica Fixture',city:'PAULISTA'});
  const outcome=decideClaraOrderReview(c,note.id,'approve',operator,{actorSessionId,binding:binding(phone),requestPix:request});
+ act(c,phone,'revoke',scope.id);
  return {phone,c,scope,outcome};
 }
 const dispatch=(o,send,otherBinding=()=>binding(o.phone))=>sendApprovedClaraSignal(o.outcome.orderId,{actorId:operator,actorSessionId,verifiedBinding:otherBinding,send});

@@ -10,7 +10,7 @@ import { contatoPorTelefone, contatoWhatsAppOpaco } from './telefone.mjs';
 import { claimApprovalContinuation, consumeApproval, getApproval, markContinuation, requireApprovalRecovery } from './human-approval.mjs';
 import { finishOperationalSend, operationalGuardrailBlock, reserveOperationalSend, waitOperationalSpacing } from './operational-guardrails.mjs';
 import { listCatalogProducts } from './catalog-v3.mjs';
-import { nextOrderChecklistReply, pickupAddressInquiry } from './ai-order-checklist.mjs';
+import { nextOrderChecklistReply, pickupAddressInquiry, knownCardAcceptanceReply, knownPixAcceptanceReply } from './ai-order-checklist.mjs';
 import { claraHomologationAllowed, claraHomologationUnitSelected, isCancellationRequest, pauseClaraCancellationForReview, pauseClaraReview } from './clara-order-runtime.mjs';
 
 const FUSO = 'America/Sao_Paulo';
@@ -450,6 +450,37 @@ function receptionPending(contactId,session,numeroId){
   return db.prepare(`SELECT rowid,id,body,meta_json FROM messages WHERE contact_id=? AND rowid>? AND sender='client' AND json_extract(meta_json,'$.isolatedReceptionSessionId')=? ORDER BY rowid`)
     .all(contactId,answered,session.id).filter(m=>!session.excludedIds.includes(m.id));
 }
+function pendingCommercialReview(contactId){
+  return Boolean(db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.claraOrderReview') IS NOT NULL AND json_extract(meta_json,'$.claraOrderDecision') IS NULL LIMIT 1").get(contactId));
+}
+async function awaitingArtworkReply(contactId,numeroId,session,pending,profile){
+  const candidates=db.prepare("SELECT id FROM orders WHERE contact_id=? AND customer_origin='WhatsApp' AND substr(client_request_id,1,6)='clara_' AND op_stage IN ('recebido','preparo','aprovacao')").all(contactId);
+  if(!candidates.length&&!session.awaitingArtworkOrderId)return undefined;
+  if(candidates.length!==1||(session.awaitingArtworkOrderId&&session.awaitingArtworkOrderId!==candidates[0].id))return null;
+  const {reviewedPixOrder}=await import('./clara-production-notice.mjs');
+  const {claraArtworkSignalStatus}=await import('./clara-artwork-signal.mjs');
+  const state=reviewedPixOrder(candidates[0].id);
+  if(!state||state.numeroId!==numeroId)return null;
+  const signal=claraArtworkSignalStatus(state.order.id);
+  if(!['awaiting_art','ready','unavailable'].includes(signal))return {done:true};
+  if(pending.length!==1)return null;
+  const text=String(pending[0].body||'').normalize('NFD').replace(/\p{Diacritic}/gu,'').trim().toLowerCase().replace(/[?!.,]+$/,'');
+  const brl=cents=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(cents/100);
+  const quote=db.prepare("SELECT meta_json FROM messages WHERE id=? AND contact_id=? AND sender='ai'").get(state.order.client_request_id.slice(6),contactId);
+  const deadline=JSON.parse(quote?.meta_json||'{}').claraQuote?.deadlineHours;
+  if(/^(?:obrigad[oa]|valeu|ok|ta bom|tudo bem|entendi)$/.test(text))return {text:'Por nada! A equipe continua acompanhando seu pedido.'};
+  if(/^(?:qual (?:e )?o (?:valor|preco) e (?:o )?prazo|quanto fica e qual (?:e )?o prazo)$/.test(text)&&Number.isSafeInteger(deadline)&&deadline>0)return {text:'O valor total combinado é '+brl(state.total)+'. O prazo mínimo é de '+deadline+'h após o sinal, com a arte aprovada.'};
+  if(/^(?:qual (?:e )?o (?:valor|preco)(?: total)?(?: do pedido)?|quanto (?:custa|fica)(?: o pedido)?|qual (?:e )?o total)$/.test(text))return {text:'O valor total combinado do pedido é '+brl(state.total)+'.'};
+  if(/^(?:qual (?:e )?o prazo(?: de (?:producao|entrega))?|quanto tempo demora(?: para ficar pront[oa])?)$/.test(text)&&Number.isSafeInteger(deadline)&&deadline>0)return {text:'O prazo mínimo combinado é de '+deadline+'h após o pagamento do sinal, com a arte aprovada.'};
+  if(/^(?:como (?:esta|ficou) a arte|qual (?:e )?o status (?:da arte|do pedido)|a arte (?:ja )?esta pronta|ja esta pronto|o pedido (?:ja )?esta pronto)$/.test(text))return {text:signal==='ready'?'A arte está aprovada. Nossa equipe vai dar continuidade ao pedido.':'A equipe está cuidando da arte. O sinal só será solicitado após a aprovação da arte.'};
+  if(/^(?:me (?:manda|envia) (?:o )?pix|pode (?:mandar|enviar) o pix|qual (?:e )?o valor do sinal|posso pagar(?: agora)?|como (?:faco para )?pagar)$/.test(text))return {text:signal==='ready'?'Nossa equipe vai confirmar a solicitação do sinal antes do envio.':'O pagamento do sinal será solicitado após a aprovação da arte.'};
+  if(/^(?:qual (?:e )?o endereco(?: da loja)?|onde fica(?: a loja)?)$/.test(text)&&typeof profile?.pickupAddress==='string'&&profile.pickupAddress.trim())return {text:'Nosso endereço para retirada é '+profile.pickupAddress.trim()+'.'};
+  if(/^(?:aceita(?:m|mos)? (?:pix|cartao|credito|debito)|voces aceitam (?:pix|cartao|credito|debito))$/.test(text)){
+    const fact=knownPixAcceptanceReply(String(pending[0].body||''),profile)||knownCardAcceptanceReply(String(pending[0].body||''),profile);
+    return fact?{text:fact}:null;
+  }
+  return null;
+}
 async function replyWithReception(contactId,send,options){
   const {reception,numeroId}=options;
   const key=`${unidadeAtualId()}:${contactId}`;
@@ -479,7 +510,23 @@ async function replyWithReception(contactId,send,options){
   aiGenerationInFlight.add(key);
   try{
     const input=pending.slice(-20).map(m=>String(m.body||'').trim()).filter(Boolean).join('\n');
-    const reply=await processIncomingMessage(contactId,input,{live:true,operational:false,isCurrent:current,receptionSession:{id:session.id,numeroId,binding:verify(),boundary:session.boundary,sourceRow},excludeMessageIds:session.excludedIds,imageDataUrl:sourceRow===reception.sourceRow?options.imageDataUrl:''});
+    if(pendingCommercialReview(contactId))return pause('Decida o pedido pendente antes de retomar.',{pilotCommercialReview:true});
+    const waiting=await awaitingArtworkReply(contactId,numeroId,session,pending,getSetting('company_profile',{}));
+    if(!current())return {stale:true,replyText:null};
+    if(waiting===null)return pause('Alteração ou dúvida sobre pedido em andamento exige revisão humana.',{pilotCommercialReview:true});
+    if(waiting?.done)return {paused:true,replyText:null};
+    const reply=waiting?.text?{replyText:waiting.text,awaitingArtwork:true}:await processIncomingMessage(contactId,input,{live:true,operational:false,isCurrent:current,receptionSession:{id:session.id,numeroId,binding:verify(),boundary:session.boundary,sourceRow},excludeMessageIds:session.excludedIds,imageDataUrl:sourceRow===reception.sourceRow?options.imageDataUrl:''});
+    if(reply?.commercialAcceptanceAck||reply?.awaitingArtwork){
+      if(!current())return {stale:true,replyText:null};
+      const body=reply.commercialAcceptanceAck||reply.replyText, id=uid('msg');
+      db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)").run(id,contactId,body,JSON.stringify({sent:false,numeroId,isolatedReceptionSessionId:session.id,...(reply.commercialAcceptanceAck?{claraCommercialAcceptanceAck:true,confirmationId:reply.commercialReview.meta.claraOrderReview.confirmationId}:{claraArtworkInformation:true})}),new Date().toISOString());
+      const spacing=await waitOperationalSpacing(contact,{ai:true});
+      const result=spacing?(recordGuardrailBlock(contactId,spacing,id),{sent:false,reason:spacing.message,blockedBy:spacing.id}):current()?await sendSafely(send,body,contact,{ai:true,messageId:id,numeroId,reception:{current}}):{sent:false,blockedBy:'session-stale',reason:'Sessão indisponível.'};
+      recordSendResult(id,result);
+      if(reply.commercialAcceptanceAck&&current())return {...pause(reply.commercialReview.reason,{...reply.commercialReview.meta,relatedMessageId:id}),sent:Boolean(result.sent??result.sentViaWhatsApp)};
+      if(!Boolean(result.sent??result.sentViaWhatsApp)&&current())pause('Envio não confirmado. Confira no WhatsApp original antes de continuar.');
+      return {...reply,sent:Boolean(result.sent??result.sentViaWhatsApp)};
+    }
     if(reply?.replyText&&reply.messageId){
       const spacing=await waitOperationalSpacing(contact,{ai:true});
       const result=spacing ? (recordGuardrailBlock(contactId,spacing,reply.messageId),{sent:false,reason:spacing.message,blockedBy:spacing.id})

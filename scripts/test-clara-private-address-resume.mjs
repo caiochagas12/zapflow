@@ -88,6 +88,6 @@ assert.equal(result.ok,true,'resolved exact address should resume');assert.equal
 assert.equal(current().commercialState.quantity,2);assert.equal(current().commercialState.payment,'PIX');assert.equal(current().commercialState.artwork.received,true);
 assert.equal((await resume()).ok,true);assert.equal(sent.length,before+1,'no repeated address reply');
 await turn(a,'Retirada',session.id);const quote=db.prepare("SELECT body,meta_json FROM messages WHERE contact_id=? AND sender='ai' ORDER BY rowid DESC LIMIT 1").get(contact);assert.match(quote.body,/51,00/);assert.match(quote.body,/25,50/);assert.equal(JSON.parse(quote.meta_json).claraQuote.items[0].quantity,2);none();
-const prior=sent.length;await turn(a,'Sim, confirmo.',session.id);assert.equal(sent.length,prior);none();assert.ok(db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraOrderReview') IS NOT NULL").get(contact));
+const prior=sent.length;await turn(a,'Sim, confirmo.',session.id);assert.equal(sent.length,prior+1);assert.match(sent.at(-1).reply,/Recebemos seu pedido/i);none();assert.ok(db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraOrderReview') IS NOT NULL").get(contact));
 assert.equal((await resume()).ok,false,'summary approval still cannot be resumed');
 console.log('PASS_PRIVATE_ADDRESS_RESUME '+mode+' exact address once; quantity, art and Pix preserved; acceptance silent and no order/payment');

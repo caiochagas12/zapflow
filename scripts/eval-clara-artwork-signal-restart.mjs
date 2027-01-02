@@ -94,11 +94,12 @@ const note=db.prepare("SELECT id,meta_json FROM messages WHERE contact_id=? AND 
 assert.ok(note,'RED_PRIVATE_COMMERCIAL_REVIEW expected exact scoped order review');
 const {resumeReceptionSession}=await import('../server/inbound.mjs');
 assert.equal((await resumeReceptionSession(contact,numeroId,session.id,()=>binding(a),async()=>assert.fail('pending order must not resume'))).ok,false);
-assert.equal(sent.length,beforeConfirm,'human review must be silent');
+assert.equal(sent.length,beforeConfirm+1,'one acknowledgement before human review');
+assert.match(sent.at(-1).reply,/Recebemos seu pedido/i);
 assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,0,'no automatic order before human approval');
 assert.equal(db.prepare('SELECT COUNT(*) n FROM fin_entries').get().n,0);
 assert.equal(numberAutomationAllowed(other,numeroId),false);
-console.log('PASS_PRIVATE_COMMERCIAL_REVIEW scoped summary and acceptance, silent review, unrelated contacts untouched');const {definirEnvioDeAvisos}=await import('../server/avisos.mjs');
+console.log('PASS_PRIVATE_COMMERCIAL_REVIEW scoped summary and acceptance, single acknowledgement then silent review, unrelated contacts untouched');const {definirEnvioDeAvisos}=await import('../server/avisos.mjs');
 const {salvarAjustes}=await import('../server/ajustes.mjs');
 salvarAjustes({'aviso.whatsapp':false,'aviso.whatsapp_por_hora':100});
 setSettingDaUnidade('clara_production_operator_id',operator);
@@ -134,6 +135,7 @@ function approveArt(id,source='supplied_ready'){
 }
 
 assert.equal(decision.paymentRequestStatus,'awaiting_art');
+act(contact,a,'revoke',session.id);
 const cases=[{id:decision.orderId,phone:a,contact}];
 for(const phone of ['5566900000103','5566900000104','5566900000105']){
  await turn(phone,'Oi');
@@ -144,7 +146,7 @@ for(const phone of ['5566900000103','5566900000104','5566900000105']){
  const note=db.prepare("SELECT id FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraOrderReview.privateSessionId')=?").get(recipient,session.id);
  assert.ok(note);
  const result=decideClaraOrderReview(recipient,note.id,'approve',operator,{actorSessionId,binding:binding(phone),requestPix:true});
- assert.ok(result.orderId);cases.push({id:result.orderId,phone,contact:recipient});
+ assert.ok(result.orderId);cases.push({id:result.orderId,phone,contact:recipient});act(recipient,phone,'revoke',session.id);
 }
 function snapshots(id){
  const order=db.prepare('SELECT id,total_amount,deposit_required_cents FROM orders WHERE id=?').get(id);
@@ -165,7 +167,7 @@ const {db,unidadeAtualId,setSettingDaUnidade}=await import('../server/db.mjs');
 await import('../server/kanban.mjs');await import('../server/operations-workspace.mjs');
 const {sendApprovedClaraSignal,claraArtworkSignalStatus}=await import('../server/clara-artwork-signal.mjs');
 const {registerOrderAssetRoutes}=await import('../server/order-assets.mjs');
-const {receptionBinding}=await import('../server/clara-pilot.mjs');
+const {receptionBinding,changeReceptionSession}=await import('../server/clara-pilot.mjs');
 const {cases,numeroId,operator,actorSessionId}=JSON.parse(fs.readFileSync(path.join(root,'restart-state.json'),'utf8'));
 const route=phone=>({kind:'phone',identity:phone,peer:phone+'@s.whatsapp.net',unitId:unidadeAtualId(),numeroId,account:'5566900000000@s.whatsapp.net',generation:'fixture-generation'});
 const dispatch=(c,send)=>sendApprovedClaraSignal(c.id,{actorId:operator,actorSessionId,verifiedBinding:()=>receptionBinding(route(c.phone)),send});
@@ -177,6 +179,17 @@ for(const c of cases){
 assert.equal(db.prepare('SELECT COUNT(*) n FROM orders').get().n,cases.length);
 assert.equal(db.prepare('SELECT count(*) n FROM fin_pix_charges').get().n,0);
 if(phase==='approve'){
+ const {handleInboundMessage}=await import('../server/inbound.mjs');
+ const c=cases[0],bind=()=>receptionBinding(route(c.phone)),responses=[];
+ const receive=async(sessionId,waId)=>handleInboundMessage({phone:c.phone,numeroId,text:'Qual o valor total?',waId,waRoute:route(c.phone),verifyReceptionBinding:bind,receptionAdmission:{isolated:true,sessionId},send:async reply=>{responses.push(reply);return {sent:true,waId:'restart-informational-reply'};}});
+ await receive(null,'receipt-no-new-grant');assert.equal(responses.length,0,'restart never reopens previous lease');
+ const auth={actorId:operator,actorSessionId,binding:bind(),purpose:'mug_order_review'};
+ changeReceptionSession(c.contact,numeroId,{...auth,action:'authorize'});
+ const live=changeReceptionSession(c.contact,numeroId,{...auth,action:'start'}).session;
+ await receive(live.id,'receipt-fresh-grant');assert.equal(responses.length,1);assert.match(responses[0],/275,00/);
+ changeReceptionSession(c.contact,numeroId,{...auth,action:'revoke',sessionId:live.id});
+ assert.equal(db.prepare('SELECT count(*) n FROM orders').get().n,cases.length);
+ console.log('PASS_RESTART_INFORMATION: old lease silent, newly authorized session replies to persisted order without duplication');
  assert.equal(db.prepare('SELECT count(*) n FROM clara_artwork_pix_delivery').get().n,0);
  const routes=new Map();registerOrderAssetRoutes({post:(p,f)=>routes.set(p,f),get(){}});
  function invoke(route,params,body){

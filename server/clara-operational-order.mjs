@@ -1,5 +1,5 @@
 import { db, getSetting, uid, unidadeAtualId } from './db.mjs';
-import { claraPilotMode, numberAutomationAllowed, privateCommercialReviewAuthority, invalidateReceptionGrant } from './clara-pilot.mjs';
+import { claraPilotMode, numberAutomationAllowed, privateCommercialReviewAuthority, invalidateReceptionGrant, updateReceptionSession } from './clara-pilot.mjs';
 import { isConfirmationReply, orderConfirmationData, orderPixDiscountCents, mugDeadlineHours, knownCardAcceptanceReply, configuredPixDiscount, paymentChoiceFromText, pickupAddressInquiry, customerRequestsDesignBrief } from './ai-order-checklist.mjs';
 import { getProductDetailed, computeProductionCapacity } from './catalog-v3.mjs';
 import { listOrderLines, normalizeOrderItems } from './order-lines.mjs';
@@ -145,10 +145,11 @@ export function decideClaraOrderReview(contactId,noteId,action,actor,privateAuth
     if (action==='approve') {
       if (claraHomologationUnitSelected() || contact.wa_numero_id!==review.numeroId || (!privateScope&&(claraPilotMode(review.numeroId)!=='order_review'||!numberAutomationAllowed(contactId,review.numeroId)))) throw invalidReview('Modo de pedido sob revisao indisponivel.');
       const read=id=>db.prepare('SELECT rowid,* FROM messages WHERE id=? AND contact_id=?').get(id,contactId);
-      const summary=read(review.summaryId),confirmation=read(review.confirmationId),handoff=privateScope?null:read(meta.relatedMessageId);
+      const summary=read(review.summaryId),confirmation=read(review.confirmationId),handoff=meta.relatedMessageId?read(meta.relatedMessageId):null;
       const sm=JSON.parse(summary?.meta_json||'{}'), cm=JSON.parse(confirmation?.meta_json||'{}'), hm=JSON.parse(handoff?.meta_json||'{}');
       const quote=sm.claraQuote;
       if (!summary || !confirmation || summary.sender!=='ai' || confirmation.sender!=='client' || !(summary.rowid<confirmation.rowid && confirmation.rowid<note.rowid) || !quote || quote.homologation || quote.pilotNumeroId!==review.numeroId || summary.body!==quote.text || sm.sent!==true || sm.ambiguous || sm.simulated || cm.simulated || !isConfirmationReply(confirmation.body) || cm.numeroId!==review.numeroId || (privateScope?!(quote.privateSessionId===review.privateSessionId&&sm.isolatedReceptionSessionId===review.privateSessionId&&cm.isolatedReceptionSessionId===review.privateSessionId&&cm.isolatedReceptionReady===true&&meta.isolatedReceptionSessionId===review.privateSessionId&&privateScope.boundary<summary.rowid&&privateScope.reviewRow===confirmation.rowid):(!handoff||handoff.sender!=='ai'||!(confirmation.rowid<handoff.rowid&&handoff.rowid<note.rowid)||hm.sent!==true||hm.ambiguous||hm.simulated))) throw invalidReview('Resumo, aceite ou entrega sem confirmacao verificavel.');
+      if(privateScope&&handoff&&!(handoff.sender==='ai'&&confirmation.rowid<handoff.rowid&&handoff.rowid<note.rowid&&hm.claraCommercialAcceptanceAck===true&&hm.confirmationId===confirmation.id&&hm.isolatedReceptionSessionId===review.privateSessionId&&hm.numeroId===review.numeroId&&hm.sent===true&&!hm.ambiguous))throw invalidReview('Reconhecimento do aceite sem entrega verificável.');
       if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender IN ('ai','human','client') AND id NOT IN (?,?) LIMIT 1").get(contactId,summary.rowid,confirmation.id,handoff?.id||confirmation.id)) throw invalidReview('A conversa mudou; confira novo aceite.');
       if (db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND rowid>? AND sender='note' AND id<>? AND (json_extract(meta_json,'$.claraCancellationReview')=1 OR json_extract(meta_json,'$.claraReview')=1 OR json_extract(meta_json,'$.scopeReview')=1 OR json_extract(meta_json,'$.securityReview')=1 OR json_extract(meta_json,'$.isolatedReceptionSessionId')=?) LIMIT 1").get(contactId,summary.rowid,note.id,review.privateSessionId||'')) throw invalidReview('Revisao posterior impede registro.');
       if (db.prepare('SELECT 1 FROM orders WHERE client_request_id=?').get('clara_'+summary.id)) throw invalidReview('Resumo ja vinculado a pedido.');
@@ -163,7 +164,7 @@ export function decideClaraOrderReview(contactId,noteId,action,actor,privateAuth
     db.prepare('UPDATE messages SET body=?,meta_json=? WHERE id=? AND contact_id=?').run(action==='approve'?'Pedido registrado por operador; sinal pendente.':'Registro recusado pelo operador; atendimento continua humano.',JSON.stringify(meta),note.id,contactId);
     const requested=Boolean(orderId&&privateScope&&privateAuthority?.requestPix===true);
     const paymentRequestPending=false; // Artwork approval is a later persistent operator decision.
-    if(privateScope&&!paymentRequestPending)invalidateReceptionGrant(review.numeroId);
+    if(privateScope&&orderId){ if(!updateReceptionSession(contactId,review.numeroId,review.privateSessionId,privateAuthority.binding,{paused:false,reviewRow:null,commercialState:null,awaitingArtworkOrderId:orderId}))throw invalidReview('Sessão comercial alterada.'); } else if(privateScope)invalidateReceptionGrant(review.numeroId);
     if (orderId) recordClaraOrderRegisteredNotice(orderId,paymentRequestPending);
     db.exec('COMMIT');return {orderId,deduplicated:false,...(requested?{paymentRequestPending,paymentRequestStatus:'awaiting_art'}:{})};
   } catch(error) {
