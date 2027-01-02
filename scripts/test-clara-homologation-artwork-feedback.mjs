@@ -104,7 +104,16 @@ try{
   const version=await api('/api/orders/'+approval.json.orderId+'/lines/'+line.id+'/artwork-versions',{unit,method:'POST',body:{attachmentId:attachment.json.attachment.id}});
   assert.equal(version.status,201);
   assert.equal((await signal()).json.status,'homologation_awaiting_art');
-  const humanArt=await api('/api/contacts/'+id+'/image-upload',{unit,method:'POST',body:{mode:'human',caption:'Segue a arte para aprovação.',dataUrl:art}});
+  async function sendArt(v){
+    if(!process.argv.includes('--explicit-delivery'))return api('/api/contacts/'+id+'/image-upload',{unit,method:'POST',body:{mode:'human',caption:'Segue a arte para aprovação.',dataUrl:art}});
+    const endpoint='/api/orders/'+approval.json.orderId+'/artwork/'+v.json.artwork.id+'/send-for-review';
+    assert.equal((await api(endpoint,{unit})).json.status,'ready');
+    const result=await api(endpoint,{unit,method:'POST',body:{}});assert.equal(result.status,200,JSON.stringify(result));assert.equal(result.json.status,'sent');assert.equal(result.json.simulated,true);
+    const duplicate=await api(endpoint,{unit,method:'POST',body:{}});assert.equal(duplicate.json.status,'sent');
+    result.json.messageId=naUnidade(unit,()=>db.prepare('SELECT message_id FROM clara_artwork_deliveries WHERE version_id=?').get(v.json.artwork.id).message_id);
+    return result;
+  }
+  const humanArt=await sendArt(version);
   assert.equal(humanArt.status,200,JSON.stringify(humanArt));
   const feedback=()=>naUnidade(unit,()=>db.prepare("SELECT body,meta_json FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.claraArtworkFeedback') IS NOT NULL ORDER BY rowid").all(id).map(r=>JSON.parse(r.meta_json).claraArtworkFeedback));
   const outbound=()=>naUnidade(unit,()=>db.prepare("SELECT count(*) n FROM messages WHERE contact_id=? AND sender='ai'").get(id).n);
@@ -128,7 +137,7 @@ try{
   assert.equal(replacement.status,201);
   await textTurn(unit,id,'Pode fazer assim.');
   assert.equal(feedback().length,count);assert.equal(outbound(),before);
-  const redelivered=await api('/api/contacts/'+id+'/image-upload',{unit,method:'POST',body:{mode:'human',caption:'Segue nova arte.',dataUrl:art}});
+  const redelivered=await sendArt(replacement);
   assert.equal(redelivered.status,200);
   // Preserve an existing manual pause: observations do not change it or reply.
   const forever='9999-12-31T23:59:59.999Z';

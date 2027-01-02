@@ -6,7 +6,8 @@ import { db, getSetting, setSetting, uid, unidadeAtualId, naUnidade } from './db
 import { processIncomingMessage } from './ai.mjs';
 import { claraPilotMode, numberAutomationAllowed, currentReceptionSession, updateReceptionSession, pauseReceptionReview, invalidateReceptionOrigin, receptionEmergencyStopped } from './clara-pilot.mjs';
 import { classifyScopeReview, reviewInbound, scopeReviewContinuation, isScopeReviewPause, pauseForScopeReview } from './scope-review.mjs';
-import { observeSimulatedArtworkFeedback } from './clara-artwork-feedback.mjs';
+import { observeSimulatedArtworkFeedback, recordArtworkFeedback } from './clara-artwork-feedback.mjs';
+import { realArtworkDeliveryForFeedback } from './clara-artwork-delivery.mjs';
 import { contatoPorTelefone, contatoWhatsAppOpaco } from './telefone.mjs';
 import { claimApprovalContinuation, consumeApproval, getApproval, markContinuation, requireApprovalRecovery } from './human-approval.mjs';
 import { finishOperationalSend, operationalGuardrailBlock, reserveOperationalSend, waitOperationalSpacing } from './operational-guardrails.mjs';
@@ -1019,6 +1020,18 @@ export async function handleInboundMessage({ phone, name, text, waId, send, meta
     "INSERT INTO messages (id, contact_id, sender, agent_name, body, meta_json, created_at) VALUES (?, ?, 'client', NULL, ?, ?, ?)"
   ).run(inboundId, contact.id, body, JSON.stringify({ ...(waId ? { waId } : {}), ...(numeroId ? { numeroId } : {}), ...meta }), now);
   if(!homologation&&numeroId)invalidateReceptionOrigin(contact.id,numeroId,waRoute);
+  // A durable operator media receipt permits internal observation, not reception or reply.
+  if(!homologation&&!automationOrigin&&!skipAutomation&&waId&&numeroId){
+    const artwork=realArtworkDeliveryForFeedback(contact.id,numeroId,waRoute,verifyReceptionBinding);
+    if(artwork){
+      const security=await reviewInbound(contact.id,body,inboundId,imageDataUrl);
+      if(security)return {contactId:contact.id,paused:true,scopeReview:Boolean(security.scopeReview)};
+      if(pauseClaraCancellationForReview(contact.id,inboundId,body))return {contactId:contact.id,paused:true,cancellationReview:true};
+      const current=realArtworkDeliveryForFeedback(contact.id,numeroId,waRoute,verifyReceptionBinding);
+      if(current?.deliveryMessageId===artwork.deliveryMessageId)recordArtworkFeedback(contact.id,inboundId,body,current);
+      return {contactId:contact.id,paused:true};
+    }
+  }
   if(!homologation&&(receptionAdmission?.isolated||claraPilotMode(numeroId)==='isolated_reception'||claraPilotMode(contact.wa_numero_id)==='isolated_reception')){
     const binding=waRoute&&numeroId&&!automationOrigin&&typeof verifyReceptionBinding==='function'?verifyReceptionBinding(contact.id):null;
     const session=receptionAdmission?.sessionId?currentReceptionSession(contact.id,numeroId,receptionAdmission.sessionId,binding,{allowPaused:true}):null;

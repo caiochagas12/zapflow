@@ -18,6 +18,7 @@ import { auditoriaMiddleware, registrarAuditoria } from './auditoria.mjs';
 import { handleInboundMessage, handleClaraHomologationTurn, getAutoReplyConfig, saveAutoReplyConfig, pickRuleReply, pauseAutomation, resumeAutomation, resumePendingAutomation, retryFailedAiTurn, recoverDueAiTurns, continueAfterHumanApproval, scheduleChecklistFollowup, resumeReceptionSession } from './inbound.mjs';
 import { reviewInbound } from './scope-review.mjs';
 import { simulatedArtworkDelivery } from './clara-artwork-feedback.mjs';
+import { artworkDeliveryStatus, deliverArtworkForReview } from './clara-artwork-delivery.mjs';
 import { pollClaraAsaasSandbox } from './clara-pix-homologation.mjs';
 import { claraHomologationAllowed, claraHomologationUnitSelected, pauseClaraCancellationForReview } from './clara-order-runtime.mjs';
 import { inspectSecurity } from './security-guard.mjs';
@@ -317,6 +318,23 @@ app.get('/api/kanban/history', (req, res) => {
 registerProductionRoutes(app);
 registerOrderFinancialRoutes(app);
 registerOrderAssetRoutes(app);
+function canSendArtworkForReview(req,orderId){
+  const order=db.prepare('SELECT contact_id FROM orders WHERE id=?').get(orderId);
+  const contact=order&&db.prepare('SELECT * FROM contacts WHERE id=?').get(order.contact_id);
+  return Boolean(req.authType==='session'&&ehDono(req.authUser)&&req.contextoUnidade?.origem==='explicita'&&receptionAuthority(req.authUser.id,req.authUser.sessionId,unidadeAtualId())&&contact&&clienteNoAlcanceDoModulo(req,'conversas',contact)&&clienteNoAlcanceDoModulo(req,'funil',contact));
+}
+app.get('/api/orders/:id/artwork/:versionId/send-for-review',(req,res)=>{
+  if(!canSendArtworkForReview(req,req.params.id))return res.status(403).json({ok:false,error:'Operador autorizado necessário.'});
+  res.json({ok:true,status:artworkDeliveryStatus(req.params.id,req.params.versionId),simulated:claraHomologationUnitSelected()});
+});
+app.post('/api/orders/:id/artwork/:versionId/send-for-review',async(req,res)=>{
+  if(!canSendArtworkForReview(req,req.params.id))return res.status(403).json({ok:false,error:'Operador autorizado necessário.'});
+  try{
+    const result=await deliverArtworkForReview(req.params.id,req.params.versionId,{actorId:req.authUser.id,actorSessionId:req.authUser.sessionId,verifiedBinding:verifiedOrderPaymentBinding,
+      send:({phone,numeroId,text,image,receptionCheck})=>enviarTexto(lerNumero(numeroId),phone,text,{typing:false,artworkImage:image,receptionCheck})});
+    res.json({ok:true,...result,simulated:claraHomologationUnitSelected()});
+  }catch{res.status(409).json({ok:false,error:'Envio não confirmado. Confira a conversa antes de prosseguir.'});}
+});
 function canRequestClaraSignal(req,orderId) {
   const order=db.prepare('SELECT contact_id FROM orders WHERE id=?').get(orderId);
   const contact=order&&db.prepare('SELECT * FROM contacts WHERE id=?').get(order.contact_id);

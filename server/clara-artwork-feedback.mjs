@@ -52,9 +52,15 @@ export function observeSimulatedArtworkFeedback(contactId,messageId,text) {
   const current=currentPendingVersions(contactId).filter(v=>v.versionId===binding.versionId&&v.orderId===binding.orderId&&v.attachmentId===binding.attachmentId&&v.sha256===binding.sha256);
   if(current.length!==1)return !approvedClaraArtwork(binding.orderId);
   if(db.prepare(`SELECT 1 FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.claraArtworkFeedback.feedbackMessageId')=? LIMIT 1`).get(contactId,messageId))return true;
+  return recordArtworkFeedback(contactId,messageId,text,{...binding,deliveryMessageId:delivery.id});
+}
+
+export function recordArtworkFeedback(contactId,messageId,text,binding){
+  const {deliveryMessageId}=binding;
+  if(db.prepare("SELECT 1 FROM messages WHERE contact_id=? AND sender='note' AND json_extract(meta_json,'$.claraArtworkFeedback.feedbackMessageId')=? LIMIT 1").get(contactId,messageId))return true;
   const classification=classifyArtworkFeedback(text);
   const note={positive:'Cliente sinalizou aprovação da arte. Confira e confirme manualmente a versão vigente.',negative:'Cliente solicitou ajuste ou recusou a arte. A equipe deve revisar e enviar uma nova versão.',ambiguous:'Retorno sobre a arte não conclusivo. A equipe deve conferir com o cliente.'}[classification];
   db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'note','Clara',?,?,?)")
-    .run(uid('msg'),contactId,note,JSON.stringify({internal:true,claraArtworkFeedback:{...binding,deliveryMessageId:delivery.id,feedbackMessageId:messageId,classification}}),new Date().toISOString());
+    .run(uid('msg'),contactId,note,JSON.stringify({internal:true,claraArtworkFeedback:{...binding,deliveryMessageId,feedbackMessageId:messageId,classification}}),new Date().toISOString());
   return true;
 }
