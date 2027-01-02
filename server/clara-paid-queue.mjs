@@ -11,6 +11,7 @@ import {productionSummary} from './production-workflow.mjs';
 import {receptionAuthority} from './clara-pilot-authority.mjs';
 import {receptionEmergencyStopped} from './clara-pilot.mjs';
 import {operationalGuardrailBlock} from './operational-guardrails.mjs';
+import {readGuardrailConfiguration} from './guardrail-config.mjs';
 import {sendSafely,recordSendResult} from './inbound.mjs';
 import {deferBackground} from './shutdown.mjs';
 
@@ -71,14 +72,15 @@ export async function deliverReviewedClaraPaidNotice(orderId,{actorId,actorSessi
   const unit=unidadeAtualId(),authority=receptionAuthority(actorId,actorSessionId,unit);
   if(!authority||meta.operatorId!==actorId||claraHomologationUnitSelected())return {status:'pending'};
   const contact=db.prepare('SELECT * FROM contacts WHERE id=?').get(row.contact_id);
-  const binding=contact&&verifiedBinding(contact.id,meta.numeroId);
+  const binding=contact&&verifiedBinding(contact.id,meta.numeroId), guardSnapshot=JSON.stringify(readGuardrailConfiguration());
   if(!binding||!contact||contact.wa_numero_id!==meta.numeroId)return {status:'pending'};
   const current=(status)=>{
     const latest=findMessage(orderId),scope=reviewedPixOrder(orderId),c=db.prepare('SELECT * FROM contacts WHERE id=?').get(contact.id);
     if(!latest||latest.id!==row.id||latest.body!==row.body||JSON.parse(latest.meta_json).status!==status||!scope||scope.order.contact_id!==contact.id||scope.numeroId!==meta.numeroId||reviewedClaraPixSignalState(orderId)!==true||!early.includes(scope.order.op_stage))return false;
-    if(meta.queued&&(!approvedClaraArtwork(orderId)||scope.order.op_stage!=='fila_producao'||productionSummary(orderId).blockers.length))return false;
+    const production=productionSummary(orderId);
+    if(meta.queued&&(!approvedClaraArtwork(orderId)||scope.order.op_stage!=='fila_producao'||production.order_stage!=='fila_producao'||production.blockers.length))return false;
     if(!meta.queued&&scope.order.op_stage==='fila_producao')return false;
-    return unidadeAtualId()===unit&&receptionAuthority(actorId,actorSessionId,unit)===authority&&!receptionEmergencyStopped()&&c?.phone===contact.phone&&c?.wa_numero_id===meta.numeroId&&!(Date.parse(c.ai_paused_until)>Date.now())&&verifiedBinding(contact.id,meta.numeroId)===binding;
+    return JSON.stringify(readGuardrailConfiguration())===guardSnapshot&&unidadeAtualId()===unit&&receptionAuthority(actorId,actorSessionId,unit)===authority&&!receptionEmergencyStopped()&&c?.phone===contact.phone&&c?.wa_numero_id===meta.numeroId&&!(Date.parse(c.ai_paused_until)>Date.now())&&verifiedBinding(contact.id,meta.numeroId)===binding;
   };
   if(!current('pending')||operationalGuardrailBlock(contact))return {status:'pending'};
   if(db.prepare("UPDATE messages SET meta_json=json_set(meta_json,'$.status','sending') WHERE id=? AND json_extract(meta_json,'$.status')='pending'").run(row.id).changes!==1)return {status:'uncertain'};
