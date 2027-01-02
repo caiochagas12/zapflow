@@ -57,7 +57,7 @@ if(process.env.WA_NUMERO_ID){
     const last=(await attempts()).at(-1);assert.match(last.text,/275,00/);assert.match(last.text,/137,50/);
     const beforeConfirm=(await attempts()).length;await inbound(phone,'Sim, confirmo.');
     const review=await wait(async()=> (await rows(contact)).find(m=>m.meta?.claraOrderReview?.privateSessionId===started.session.id),'private commercial review');
-    await wait(async()=> (await attempts()).length>beforeConfirm,'acceptance acknowledgement');
+    await wait(async()=> (await attempts()).length>beforeConfirm,'RED_HTTP_ACCEPTANCE_ACK no acknowledgement after scoped review');
     const acknowledged=await attempts();
     assert.equal(acknowledged.length,beforeConfirm+1,'one acknowledgement before operator approval');
     assert.equal(acknowledged.at(-1).jid,phone+'@s.whatsapp.net');
