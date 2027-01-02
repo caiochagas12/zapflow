@@ -4,6 +4,7 @@ import { claraHomologationAllowed } from './clara-order-runtime.mjs';
 import { createFinancialEntry, registerEntryPayment } from './finance-v3.mjs';
 import { criarAviso } from './avisos.mjs';
 import { approvedClaraArtwork } from './order-assets.mjs';
+import {queueClaraPaidOrder} from './clara-paid-queue.mjs';
 import { generateHomologationPixCharge } from './pix.mjs';
 import { recordClaraProductionNotice, claraNoticeSummary } from './clara-production-notice.mjs';
 import { asaasSandboxConfig, verifySandboxCustomer, createSandboxPayment, findSandboxPayment, getSandboxPayment, getSandboxPixQr, confirmSandboxPayment, checkedSandboxPayment } from './asaas-sandbox.mjs';
@@ -185,12 +186,13 @@ function settleIntent(event, actor) {
     db.prepare("UPDATE clara_pix_intents SET status='confirmed',confirmed_at=?,payment_reference=?,confirmed_by=?,captured_at=CASE WHEN billing_type='CREDIT_CARD' THEN COALESCE(captured_at,?) ELSE captured_at END WHERE order_id=?")
       .run(now, event.paymentReference, actor, now, order.id);
     if (card) reconcileCardFee(intentFor(order.id),event.netCents,actor);
+    const queued=!card&&intent.provider==='simulated'&&queueClaraPaidOrder(order.id,actor,{simulated:true});
     const notice = criarAviso({ chave: 'clara-pix-sinal:' + order.id, tipo: 'sinal_recebido', titulo: '[TESTE] Sinal recebido',
       texto: claraNoticeSummary(order)+'Sinal de 50% confirmado. Pagamento liberado para produção; respeite a aprovação da arte. Prazo mínimo: ' + intent.deadline_hours + 'h a partir ' + (card ? 'da aprovação no cartão.' : 'do sinal.'),
       clienteId: order.contact_id, responsavelId: order.responsible_id, somenteInterno: true });
     if (!notice) fail('Aviso de recebimento divergente.');
     db.prepare("INSERT INTO messages(id,contact_id,sender,agent_name,body,meta_json,created_at) VALUES (?,?,'ai','Clara',?,?,?)")
-      .run(uid('msg'), order.contact_id, 'Sinal ' + (card ? 'no cartão de crédito' : 'Pix') + ' de ' + money(deposit) + ' confirmado. Restam ' + money(total - deposit) + '. O prazo mínimo de ' + intent.deadline_hours + 'h começa ' + (card ? 'na aprovação do cartão.' : 'no recebimento do sinal.'),
+      .run(uid('msg'), order.contact_id, 'Sinal ' + (card ? 'no cartão de crédito' : 'Pix') + ' de ' + money(deposit) + ' confirmado. Restam ' + money(total - deposit) + '. O prazo mínimo de ' + intent.deadline_hours + 'h começa ' + (card ? 'na aprovação do cartão.' : 'no recebimento do sinal.') + (queued ? ' Seu pedido está na fila de produção.' : ''),
         JSON.stringify({ simulated: true, claraHomologationReply: true, claraPixConfirmation: true, orderId: order.id, reference: intent.reference, provider: event.provider }), now);
     db.prepare('UPDATE contacts SET last_message_at=? WHERE id=?').run(now, order.contact_id);
     recordClaraProductionNotice(order.id);

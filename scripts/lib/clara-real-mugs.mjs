@@ -108,11 +108,12 @@ export async function runMugs({unit,principal,other,setupContact,textTurn,photo,
     assert.equal(confirmed.json.depositOutstandingCents,0);
     assert.equal(confirmed.json.claraPix.status,'confirmed');
     assert.doesNotThrow(()=>naUnidade(unit,()=>assertProductionAuthorized(o.id,'em_producao')));
-    assert.equal(order(id).op_stage,'recebido','preserva aprovações de arte e fluxo de produção');
+    assert.equal(order(id).op_stage,'fila_producao','fila foi persistida sem iniciar produção');
     assert.equal(noticeCount(),notices+1,'um aviso interno ao comerciante');
     const receipts=messages(id,'ai').filter(m=>JSON.parse(m.meta_json).claraPixConfirmation===true||JSON.parse(m.meta_json).claraPixConfirmation===1);
     assert.equal(receipts.length,1);
     assert.ok(receipts[0].body.includes(currency(deposit)));
+    assert.match(receipts[0].body,/fila de produção/i);
     assert.notEqual(JSON.parse(receipts[0].meta_json).sent,true);
     const once=snap(unit);
     assert.equal((await simulate(o.id)).status,200);

@@ -268,13 +268,14 @@ async function approveLabReview(unit,contact){
   assert.equal((await signalStatus('GET')).json.status,'homologation_confirmed');
   assert.equal(ledger().length,initialLedger.length+1);
   assert.doesNotThrow(()=>naUnidade(unit,()=>assertProductionAuthorized(a.order.id,'em_producao')));
-  assert.equal(orders(unit).find(o=>o.id===a.order.id).op_stage,'recebido','não pula aprovação de arte ou produção');
+  assert.equal(orders(unit).find(o=>o.id===a.order.id).op_stage,'fila_producao','RED_CLARA_CUSTOMER_QUEUE: após sinal e arte vigente, fila deve persistir sem iniciar produção');
   const avisos=await api('/api/avisos',{unit});
   assert.equal(avisos.status,200);
   assert.equal(avisos.json.avisos.filter(n=>n.titulo.includes('Sinal recebido')).length,1);
   assert.equal(naUnidade(unit,()=>db.prepare("SELECT COUNT(*) n FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraPixConfirmation')=1").get(a.contact).n),1);
   const receiptText=naUnidade(unit,()=>db.prepare("SELECT body FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraPixConfirmation')=1").get(a.contact).body);
   assert.match(receiptText,/Sinal Pix de R\$\s*137,50 confirmado/);
+  assert.match(receiptText,/fila de produção/i);
   assert.doesNotMatch(receiptText,/\[TESTE\]|simulad|Sandbox/i);
   assert.ok(!receiptText.includes(a.order.id));
   const receiptNotice=avisos.json.avisos.find(n=>n.titulo.includes('Sinal recebido'));
@@ -331,6 +332,17 @@ async function approveLabReview(unit,contact){
   assert.deepEqual(snapshot(unit),afterMove,'repetir sinal depois da producao nao altera o pedido');
   assert.equal((await financial(a.order.id)).json.receivedCents,13750);
   console.log('PASS PIX_PRODUCTION_E2E: arte obrigatoria, sinal confirmado, movimento persistido e recebimento unico.');
+  if(!disk){
+    const blocked=await createOrder('Fila bloqueada pelo operador');
+    naUnidade(unit,()=>db.prepare("INSERT INTO production_blockers(id,order_id,reason,status,actor,created_at) VALUES (?,?,?,'open',?,?)").run('queue-blocker',blocked.order.id,'Fixture: revisar antes da fila',operator,now));
+    assert.equal((await simulate(blocked.order.id)).status,200,'recebimento confirmado não pode ser descartado por bloqueio de produção');
+    assert.equal(orders(unit).find(o=>o.id===blocked.order.id).op_stage,'recebido');
+    assert.equal((await financial(blocked.order.id)).json.receivedCents,13750);
+    const body=naUnidade(unit,()=>db.prepare("SELECT body FROM messages WHERE contact_id=? AND json_extract(meta_json,'$.claraPixConfirmation')=1").get(blocked.contact).body);
+    assert.match(body,/137,50 confirmado/);assert.doesNotMatch(body,/fila de produção/i);
+    console.log('PASS paid receipt persists with production blocker; no queue claim');
+    if(gateCase==='queue-blocker')process.exit(0);
+  }
   const c=await createOrder('Cancela antes do sinal');
   await textTurn(unit,c.contact,'Quero cancelar e receber o sinal de volta.');
   assert.equal((await simulate(c.order.id)).status,409);
