@@ -40,7 +40,7 @@ const regressionNames=[
   'test-clara-confirmed-service-facts','test-clara-checklist-followup','test-clara-natural-checkout','test-clara-colloquial-pix-choice','test-clara-private-address-resume','test-clara-reception-guardrails','test-clara-eval-isolation','test-clara-pilot-commercial','test-clara-reception-authority','test-clara-reception-session'
 ];
 const mediaNames=['test-clara-payment-question','test-ai-order-closing-checklist'];
-const orderNames=['test-clara-autonomous-order','test-clara-reviewed-order','test-clara-reviewed-pix-notice','test-clara-commercial-events','test-clara-private-commercial','test-clara-pix-request','test-clara-private-pix-delivery','test-clara-private-pix-http','test-clara-artwork-design-intake','test-clara-artwork-wait-reception','test-clara-homologation-artwork-wait','test-clara-lab-registered-notice','test-clara-homologation-artwork-feedback','test-clara-pix-homologation','test-clara-asaas-sandbox'];
+const orderNames=['test-clara-autonomous-order','test-clara-reviewed-order','test-clara-reviewed-pix-notice','test-clara-commercial-events','test-clara-private-commercial','test-clara-private-pending-bell','test-clara-pix-request','test-clara-private-pix-delivery','test-clara-private-pix-http','test-clara-artwork-design-intake','test-clara-artwork-wait-reception','test-clara-homologation-artwork-wait','test-clara-lab-registered-notice','test-clara-homologation-artwork-feedback','test-clara-pix-homologation','test-clara-asaas-sandbox'];
 const ocr=spawnSync('tesseract',['--list-langs'],{encoding:'utf8',windowsHide:true,env,timeout:10000});
 const ocrReady=ocr.status===0 && /\bpor\b/.test(ocr.stdout||'') && /\beng\b/.test(ocr.stdout||'');
 const harness='scripts/test-clara-persistent-homologation.mjs';
@@ -115,6 +115,7 @@ tasks.push(async()=>{
 tasks.push(...orderNames.map(name=>async()=>{results.push(await withCopy(work=>run(work,name,['scripts/'+name+'.mjs'])));}));
 tasks.push(async()=>{results.push(await withCopy(work=>run(work,'artwork-replaced-after-qr',['scripts/test-clara-artwork-design-intake.mjs','--replace-after-qr'])));});
 tasks.push(async()=>{results.push(await withCopy(work=>run(work,'artwork-edited-order-wait',['scripts/test-clara-homologation-artwork-wait.mjs','--edited-order'])));});
+tasks.push(async()=>{results.push(await withCopy(work=>run(work,'clara-phase-one',['scripts/test-clara-homologation-artwork-wait.mjs','--phase-one'])));});
 tasks.unshift(async()=>withCopy(async work=>{
   for(const name of regressionNames)results.push(await run(work,name,['scripts/'+name+'.mjs']));
   for(const name of mediaNames){
