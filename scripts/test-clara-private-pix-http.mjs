@@ -55,16 +55,25 @@ if(process.env.WA_NUMERO_ID){
       const before=(await attempts()).length;await inbound(phone,text,art);await wait(async()=> (await attempts()).length>before,'reply '+text);
     }
     const last=(await attempts()).at(-1);assert.match(last.text,/275,00/);assert.match(last.text,/137,50/);
-    const n=(await attempts()).length;await inbound(phone,'Sim, confirmo.');
+    const beforeConfirm=(await attempts()).length;await inbound(phone,'Sim, confirmo.');
     const review=await wait(async()=> (await rows(contact)).find(m=>m.meta?.claraOrderReview?.privateSessionId===started.session.id),'private commercial review');
-    assert.equal((await attempts()).length,n,'silent approval boundary');
+    await wait(async()=> (await attempts()).length>beforeConfirm,'acceptance acknowledgement');
+    const acknowledged=await attempts();
+    assert.equal(acknowledged.length,beforeConfirm+1,'one acknowledgement before operator approval');
+    assert.equal(acknowledged.at(-1).jid,phone+'@s.whatsapp.net');
+    assert.match(acknowledged.at(-1).text,/recebemos.*pedido/i);
+    assert.doesNotMatch(acknowledged.at(-1).text,/registrado|pix|ord_/i);
+    assert.equal(acknowledged.at(-1).image,null);
+    const n=acknowledged.length;
     return {phone,contact,endpoint,sessionId:started.session.id,n,review,reviewRoute:'/api/contacts/'+contact.id+'/clara-order-review',body:{noteId:review.id,action:'approve',requestPix:true}};
   }
   async function register(fixture){
     const result=await api(fixture.reviewRoute,'POST',fixture.body);
     assert.equal(result.paymentRequestStatus,'awaiting_art');
     assert.equal((await attempts()).length,fixture.n,'no deposit before artwork approval, even with old requestPix');
-    assert.equal((await api(fixture.endpoint+'?numeroId='+number)).authorized,false);
+    const awaiting=await api(fixture.endpoint+'?numeroId='+number);
+    assert.equal(awaiting.authorized,true);
+    assert.equal(awaiting.session.id,fixture.sessionId,'same bounded lease remains for safe artwork-wait information');
     const path='/api/orders/'+result.orderId;
     assert.equal((await api(path+'/clara-pix-signal')).status,'awaiting_art');
     assert.equal((await api(path+'/clara-pix-signal','POST')).status,'awaiting_art');
@@ -103,6 +112,8 @@ if(process.env.WA_NUMERO_ID){
   assert.equal((await attempts()).length,first.n+2);
   assert.equal((await api('/api/finance/v3/entries')).entries[0].paid_cents,0);
   console.log('PASS_PRIVATE_PIX_HTTP artwork provenance, exact QR and separate raw code, one scoped request and no paid ledger');
+  await api(first.endpoint,'POST',{numeroId:number,action:'revoke',sessionId:first.sessionId});
+  assert.equal((await api(first.endpoint+'?numeroId='+number)).authorized,false);
   const second=await prepare('5566900000199'), order2=await register(second);
   await api(order2.path+'/artwork/'+order2.version.id+'/review','POST',{action:'approved',approvalSource:'customer_approved'});
   await cmd({tipo:'fixture_hold'});
